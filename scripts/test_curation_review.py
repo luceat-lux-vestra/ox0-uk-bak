@@ -121,6 +121,28 @@ class TransportTest(unittest.TestCase):
         opener.open.return_value = res
         self.assertEqual(publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1), b"{}")
 
+    def test_live_text_artifacts_require_compatible_charset(self):
+        opener = MagicMock()
+        for url, media in ((vs.CANONICAL, "text/html"),
+                           (vs.CANONICAL + "styles.css", "text/css")):
+            for suffix in ("; charset=windows-1252", "; charset=iso-8859-1",
+                           "; charset=", "; charset=utf-8; charset=windows-1252"):
+                res = response(length=2, url=url)
+                res.headers["Content-Type"] = media + suffix
+                opener.open.return_value = res
+                with self.subTest(url=url, suffix=suffix), self.assertRaisesRegex(
+                        core.CollectionError, "UTF-8 charset"):
+                    publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1, live=True)
+                res.read.assert_not_called()
+            for suffix in ("", "; charset=UTF-8", '; charset="utf-8"', "; charset=utf8"):
+                res = response(length=2, url=url)
+                res.headers["Content-Type"] = media + suffix
+                opener.open.return_value = res
+                self.assertEqual(publics.request_public(
+                    opener, url, "ox0.uk", 10, "*/*", 1, live=True), b"{}")
+            res.headers.replace_header("Content-Type", media + "; charset=windows-1252")
+            self.assertEqual(publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1), b"{}")
+
     def test_live_stylesheet_requires_css_media_type(self):
         url = vs.CANONICAL + "styles.css"
         opener = MagicMock()
@@ -346,7 +368,8 @@ class TransportTest(unittest.TestCase):
         opened.assert_not_called()
 
     def test_graphql_http_200_throttling_uses_shared_retry_budget(self):
-        self.p["collection"].update(max_retries=2, max_rate_wait_seconds=10)
+        self.p["collection"].update(max_retries=2, max_rate_wait_seconds=10,
+                                    max_response_bytes=4096, secondary_backoff_seconds=60)
         api = gh.GitHub(self.p, "fixture-token")
         result = {"nameWithOwner": "upstream/product"}
         good = {"data": {"repository": result}}
@@ -388,7 +411,7 @@ class TransportTest(unittest.TestCase):
 
     def test_graphql_http_403_explicit_throttling_and_unknown_forbidden(self):
         self.p["collection"].update(max_retries=2, max_rate_wait_seconds=60,
-                                    max_response_bytes=4096)
+                                    max_response_bytes=4096, secondary_backoff_seconds=60)
         api = gh.GitHub(self.p, "fixture-token")
         result = {"nameWithOwner": "upstream/product"}
         good = {"data": {"repository": result}}

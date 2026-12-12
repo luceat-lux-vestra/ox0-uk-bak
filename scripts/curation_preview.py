@@ -38,6 +38,11 @@ def snapshot_policy(p):
     cfg = p["snapshot"]
     core.need(set(cfg) == {"state_max_age_days", "render_max_age_hours"} and
             all(core.positive(v) for v in cfg.values()), "invalid snapshot policy")
+    try:
+        timedelta(days=cfg["state_max_age_days"])
+        timedelta(hours=cfg["render_max_age_hours"])
+    except OverflowError:
+        raise core.CollectionError("invalid snapshot policy: age limit out of range") from None
     return cfg
 
 
@@ -633,6 +638,7 @@ def main():
     parser.add_argument("--previous", type=Path)
     args = parser.parse_args()
     p = ac.load()
+    snapshot_policy(p)
     now = datetime.now(timezone.utc)
     previous = (core.decode_json(
         core.read_bounded_file(args.previous, p["publication"]["max_state_bytes"], "previous snapshot"),

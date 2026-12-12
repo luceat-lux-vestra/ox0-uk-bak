@@ -64,6 +64,18 @@ class SiteValidationTest(unittest.TestCase):
                     site.validate()
                 self.html.write_text(original, encoding="utf-8")
 
+    def test_human_readable_aria_attributes(self):
+        original = self.html.read_text(encoding="utf-8")
+        for field in ("aria-valuetext", "aria-roledescription"):
+            self.html.write_text(original, encoding="utf-8")
+            self.insert_html('<span ' + field + '="&#x4E2D;">English</span>')
+            with self.assertRaisesRegex(SystemExit, "invalid public attribute characters"):
+                site.validate()
+        self.html.write_text(original, encoding="utf-8")
+        self.insert_html('<span aria-valuetext="Caf&#233;" aria-roledescription="Progress" '
+                         'aria-labelledby="&#x4E2D;">English</span>')
+        site.validate()
+
     def test_extended_hangul_decoded_text_and_attributes(self):
         original = self.html.read_text(encoding="utf-8")
         for char in ("&#xA960;", "&#xD7B0;", "&#xFFA1;", "&#x302E;", "&#x3200;", "&#x3260;"):

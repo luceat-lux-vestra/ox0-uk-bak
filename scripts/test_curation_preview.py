@@ -75,6 +75,19 @@ class SnapshotTest(unittest.TestCase):
         self.s = fixture(self.p)
         self.template = cp.TEMPLATE.read_text(encoding="utf-8")
 
+    def test_snapshot_age_policy_rejects_unrepresentable_duration_before_collection(self):
+        for key, limit in (("state_max_age_days", timedelta.max.days + 1),
+                           ("render_max_age_hours", (timedelta.max.days + 1) * 24)):
+            p = deepcopy(self.p)
+            p["snapshot"][key] = limit
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as tmp, \
+                 patch.object(cp, "collect") as collect, self.assertRaisesRegex(
+                     core.CollectionError, "invalid snapshot policy"):
+                cp.build(p, None, None, NOW, Path(tmp) / "output")
+            collect.assert_not_called()
+            p["snapshot"][key] = limit - 1
+            self.assertEqual(cp.snapshot_policy(p), p["snapshot"])
+
     def test_deterministic_render_and_escaped_text(self):
         # Exercise actual collector -> public projection -> renderer, not just
         # the already-projected fixture.

@@ -2,6 +2,8 @@
 from contextlib import ExitStack, redirect_stdout
 from io import StringIO
 from copy import deepcopy
+from hashlib import sha256
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -51,6 +53,18 @@ class IsolationTest(unittest.TestCase):
 
     def collect(self):
         return cp.collect(self.p, None, None, NOW, isolate=True)[0]
+
+    def seed_valid_observation(self, state):
+        snapshot = fixture(self.p)
+        html = cp.render(self.p, snapshot, NOW, cp.TEMPLATE.read_text(encoding="utf-8"))
+        files = {"index.html": sha256(html.encode("utf-8")).hexdigest()}
+        files.update({name: sha256((cp.ROOT / name).read_bytes()).hexdigest()
+                      for name in cp.vs.PUBLIC if name != "index.html"})
+        observation = {"snapshot": snapshot, "files": files}
+        data = (json.dumps(observation, sort_keys=True, ensure_ascii=True) + "\n").encode("ascii")
+        state.write_bytes(data)
+        self.assertEqual(pub.load_state(self.p, state, NOW), observation)
+        return snapshot, data
 
     def test_marketplace_failure_preserves_focus_and_other_sections(self):
         self.featured.side_effect = core.CollectionError("Marketplace down")
@@ -202,13 +216,16 @@ class IsolationTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 state = root / "state.json"
-                state.write_text("previous observation")
-                with patch.object(pub, "live_matches", return_value=False):
-                    decision = pub.refresh(self.p, None, None, NOW, root / "preview", state)
-                self.assertEqual(decision["mode"], "degraded")
-                self.assertFalse(decision["fresh"])
-                self.assertTrue(decision["deploy"])
-                self.assertEqual(state.read_text(), "previous observation")
+                prior, data = self.seed_valid_observation(state)
+                for matches in (False, True):
+                    with patch.object(pub, "live_matches", return_value=matches), \
+                         patch.object(cp, "build", wraps=cp.build) as build:
+                        decision = pub.refresh(self.p, None, None, NOW, root / str(matches), state)
+                    self.assertEqual(build.call_args.args[5], prior)
+                    self.assertEqual(decision["mode"], "degraded")
+                    self.assertFalse(decision["fresh"])
+                    self.assertEqual(decision["deploy"], not matches)
+                    self.assertEqual(state.read_bytes(), data)
 
     def test_non_ascii_unavailable_origin_keeps_healthy_sections(self):
         import io
@@ -470,14 +487,16 @@ class IsolationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             state = root / "state.json"
-            state.write_text("previous observation")
+            prior, data = self.seed_valid_observation(state)
             for matches in (False, True):
-                with patch.object(pub, "live_matches", return_value=matches):
+                with patch.object(pub, "live_matches", return_value=matches), \
+                     patch.object(cp, "build", wraps=cp.build) as build:
                     result = pub.refresh(self.p, None, None, NOW, root / str(matches), state)
+                self.assertEqual(build.call_args.args[5], prior)
                 self.assertEqual(result["mode"], "degraded")
                 self.assertEqual(result["deploy"], not matches)
                 self.assertFalse(result["fresh"])
-                self.assertEqual(state.read_text(), "previous observation")
+                self.assertEqual(state.read_bytes(), data)
                 self.assertEqual(set(result["files"]), {"index.html", "styles.css", "robots.txt", "sitemap.xml"})
 
 

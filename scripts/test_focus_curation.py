@@ -208,6 +208,7 @@ class PolicyTest(unittest.TestCase):
 
     def test_lookback_underflow_is_cli_diagnostic_before_requests(self):
         p = fixture_policy()
+        p["focus"].update(lookback_days=30, recent_days=14)
         with patch("sys.argv", ["focus_curation.py", "--as-of", "0001-01-01T00:00:00Z"]), \
              patch.object(fc, "policy_load", return_value=p), \
              patch.object(fc, "metadata") as metadata, \

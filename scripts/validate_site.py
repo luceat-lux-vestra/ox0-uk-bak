@@ -45,6 +45,7 @@ def public_display_allowed(value):
 
 
 DISPLAY_ATTRIBUTES = frozenset({"alt", "title", "aria-label", "aria-description",
+                                "aria-valuetext", "aria-roledescription",
                                 "placeholder", "label", "value", "summary"})
 
 

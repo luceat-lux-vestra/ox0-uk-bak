@@ -39,6 +39,21 @@ class PublicationTest(unittest.TestCase):
              patch.object(pub, "live_matches", return_value=matches):
             return pub.refresh(self.p, None, None, NOW, self.target, self.state)
 
+    def test_invalid_age_policy_precedes_cache_loading(self):
+        for section, key, limit in (
+                ("snapshot", "state_max_age_days", timedelta.max.days + 1),
+                ("snapshot", "render_max_age_hours", (timedelta.max.days + 1) * 24),
+                ("publication", "retain_max_age_hours", (timedelta.max.days + 1) * 24)):
+            original = self.p[section][key]
+            self.p[section][key] = limit
+            with self.subTest(key=key), patch.object(pub, "load_state") as load, \
+                 patch.object(cp, "build") as build, self.assertRaisesRegex(
+                     core.CollectionError, "invalid .* policy"):
+                pub.refresh(self.p, None, None, NOW, self.target, self.state)
+            load.assert_not_called()
+            build.assert_not_called()
+            self.p[section][key] = original
+
     def test_fresh_changed_and_cache_state(self):
         result = self.fresh(False)
         self.assertEqual(result["mode"], "fresh")

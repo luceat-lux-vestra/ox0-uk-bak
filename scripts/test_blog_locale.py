@@ -107,7 +107,9 @@ class LocaleTest(unittest.TestCase):
             return original(path, **query)
 
         cfg = self.p["advanced"]["publications"]
-        cfg["sources"] = [self.source]
+        cfg.update(max_title_chars=240, max_feed_bytes=4096, max_page_bytes=4096,
+                   max_items_per_feed=10, max_origin_seconds=120,
+                   sources=[self.source])
         url = "https://blog.ox0.uk/english/"
         feed_url = "https://blog.ox0.uk" + self.source["path"]
 

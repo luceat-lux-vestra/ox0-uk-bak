@@ -29,6 +29,10 @@ def settings(p):
     core.need(set(cfg) == {"retain_max_age_hours", "max_live_file_bytes",
                         "verification_attempts", "verification_interval_seconds", "max_state_bytes"}
             and all(core.positive(x) for x in cfg.values()), "invalid publication policy")
+    try:
+        timedelta(hours=cfg["retain_max_age_hours"])
+    except OverflowError:
+        raise core.CollectionError("invalid publication policy: retention age out of range") from None
     return cfg
 
 
@@ -238,6 +242,7 @@ def prepare_observation(state_path, data):
 
 def refresh(p, api, client, now, target, state_path):
     settings(p)
+    cp.snapshot_policy(p)
     cp.require_new_destination(target)
     require_separate_state(target, state_path)
     state = load_state(p, state_path, now)

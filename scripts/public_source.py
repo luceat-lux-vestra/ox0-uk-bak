@@ -120,6 +120,15 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
                 core.need(len(media_types) == 1 and
                           media_types[0].split(";", 1)[0].strip().lower() == expected_type,
                           "live artifact requires " + expected_type + " content type")
+                # Do not accept bytes which browsers would decode using a
+                # conflicting HTTP charset. The staged text is UTF-8.
+                params = response.headers.get_params(header="Content-Type", failobj=[])
+                charsets = [value for key, value in params[1:] if key.lower() == "charset"]
+                core.need(not charsets or (len(charsets) == 1 and
+                          isinstance(charsets[0], str) and charsets[0].strip().lower() in
+                          {"utf-8", "utf8", "unicode-1-1-utf-8", "unicode11utf8",
+                           "unicode20utf8", "x-unicode20utf8"}),
+                          "live artifact requires UTF-8 charset")
             return transport.read_bounded(response, limit)
     except HTTPError as exc:
         code = exc.code

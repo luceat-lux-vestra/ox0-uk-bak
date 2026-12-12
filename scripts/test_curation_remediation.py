@@ -121,6 +121,7 @@ class MarketplaceTest(unittest.TestCase):
         client = Client()
         depth = core.MAX_JSON_DEPTH + 1
         nested = b'{"unused":' + b"[" * depth + b"0" + b"]" * depth + b"}"
+        self.cfg["max_bytes"] = len(nested)
         for raw in (b"\xff", b"{broken", nested):
             client.raw = raw
             with self.subTest(payload_length=len(raw)), self.assertRaisesRegex(core.CollectionError, "invalid Marketplace JSON"):
