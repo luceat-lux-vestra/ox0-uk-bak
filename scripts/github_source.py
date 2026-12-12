@@ -106,6 +106,7 @@ def graphql_throttled(result):
     return isinstance(errors, list) and bool(errors) and all(
         isinstance(error, dict) and (
             error.get("type") == "RATE_LIMITED" or
+            (error.get("type") == "RATE_LIMIT" and error.get("code") == "graphql_rate_limit") or
             (error.get("type") is None and rate_limit_message(error.get("message"))))
         for error in errors)
 

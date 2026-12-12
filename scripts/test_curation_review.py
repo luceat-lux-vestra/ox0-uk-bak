@@ -358,17 +358,26 @@ class TransportTest(unittest.TestCase):
             return res
 
         throttled = {"errors": [{"type": "RATE_LIMITED"}], "data": good["data"]}
-        for headers, delay in (({"X_RateLimit_Remaining": 0, "X_RateLimit_Reset": 1003}, 4),
-                               ({"Retry_After": 2}, 2)):
-            with self.subTest(headers=headers), patch.object(gh.time, "time", return_value=1000), \
+        app_throttled = {"errors": [{"type": "RATE_LIMIT", "code": "graphql_rate_limit",
+                                    "message": "API rate limit already exceeded for installation."}],
+                         "data": {"repository": {"nameWithOwner": "partial/ignored"}}}
+        for payload, headers, delay in (
+                (throttled, {"X_RateLimit_Remaining": 0, "X_RateLimit_Reset": 1003}, 4),
+                (throttled, {"Retry_After": 2}, 2),
+                (app_throttled, {"X_RateLimit_Remaining": 0, "X_RateLimit_Reset": 1003}, 4)):
+            with self.subTest(payload=payload, headers=headers), patch.object(gh.time, "time", return_value=1000), \
                  patch.object(gh.time, "sleep") as sleep, patch.object(
-                     api.opener, "open", side_effect=[reply(throttled, **headers), reply(good)]) as opened:
+                     api.opener, "open", side_effect=[reply(payload, **headers), reply(good)]) as opened:
                 self.assertEqual(api.issue_closure("upstream/product", 12), result)
                 self.assertEqual(opened.call_count, 2)
                 sleep.assert_called_once_with(delay)
         for payload, headers in ((throttled, {"Retry_After": 11}), (throttled, {}),
                                  ({"errors": [{"type": "NOT_FOUND"}], "data": good["data"]},
                                   {"X_RateLimit_Remaining": 0}),
+                                 (app_throttled, {"X_RateLimit_Remaining": 0, "X_RateLimit_Reset": 1011}),
+                                 ({"errors": [{"type": "RATE_LIMIT", "code": "other"}]}, {"Retry_After": 1}),
+                                 ({"errors": [{"type": "FORBIDDEN", "code": "graphql_rate_limit"}]}, {"Retry_After": 1}),
+                                 ({"errors": app_throttled["errors"] + [{"type": "FORBIDDEN"}]}, {"Retry_After": 1}),
                                  ({"errors": [{"type": "RATE_LIMITED"}, {"type": "FORBIDDEN"}]}, {"Retry_After": 1})):
             with self.subTest(payload=payload, headers=headers), patch.object(
                     gh.time, "sleep") as sleep, patch.object(api.opener, "open",
