@@ -377,6 +377,49 @@ class TransportTest(unittest.TestCase):
             opened.assert_called_once()
             sleep.assert_not_called()
 
+    def test_graphql_http_403_explicit_throttling_and_unknown_forbidden(self):
+        self.p["collection"].update(max_retries=2, max_rate_wait_seconds=60,
+                                    max_response_bytes=4096)
+        api = gh.GitHub(self.p, "fixture-token")
+        result = {"nameWithOwner": "upstream/product"}
+        good = {"data": {"repository": result}}
+        secondary = "You have exceeded a secondary rate limit. Please wait."
+        headers = Message()
+        headers["X-RateLimit-Remaining"] = "42"
+        headers["X-RateLimit-Resource"] = "graphql"
+
+        def forbidden(raw):
+            stream = BytesIO(raw)
+            error = HTTPError(gh.API + "/graphql", 403, "Forbidden", headers, stream)
+            return error, stream
+
+        for payload in ({"message": secondary},
+                        {"errors": [{"type": "RATE_LIMITED"}], "data": good["data"]}):
+            error, stream = forbidden(json.dumps(payload).encode("utf-8"))
+            with self.subTest(payload=payload), patch.object(gh.time, "sleep") as sleep, \
+                 patch.object(api.opener, "open", side_effect=[
+                     error, response(data=json.dumps(good).encode("utf-8"))]) as opened:
+                self.assertEqual(api.issue_closure("upstream/product", 12), result)
+                sleep.assert_called_once_with(60)
+                self.assertEqual(opened.call_count, 2)
+                self.assertTrue(stream.closed)
+
+        for raw in (b'{"message":"secret forbidden body"}', b'not JSON',
+                    b'{"errors":[{"type":"RATE_LIMITED"},{"type":"FORBIDDEN"}]}',
+                    b'{"message":"You have exceeded a secondary rate limit.","errors":[]}',
+                    b'{"message":"You have exceeded a secondary rate limit.","data":{}}',
+                    json.dumps({"message": secondary + "x" * 4096}).encode("utf-8")):
+            error, stream = forbidden(raw)
+            with self.subTest(raw=raw[:80]), patch.object(gh.time, "sleep") as sleep, \
+                 patch.object(api.opener, "open", side_effect=error) as opened, \
+                 self.assertRaises(gh.GitHubHTTPError) as caught:
+                api.issue_closure("upstream/product", 12)
+            self.assertEqual(caught.exception.category, "forbidden_unknown")
+            self.assertNotIn("secret forbidden body", str(caught.exception))
+            opened.assert_called_once()
+            sleep.assert_not_called()
+            self.assertTrue(stream.closed)
+
     def test_pr_file_budget_separate_and_covers_configured_limit(self):
         limits = self.p["collection"]
         self.assertGreater(limits["max_pr_file_pages"], limits["max_pr_files"] // limits["page_size"])

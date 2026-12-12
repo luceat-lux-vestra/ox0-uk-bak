@@ -149,10 +149,14 @@ def recheck_projects(api, p, families, featured, focus_coverage=None):
 def section_error_diagnostic(error):
     """Expose only normalized GitHub fields; never stringify external errors."""
     label = type(error).__name__
-    cause = error if isinstance(error, gh.GitHubHTTPError) else error.__cause__
-    if isinstance(cause, gh.GitHubHTTPError):
-        label += (f":status={cause.status} category={cause.category} resource={cause.resource}"
-                  f" remaining={cause.remaining} reset={cause.reset} retry_after={cause.retry_after}")
+    cause, seen = error, set()
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, gh.GitHubHTTPError):
+            label += (f":status={cause.status} category={cause.category} resource={cause.resource}"
+                      f" remaining={cause.remaining} reset={cause.reset} retry_after={cause.retry_after}")
+            break
+        cause = cause.__cause__
     return label
 
 

@@ -1,6 +1,6 @@
 """Read-only GitHub REST/GraphQL transport, pagination and historical search."""
 from datetime import date, timedelta
-from http.client import HTTPException
+from http.client import HTTPException, HTTPResponse
 import json
 import math
 import re
@@ -55,6 +55,7 @@ class GitHubHTTPError(CollectionError):
 
     def __init__(self, status, path, headers, *, graphql_throttle=False):
         self.status = status
+        self.graphql_throttle = graphql_throttle
         self.remaining = self._number(headers.get("X-RateLimit-Remaining"))
         self.reset = self._number(headers.get("X-RateLimit-Reset"))
         self.retry_after = self._number(headers.get("Retry-After"))
@@ -84,7 +85,7 @@ class GitHubHTTPError(CollectionError):
                 wait = max(wait, self.retry_after)
         elif self.category == "secondary_or_throttled":
             backoff = limits["secondary_backoff_seconds"]
-            if self.status == 200:
+            if self.graphql_throttle:
                 backoff = max(60, backoff)  # GitHub GraphQL secondary-limit minimum.
             wait = self.retry_after if self.retry_after is not None else backoff * 2 ** attempt
         elif self.status in {500, 502, 503, 504}:
@@ -94,16 +95,35 @@ class GitHubHTTPError(CollectionError):
         return wait if wait <= limits["max_rate_wait_seconds"] else None
 
 
+def rate_limit_message(message):
+    return isinstance(message, str) and message.startswith(
+        ("You have exceeded a secondary rate limit.", "API rate limit exceeded for "))
+
+
 def graphql_throttled(result):
     """Only explicit rate-limit errors are retryable; never consume partial data."""
     errors = result.get("errors") if isinstance(result, dict) else None
     return isinstance(errors, list) and bool(errors) and all(
         isinstance(error, dict) and (
             error.get("type") == "RATE_LIMITED" or
-            (error.get("type") is None and isinstance(error.get("message"), str) and
-             error["message"].startswith(("You have exceeded a secondary rate limit.",
-                                          "API rate limit exceeded for "))))
+            (error.get("type") is None and rate_limit_message(error.get("message"))))
         for error in errors)
+
+
+def graphql_forbidden_throttled(error, limit):
+    """Recognize explicit 403 throttling without exposing or accepting error data."""
+    try:
+        # HTTPError wraps the original HTTPResponse; preserve strict chunk
+        # framing on real urllib responses rather than using decoded reads.
+        response = error.fp if isinstance(error.fp, HTTPResponse) else error
+        result = decode_json(read_bounded(response, limit), "GitHub error")
+    except (CollectionError, OSError, HTTPException):
+        return False
+    if not isinstance(result, dict):
+        return False
+    if "errors" in result:
+        return graphql_throttled(result)
+    return "data" not in result and rate_limit_message(result.get("message"))
 
 
 def get_object(api, path, **query):
@@ -161,6 +181,9 @@ class GitHub:
                 if isinstance(exc, HTTPError):
                     try:
                         failure = GitHubHTTPError(exc.code, path, exc.headers)
+                        if (path == "/graphql" and failure.category == "forbidden_unknown" and
+                                graphql_forbidden_throttled(exc, self.limits["max_response_bytes"])):
+                            failure = GitHubHTTPError(exc.code, path, exc.headers, graphql_throttle=True)
                     finally:
                         exc.close()
                 else:

@@ -76,6 +76,25 @@ class IsolationTest(unittest.TestCase):
         self.assertNotIn("secret-token", log)
         self.assertNotIn("secret-body", log)
 
+    def test_nested_final_recheck_diagnostics_preserve_sanitized_status(self):
+        http_error = gh.GitHubHTTPError(404, "/repos/secret-path",
+                                       {"X-RateLimit-Resource": "core"})
+        wrapped = core.VisibilityError("secret metadata")
+        wrapped.__cause__ = http_error
+        self.meta.side_effect = wrapped
+        output = StringIO()
+        with redirect_stdout(output):
+            s = self.collect()
+        self.assertEqual(s["unavailable"], ["focus", "featured"])
+        for name in ("focus", "featured"):
+            self.assertIn(name + ":VisibilityError:status=404 category=not_found_or_inaccessible resource=core",
+                          output.getvalue())
+        self.assertNotIn("secret-path", output.getvalue())
+        self.assertNotIn("secret metadata", output.getvalue())
+        first, second = core.CollectionError("a"), core.CollectionError("b")
+        first.__cause__, second.__cause__ = second, first
+        self.assertEqual(cp.section_error_diagnostic(first), "CollectionError")
+
     def test_focus_failure_removes_tie_breaker_and_challenge(self):
         self.focus.side_effect = core.CollectionError("search unavailable")
         s = self.collect()
