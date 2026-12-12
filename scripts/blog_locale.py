@@ -15,7 +15,8 @@ def collect_locales(api, policy, source, repo_meta):
     c = source["locale_catalogue"]
     repo = policy["owner"] + "/" + c["repo"]
     meta = repo_meta(api, repo, c["id"])
-    core.need(not meta["fork"] and not meta["archived"], "Blog locale source ineligible")
+    if meta["fork"] or meta["archived"]:
+        raise core.VisibilityError("Blog locale source ineligible")
     root = "/repos/" + repo
     branch = meta.get("default_branch")
     core.need(isinstance(branch, str) and branch, "Blog default branch unavailable")

@@ -133,6 +133,20 @@ class SnapshotTest(unittest.TestCase):
                 with self.assertRaises(core.CollectionError):
                     cp.validate_snapshot(self.p, rehash(self.s), NOW)
 
+    def test_marketplace_identity_requires_both_ids_or_neither(self):
+        for removed in (("marketplace_id",), ("marketplace_xml_id",),
+                        ("marketplace_id", "marketplace_xml_id"), ()):
+            p = deepcopy(self.p)
+            row = cp.catalogue(p)[101]
+            for key in removed:
+                del row[key]
+            with self.subTest(removed=removed), patch.object(core, "policy_load", return_value=p):
+                if len(removed) == 1:
+                    with self.assertRaisesRegex(core.CollectionError, "incomplete Marketplace plugin identity"):
+                        ac.load()
+                else:
+                    self.assertEqual(ac.load(), p)
+
     def test_policy_and_projection_share_exact_editorial_contract(self):
         for key in ("display_name", "description"):
             for value in (" Notes ", "Two  spaces", "Release notes\u3130", "Bad\ud800"):

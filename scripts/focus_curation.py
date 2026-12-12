@@ -60,7 +60,10 @@ def metadata(api, policy, row):
 def collect(api, policy, as_of, releases=None):
     if releases is None:
         releases = ReleaseEvidence(api)
-    start = as_of - timedelta(days=policy["focus"]["lookback_days"])
+    try:
+        start = as_of - timedelta(days=policy["focus"]["lookback_days"])
+    except OverflowError:
+        raise CollectionError("Focus lookback window out of range") from None
     since = start.date().isoformat()
     owner = policy["owner"]
     rows = {row["id"]: row for row in policy["projects"] if row["focus"]}

@@ -204,6 +204,33 @@ class PublicationTest(unittest.TestCase):
                 budget.get(self.url, self.source["host"], 10, "text/html")
             self.assertEqual(get.call_args.kwargs["timeout"], 7)
 
+    def test_origin_deadline_includes_card_validation(self):
+        from unittest.mock import patch
+
+        self.cfg["sources"] = [self.source]
+        self.cfg["max_origin_seconds"] = 10
+        row, _ = publications.verify_publication(Client(self.html()), self.row, self.source, self.cfg, NOW)
+        for elapsed in (9, 10):
+            clock = [0]
+            def collect(budget, *args):
+                self.assertEqual(budget.remaining(), 10)
+                return [row], {"status": "complete"}
+
+            def validate(cards):
+                self.assertEqual(cards, [row])
+                clock[0] = elapsed
+
+            with self.subTest(elapsed=elapsed), patch.object(
+                    publications.time, "monotonic", side_effect=lambda: clock[0]), patch.object(
+                    publications, "collect_publication_source", side_effect=collect):
+                if elapsed == 10:
+                    with self.assertRaisesRegex(core.CollectionError, "origin deadline"):
+                        publications.collect_latest(None, self.p, NOW, validate=validate)
+                else:
+                    rows, coverage = publications.collect_latest(None, self.p, NOW, validate=validate)
+                    self.assertEqual(rows, [row])
+                    self.assertEqual(coverage[self.source["name"]]["status"], "complete")
+
     def test_sitemap_requested_only_for_matching_og_fallback(self):
         source, cfg, url, html = self.source, self.cfg, self.url, self.html()
         cfg["max_items_per_feed"] = 2
@@ -290,6 +317,25 @@ class PublicationTest(unittest.TestCase):
         self.assertIsNone(reason)
         self.assertEqual(row["published"], "2026-12-09T10:00:00+00:00")
         self.assertEqual(row["date_source"], "page_publication_metadata")
+
+    def test_time_text_publication_evidence_requires_absent_datetime(self):
+        prefix = self.html(date=None).replace("</html>", "<body>")
+        for fragment in (f'<time itemprop="datePublished"> {PAST} </time>',
+                         f'<time itemprop="datePublished" datetime="{PAST}">Visible date</time>'):
+            row, reason = publications.verify_publication(
+                Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+            self.assertIsNone(reason)
+            self.assertEqual(row["published"], "2026-12-09T10:00:00+00:00")
+        for fragment in (f'<time itemprop="datePublished" datetime="">{PAST}</time>',
+                         f'<time itemprop="datePublished" datetime="bad">{PAST}</time>',
+                         f'<time itemprop="datePublished"><span>{PAST}</span></time>',
+                         f'<time itemprop="datePublished">{PAST}',
+                         '<time itemprop="datePublished">invalid</time>'):
+            with self.subTest(fragment=fragment):
+                row, reason = publications.verify_publication(
+                    Client(prefix + fragment), self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(row)
+                self.assertEqual(reason, "invalid_publication_date")
 
     def test_korean_page_labelled_not_english(self):
         row, reason = publications.verify_publication(Client(self.html(lang="ko-KR")), self.row,

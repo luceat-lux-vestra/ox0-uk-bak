@@ -42,6 +42,7 @@ class PageMeta(HTMLParser):
         self.html_positions = {}
         self.foreign_integration = 0
         self.plaintext = False
+        self.time_text = None
 
     def push_foreign_context(self, tag):
         self.foreign_contexts.append(tag)
@@ -50,6 +51,8 @@ class PageMeta(HTMLParser):
     def handle_data(self, data):
         if self.plaintext:
             return
+        if self.time_text is not None:
+            self.time_text[1].append(data)
         # HTMLParser does not consistently implement HTML5 script escaped/
         # double-escaped states. A script comment opener is unsupported.
         if self.cdata_elem == "script" and "<!--" in data:
@@ -64,6 +67,11 @@ class PageMeta(HTMLParser):
     def handle_endtag(self, tag):
         if self.plaintext:
             return
+        if self.time_text is not None:
+            index, chunks = self.time_text
+            self.time_text = None
+            if tag == "time":
+                self.published[index] = "".join(chunks).strip(" \t\r\n\f")
         if self.foreign_contexts:
             if tag in {"p", "br"} or (tag in self.html_positions and
                                       tag not in self.foreign_counts):
@@ -104,6 +112,9 @@ class PageMeta(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if self.plaintext:
             return
+        # A time element without datetime must not have element descendants.
+        # Leave its reserved publication value invalid on malformed markup.
+        self.time_text = None
         # Ignore ordinary foreign content; fail closed on unsupported
         # namespace transitions or possible HTML metadata at integration
         # points. Track nested root/integration contexts, not ordinary
@@ -156,6 +167,8 @@ class PageMeta(HTMLParser):
                               any(prop in {"article:published_time", "datePublished"} for prop in properties)):
             self.published.append(data.get("content"))
         if tag == "time" and "datePublished" in properties:
+            if "datetime" not in data:
+                self.time_text = (len(self.published), [])
             self.published.append(data.get("datetime"))
 
 
@@ -318,7 +331,8 @@ class OriginBudget:
 
 def collect_publication_source(client, source, cfg, now, api, p):
     """Return evidence from one origin only after its entire collection completes."""
-    client = OriginBudget(client, cfg["max_origin_seconds"])
+    if not isinstance(client, OriginBudget):
+        client = OriginBudget(client, cfg["max_origin_seconds"])
     verified = []
     host = source["host"]
     data = client.get("https://" + host + source["path"], host,
@@ -372,12 +386,14 @@ def collect_latest(client, p, now, api=None, isolate=False, validate=None):
     for source in cfg["sources"]:
         name = source["name"]
         try:
-            rows, report = collect_publication_source(client, source, cfg, now, api, p)
+            budget = OriginBudget(client, cfg["max_origin_seconds"])
+            rows, report = collect_publication_source(budget, source, cfg, now, api, p)
             # Validate the origin's potential card before it participates in
             # cross-origin selection. A later source failure cannot leak an
             # earlier, partially collected card from that same origin.
             if validate is not None:
                 validate(ranking.latest_rank(rows, 1))
+            budget.remaining()
         except (core.CollectionError, ET.ParseError) + core.DATA_ERRORS as exc:
             if not isolate:
                 raise

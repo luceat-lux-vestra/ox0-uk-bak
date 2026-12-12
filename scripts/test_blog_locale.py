@@ -48,6 +48,18 @@ class LocaleTest(unittest.TestCase):
         self.checked.append((repo, identity))
         return {"fork": False, "archived": False, "default_branch": "main"}
 
+    def test_catalogue_ineligible_at_either_read_is_visibility_failure(self):
+        for flag in ("fork", "archived"):
+            for initial in (True, False):
+                self.api.calls.clear()
+                healthy = {"fork": False, "archived": False, "default_branch": "main"}
+                unhealthy = dict(healthy, **{flag: True})
+                reads = [unhealthy] if initial else [healthy, unhealthy]
+                with self.subTest(flag=flag, initial=initial), patch.object(
+                        self, "metadata", side_effect=reads), self.assertRaises(core.VisibilityError):
+                    bl.collect_locales(self.api, self.p, self.source, self.metadata)
+                self.assertEqual(bool(self.api.calls), not initial)
+
     def test_catalogue_listing_at_cap_rejected(self):
         self.source["locale_catalogue"]["max_entries"] = 1
         with self.assertRaisesRegex(core.CollectionError, "listing unavailable or capped"):

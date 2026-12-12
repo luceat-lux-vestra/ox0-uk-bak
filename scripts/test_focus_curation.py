@@ -197,13 +197,27 @@ class PolicyTest(unittest.TestCase):
                 collect.assert_not_called()
 
     def test_duplicate_identity_rejected(self):
+        for duplicate in ({"name": "distinct-name"}, {"id": 999, "family": 999, "name": "ALPHA"}):
+            p = fixture_policy()
+            p["projects"].append(dict(p["projects"][0], **duplicate))
+            with self.subTest(duplicate=duplicate), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "policy.json"
+                path.write_text(json.dumps(p), encoding="utf-8")
+                with self.assertRaisesRegex(core.CollectionError, "duplicate project"):
+                    core.policy_load(path)
+
+    def test_lookback_underflow_is_cli_diagnostic_before_requests(self):
         p = fixture_policy()
-        p["projects"].append(deepcopy(p["projects"][0]))
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "policy.json"
-            path.write_text(json.dumps(p), encoding="utf-8")
-            with self.assertRaisesRegex(core.CollectionError, "duplicate project"):
-                core.policy_load(path)
+        with patch("sys.argv", ["focus_curation.py", "--as-of", "0001-01-01T00:00:00Z"]), \
+             patch.object(fc, "policy_load", return_value=p), \
+             patch.object(fc, "metadata") as metadata, \
+             self.assertRaisesRegex(SystemExit, "Focus lookback window out of range"):
+            fc.main()
+        metadata.assert_not_called()
+        with patch.object(fc, "metadata", return_value=(False, "main")) as metadata:
+            eligible, events, _ = fc.collect(object(), p, datetime(2, 1, 1, tzinfo=timezone.utc))
+        metadata.assert_called()
+        self.assertEqual((eligible, events), (set(), []))
 
     def test_product_path(self):
         p = fixture_policy()

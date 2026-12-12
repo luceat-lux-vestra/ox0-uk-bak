@@ -71,8 +71,11 @@ def load():
         core.need(core.positive(signal["points"]), "invalid evidence weight")
     for row in p["projects"]:
         core.need(type(row["featured"]) is bool, "invalid featured eligibility")
+        core.need(("marketplace_xml_id" in row) == ("marketplace_id" in row),
+                  "incomplete Marketplace plugin identity")
         if "marketplace_xml_id" in row:
-            core.need(core.SLUG.fullmatch(row["marketplace_xml_id"]) and row["marketplace_xml_id"] not in {".", ".."} and
+            core.need(isinstance(row["marketplace_xml_id"], str) and
+                    core.SLUG.fullmatch(row["marketplace_xml_id"]) and row["marketplace_xml_id"] not in {".", ".."} and
                     core.positive(row["marketplace_id"]),
                     "invalid Marketplace plugin identity")
         core.need(not row["featured"] or row["role"] == "product", "invalid featured eligibility")

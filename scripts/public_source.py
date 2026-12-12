@@ -113,11 +113,13 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
             core.need(not codings or all(part.strip().lower() == "identity"
                       for coding in codings for part in coding.split(",")),
                       "public source requires identity content encoding")
-            if live and url == vs.CANONICAL:
+            expected_type = {vs.CANONICAL: "text/html",
+                             vs.CANONICAL + "styles.css": "text/css"}.get(url) if live else None
+            if expected_type is not None:
                 media_types = response.headers.get_all("Content-Type") or []
                 core.need(len(media_types) == 1 and
-                          media_types[0].split(";", 1)[0].strip().lower() == "text/html",
-                          "live homepage requires text/html content type")
+                          media_types[0].split(";", 1)[0].strip().lower() == expected_type,
+                          "live artifact requires " + expected_type + " content type")
             return transport.read_bounded(response, limit)
     except HTTPError as exc:
         code = exc.code

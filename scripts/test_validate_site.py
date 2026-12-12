@@ -91,7 +91,7 @@ class SiteValidationTest(unittest.TestCase):
     def test_format_controls_and_twitter_display_metadata_rejected(self):
         self.assertFalse(site.public_display_allowed("English\u202e text"))
         original = self.html.read_text(encoding="utf-8")
-        for field in ("twitter:title", "twitter:description"):
+        for field in ("description", "Description", "twitter:title", "twitter:description", "Twitter:Title"):
             self.html.write_text(original, encoding="utf-8")
             self.insert_html('<meta name="' + field + '" content="&#x4E2D;">')
             with self.assertRaisesRegex(SystemExit, "invalid public attribute characters"):

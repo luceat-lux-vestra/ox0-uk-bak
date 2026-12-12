@@ -82,7 +82,7 @@ class Site(HTMLParser):
                 # values share the public character contract, including ARIA.
                 require(public_characters_allowed(value), f"invalid public attribute characters: {key}")
                 display = key in DISPLAY_ATTRIBUTES or (key == "content" and tag == "meta" and
-                    (attrs.get("name") in {"description", "author", "keywords", "application-name", "twitter:title", "twitter:description"} or
+                    ((attrs.get("name") or "").lower() in {"description", "author", "keywords", "application-name", "twitter:title", "twitter:description"} or
                      attrs.get("property") in {"og:title", "og:description", "twitter:title", "twitter:description"}))
                 if display:
                     require(public_display_allowed(value), f"invalid public attribute characters: {key}")

@@ -121,6 +121,25 @@ class TransportTest(unittest.TestCase):
         opener.open.return_value = res
         self.assertEqual(publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1), b"{}")
 
+    def test_live_stylesheet_requires_css_media_type(self):
+        url = vs.CANONICAL + "styles.css"
+        opener = MagicMock()
+        for headers in ([], ["text/plain"], ["text/html"], ["text/css", "text/plain"]):
+            res = response(length=2, url=url)
+            for value in headers:
+                res.headers["Content-Type"] = value
+            opener.open.return_value = res
+            with self.subTest(headers=headers), self.assertRaisesRegex(core.CollectionError, "text/css content type"):
+                publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1, live=True)
+            res.read.assert_not_called()
+        for value in ("text/css", "Text/CSS; charset=utf-8"):
+            res = response(length=2, url=url)
+            res.headers["Content-Type"] = value
+            opener.open.return_value = res
+            self.assertEqual(publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1, live=True), b"{}")
+        res.headers.replace_header("Content-Type", "text/plain")
+        self.assertEqual(publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1), b"{}")
+
     def test_nonlive_source_rejects_nonidentity_encoding(self):
         res = response(length=2)
         res.headers["Content-Encoding"] = "gzip"
@@ -187,8 +206,10 @@ class TransportTest(unittest.TestCase):
         evidence = repositories.ReleaseEvidence(api)
         with self.assertRaisesRegex(core.CollectionError, "invalid release flags"):
             evidence.get(101, "example/project")
-        api.pages = lambda path: [dict(id=1, draft=False, prerelease=True)]
-        self.assertEqual(evidence.get(101, "example/project"), ())
+        api.pages = MagicMock(return_value=[dict(id=2, draft=False, prerelease=False,
+                                                 published_at=NOW.isoformat(), tag_name="v2")])
+        self.assertEqual([row.identity for row in evidence.get(101, "example/project")], [2])
+        api.pages.assert_called_once_with("/repos/example/project/releases")
 
     def test_public_worker_has_hard_deadline(self):
         with self.assertRaisesRegex(core.CollectionError, "deadline exceeded"):
@@ -220,10 +241,12 @@ class TransportTest(unittest.TestCase):
             self.assertEqual((float(declared_timeout), int(declared_limit)), (timeout, limit))
             return publics.request_public(opener, url, host, limit, accept, timeout, live=True)
 
-        def live_response(req, media_type="text/html; charset=utf-8", **kwargs):
+        def live_response(req, media_type="text/html; charset=utf-8", css_type="text/css", **kwargs):
             res = response(url=req.full_url, **kwargs)
             if req.full_url == vs.CANONICAL:
                 res.headers["Content-Type"] = media_type
+            elif req.full_url == vs.CANONICAL + "styles.css":
+                res.headers["Content-Type"] = css_type
             return res
 
         with patch.object(publics, "run_public_worker", side_effect=worker) as run:
@@ -232,6 +255,8 @@ class TransportTest(unittest.TestCase):
                     opener.open.side_effect = lambda req, **kw: live_response(req, **kwargs)
                     self.assertFalse(pub.live_matches(self.p, files))
             opener.open.side_effect = lambda req, **kw: live_response(req, length=2, media_type="text/plain")
+            self.assertFalse(pub.live_matches(self.p, files))
+            opener.open.side_effect = lambda req, **kw: live_response(req, length=2, css_type="text/plain")
             self.assertFalse(pub.live_matches(self.p, files))
             opener.open.side_effect = lambda req, **kw: live_response(req, length=2)
             run.reset_mock()
