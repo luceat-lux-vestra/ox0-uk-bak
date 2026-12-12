@@ -98,6 +98,29 @@ class TransportTest(unittest.TestCase):
             opener.open.return_value = res
             self.assertEqual(publics.request_public(opener, url, "ek.ox0.uk", 10, "application/json", 1, live=True), b"{}")
 
+    def test_live_homepage_requires_html_media_type(self):
+        url = vs.CANONICAL
+        opener = MagicMock()
+        for headers in ([], ["text/plain; charset=utf-8"], ["application/xhtml+xml"],
+                        ["text/html", "text/plain"], [""]):
+            res = response(length=2, url=url)
+            for value in headers:
+                res.headers["Content-Type"] = value
+            opener.open.return_value = res
+            with self.subTest(headers=headers), self.assertRaisesRegex(
+                    core.CollectionError, "text/html content type"):
+                publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1, live=True)
+            res.read.assert_not_called()
+        for value in ("text/html", "Text/HTML; charset=utf-8"):
+            res = response(length=2, url=url)
+            res.headers["Content-Type"] = value
+            opener.open.return_value = res
+            self.assertEqual(publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1, live=True), b"{}")
+        res = response(length=2, url=url)
+        res.headers["Content-Type"] = "text/plain"
+        opener.open.return_value = res
+        self.assertEqual(publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1), b"{}")
+
     def test_nonlive_source_rejects_nonidentity_encoding(self):
         res = response(length=2)
         res.headers["Content-Encoding"] = "gzip"
@@ -197,12 +220,20 @@ class TransportTest(unittest.TestCase):
             self.assertEqual((float(declared_timeout), int(declared_limit)), (timeout, limit))
             return publics.request_public(opener, url, host, limit, accept, timeout, live=True)
 
+        def live_response(req, media_type="text/html; charset=utf-8", **kwargs):
+            res = response(url=req.full_url, **kwargs)
+            if req.full_url == vs.CANONICAL:
+                res.headers["Content-Type"] = media_type
+            return res
+
         with patch.object(publics, "run_public_worker", side_effect=worker) as run:
             for kwargs in ({"error": IncompleteRead(b"{}")}, {"length": 3}):
                 with self.subTest(kwargs=kwargs):
-                    opener.open.side_effect = lambda req, **kw: response(url=req.full_url, **kwargs)
+                    opener.open.side_effect = lambda req, **kw: live_response(req, **kwargs)
                     self.assertFalse(pub.live_matches(self.p, files))
-            opener.open.side_effect = lambda req, **kw: response(length=2, url=req.full_url)
+            opener.open.side_effect = lambda req, **kw: live_response(req, length=2, media_type="text/plain")
+            self.assertFalse(pub.live_matches(self.p, files))
+            opener.open.side_effect = lambda req, **kw: live_response(req, length=2)
             run.reset_mock()
             self.assertTrue(pub.live_matches(self.p, files))
             self.assertEqual(run.call_count, len(vs.PUBLIC))

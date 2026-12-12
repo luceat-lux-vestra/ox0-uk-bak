@@ -205,6 +205,7 @@ class SnapshotTest(unittest.TestCase):
 
     def test_project_editorial_limits_independent_of_publication_title(self):
         self.p["advanced"]["publications"]["max_title_chars"] = 10
+        self.p["advanced"]["portfolio"]["max_description_chars"] = 150
         row = next(row for row in self.p["projects"] if row["id"] == 101)
         row["description"] = "A" * 150
         self.assertEqual(cp.project_card(self.p, 101, "focus")["description"], row["description"])

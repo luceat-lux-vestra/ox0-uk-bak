@@ -37,12 +37,19 @@ class PageMeta(HTMLParser):
         self.ambiguous = False
         self.template_depth = 0
         self.foreign_contexts = []
+        self.foreign_counts = {}
         self.html_ancestors = []
         self.html_positions = {}
         self.foreign_integration = 0
         self.plaintext = False
 
+    def push_foreign_context(self, tag):
+        self.foreign_contexts.append(tag)
+        self.foreign_counts[tag] = self.foreign_counts.get(tag, 0) + 1
+
     def handle_data(self, data):
+        if self.plaintext:
+            return
         # HTMLParser does not consistently implement HTML5 script escaped/
         # double-escaped states. A script comment opener is unsupported.
         if self.cdata_elem == "script" and "<!--" in data:
@@ -51,16 +58,21 @@ class PageMeta(HTMLParser):
     def set_cdata_mode(self, tag, *args, **kwargs):
         # Foreign title/desc etc. are not HTML RCDATA. Do not hide tokens
         # that could switch namespace or supply conflicting metadata.
-        if not self.foreign_contexts:
+        if not self.foreign_contexts and (not self.plaintext or tag == "plaintext"):
             super().set_cdata_mode(tag, *args, **kwargs)
 
     def handle_endtag(self, tag):
+        if self.plaintext:
+            return
         if self.foreign_contexts:
             if tag in {"p", "br"} or (tag in self.html_positions and
-                                      tag not in self.foreign_contexts):
+                                      tag not in self.foreign_counts):
                 self.ambiguous = True
             if tag == self.foreign_contexts[-1]:
                 self.foreign_contexts.pop()
+                self.foreign_counts[tag] -= 1
+                if not self.foreign_counts[tag]:
+                    del self.foreign_counts[tag]
                 if tag in self.FOREIGN_INTEGRATION:
                     self.foreign_integration -= 1
             elif tag in {"svg", "math"} or tag in self.FOREIGN_INTEGRATION:
@@ -80,6 +92,8 @@ class PageMeta(HTMLParser):
             self.template_depth -= 1
 
     def handle_startendtag(self, tag, attrs):
+        if self.plaintext:
+            return
         # HTML non-void elements are not closed by a trailing slash.
         self.handle_starttag(tag, attrs)
         if self.foreign_contexts and self.foreign_contexts[-1] == tag:
@@ -88,12 +102,14 @@ class PageMeta(HTMLParser):
             self.set_cdata_mode(tag)
 
     def handle_starttag(self, tag, attrs):
+        if self.plaintext:
+            return
         # Ignore ordinary foreign content; fail closed on unsupported
         # namespace transitions or possible HTML metadata at integration
         # points. Track nested root/integration contexts, not ordinary
         # foreign elements; a mismatched context close is ambiguous.
         if tag in {"svg", "math"}:
-            self.foreign_contexts.append(tag)
+            self.push_foreign_context(tag)
             return
         if self.foreign_contexts:
             if (tag in self.FOREIGN_BREAKOUT or
@@ -107,7 +123,7 @@ class PageMeta(HTMLParser):
                 # Reject that unsupported transition rather than guess.
                 if self.foreign_integration:
                     self.ambiguous = True
-                self.foreign_contexts.append(tag)
+                self.push_foreign_context(tag)
                 self.foreign_integration += 1
             return
         if tag not in {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
@@ -228,7 +244,8 @@ def verify_publication(client, row, source, cfg, now, sitemap=None):
         return None, "ambiguous_page_metadata"
     meta.feed(text)
     meta.close()
-    if meta.ambiguous or meta.foreign_contexts or meta.template_depth or meta.cdata_elem:
+    if (meta.ambiguous or meta.foreign_contexts or meta.template_depth or
+            meta.cdata_elem not in (None, "plaintext")):
         return None, "ambiguous_page_metadata"
     if len(meta.langs) != 1 or not publication_language(meta.langs[0], ("en", "ko")):
         return None, "page_language_not_confirmed"

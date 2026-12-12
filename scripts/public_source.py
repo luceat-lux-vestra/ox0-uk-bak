@@ -113,6 +113,11 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
             core.need(not codings or all(part.strip().lower() == "identity"
                       for coding in codings for part in coding.split(",")),
                       "public source requires identity content encoding")
+            if live and url == vs.CANONICAL:
+                media_types = response.headers.get_all("Content-Type") or []
+                core.need(len(media_types) == 1 and
+                          media_types[0].split(";", 1)[0].strip().lower() == "text/html",
+                          "live homepage requires text/html content type")
             return transport.read_bounded(response, limit)
     except HTTPError as exc:
         code = exc.code

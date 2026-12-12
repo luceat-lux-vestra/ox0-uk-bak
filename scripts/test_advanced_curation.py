@@ -347,6 +347,56 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(parser.html_ancestors, [])
         self.assertEqual(parser.html_positions, {})
 
+    def test_foreign_context_membership_uses_counts(self):
+        class NoScanStack(list):
+            def __contains__(self, item):
+                raise AssertionError("foreign membership must use tag counts")
+
+        parser = publications.PageMeta()
+        parser.foreign_contexts = NoScanStack()
+        parser.feed("<html><article>" + "<svg>" * 10000)
+        self.assertEqual(parser.foreign_counts, {"svg": 10000})
+        parser.feed("</article>" * 10000)
+        self.assertTrue(parser.ambiguous)
+        parser.feed("</svg>" * 10000 + "</article></html>")
+        self.assertEqual(parser.foreign_contexts, [])
+        self.assertEqual(parser.foreign_counts, {})
+
+        parser = publications.PageMeta()
+        parser.foreign_contexts = NoScanStack()
+        parser.feed("<html><svg><math><mi>x</mi></math><svg/></svg></html>")
+        parser.close()
+        self.assertFalse(parser.ambiguous)
+        self.assertEqual(parser.foreign_counts, {})
+        self.assertEqual(parser.foreign_integration, 0)
+
+    def test_plaintext_eof_preserves_only_preceding_metadata(self):
+        from unittest.mock import patch
+
+        prefix = self.html().replace("</html>", "<body>")
+        tail = ('<plaintext>literal <svg><template><script>'
+                '<link rel="canonical" href="https://ek.ox0.uk/other">')
+        modes = publications.PageMeta.CDATA_CONTENT_ELEMENTS
+        # Exercise both tokenizers that do and do not enter a plaintext mode.
+        for cdata in (tuple(tag for tag in modes if tag != "plaintext"),
+                      tuple(tag for tag in modes if tag != "plaintext") + ("plaintext",)):
+            with self.subTest(cdata=cdata), patch.object(
+                    publications.PageMeta, "CDATA_CONTENT_ELEMENTS", cdata):
+                result, reason = publications.verify_publication(
+                    Client(prefix + tail), self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(reason)
+                self.assertEqual(result["url_evidence"], "canonical")
+                self.assertEqual(result["date_source"], "page_publication_metadata")
+                result, reason = publications.verify_publication(
+                    Client('<html lang="en"><plaintext>' + prefix),
+                    self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(result)
+                self.assertEqual(reason, "canonical_not_confirmed")
+        result, reason = publications.verify_publication(
+            Client(prefix + "<script>unfinished"), self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(result)
+        self.assertEqual(reason, "ambiguous_page_metadata")
+
     def test_canonical_not_guessed(self):
         row, reason = publications.verify_publication(Client(self.html(canonical="https://ek.ox0.uk/other")),
                                             self.row, self.source, self.cfg, NOW)
