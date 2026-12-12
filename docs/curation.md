@@ -488,7 +488,7 @@ the production schedule or deployment permissions.
 
 ## Final review hardening
 
-PR-file pagination uses a dedicated configured budget covering the 3,000-file limit. All retry delays share the same per-request budget. Bounded HTTP reads reject truncated fixed-length bodies; incomplete chunked responses reach the collection fallback or failed live verification. Writing requires its locale catalogue, ambiguous page evidence attributes are rejected, PR text cannot establish upstream fixes, and selected Featured repository eligibility is rechecked after collection. Retention requires both live-byte comparisons. These are independently exercised by offline regression tests; external source compatibility requires live revalidation.
+PR-file pagination uses a dedicated configured budget covering the 3,000-file limit and a terminal-page probe; incomplete or rejected probes fail closed. Project names and descriptions have independent configured editorial limits, separate from publication titles. RSS rows with identical normalized evidence are deduplicated; conflicting rows for the same URL fail closed. All retry delays share the same per-request budget. Bounded HTTP reads reject truncated fixed-length bodies; incomplete chunked responses reach the collection fallback or failed live verification. Writing requires its locale catalogue, ambiguous page evidence attributes are rejected, PR text cannot establish upstream fixes, and selected Featured repository eligibility is rechecked after collection. Retention requires both live-byte comparisons. These are independently exercised by offline regression tests; external source compatibility requires live revalidation.
 
 ### Input and section completion contract
 

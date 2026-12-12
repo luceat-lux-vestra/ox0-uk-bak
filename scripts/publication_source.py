@@ -162,7 +162,7 @@ def parse_feed(data, source, cfg, now):
     core.need(root.tag == "rss" and len(channels) == 1, "unexpected RSS structure")
     items = channels[0].findall("item")
     core.need(len(items) <= cfg["max_items_per_feed"], "feed item cap")
-    result, seen = [], set()
+    result, seen = [], {}
     for item in items:
         title = english_title(item.findtext("title"), cfg["max_title_chars"])
         link = public_url((item.findtext("link") or "").strip(), source["host"])
@@ -174,10 +174,12 @@ def parse_feed(data, source, cfg, now):
             feed_date = date.astimezone(timezone.utc).isoformat()
         except (ValueError, TypeError, OverflowError, core.CollectionError):
             feed_date = None
-        core.need(link not in seen, "duplicate feed item URL")
-        seen.add(link)
-        result.append({"source": source["name"], "title": title, "url": link,
-                       "feed_date": feed_date})
+        row = {"source": source["name"], "title": title, "url": link, "feed_date": feed_date}
+        if link in seen:
+            core.need(seen[link] == row, "conflicting duplicate feed item URL")
+            continue
+        seen[link] = row
+        result.append(row)
     return result
 
 

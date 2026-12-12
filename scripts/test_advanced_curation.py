@@ -80,6 +80,16 @@ class PublicationTest(unittest.TestCase):
         self.assertIsNone(rows[1]["feed_date"])
         self.assertNotIn("RAW BODY", str(rows))
 
+    def test_feed_deduplicates_identical_rows_but_rejects_conflicts(self):
+        item = f"<item><title>Concurrency</title><link>{self.url}</link></item>"
+        xml = f"<rss><channel>{item}{item}</channel></rss>".encode()
+        rows = publications.parse_feed(xml, self.source, self.cfg, NOW)
+        self.assertEqual(len(rows), 1)
+        conflicting = item.replace("Concurrency", "Different title")
+        xml = f"<rss><channel>{item}{conflicting}</channel></rss>".encode()
+        with self.assertRaisesRegex(core.CollectionError, "conflicting duplicate"):
+            publications.parse_feed(xml, self.source, self.cfg, NOW)
+
     def test_future_feed_date_uses_verified_page_authority(self):
         xml = (f"<rss><channel><item><title>Concurrency</title><link>{self.url}</link>"
                "<pubDate>Fri, 11 Dec 2026 10:00:00 GMT</pubDate></item></channel></rss>").encode()

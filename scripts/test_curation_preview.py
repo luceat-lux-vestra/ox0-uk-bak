@@ -203,6 +203,15 @@ class SnapshotTest(unittest.TestCase):
             with self.assertRaises(core.CollectionError):
                 cp.validate_snapshot(self.p, rehash(bad), NOW)
 
+    def test_project_editorial_limits_independent_of_publication_title(self):
+        self.p["advanced"]["publications"]["max_title_chars"] = 10
+        row = next(row for row in self.p["projects"] if row["id"] == 101)
+        row["description"] = "A" * 150
+        self.assertEqual(cp.project_card(self.p, 101, "focus")["description"], row["description"])
+        self.p["advanced"]["portfolio"]["max_description_chars"] = 100
+        with self.assertRaisesRegex(core.CollectionError, "invalid project editorial text"):
+            cp.project_card(self.p, 101, "focus")
+
     def test_notable_title_uses_impact_limit_independently(self):
         self.p["advanced"]["impact"]["max_title_chars"] = 200
         self.p["advanced"]["publications"]["max_title_chars"] = 100

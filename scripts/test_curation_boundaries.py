@@ -76,7 +76,7 @@ class BoundaryTest(unittest.TestCase):
                 core.utc(value)
 
     def test_search_budget_independent_of_file_budget(self):
-        self.p["collection"].update(page_size=40, max_pages=20, max_pr_file_pages=75,
+        self.p["collection"].update(page_size=40, max_pages=20, max_pr_file_pages=76,
                                     max_search_results=1000, max_pr_files=3000)
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "policy.json"

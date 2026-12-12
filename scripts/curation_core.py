@@ -114,7 +114,7 @@ def policy_load(path=POLICY):
     need(c["page_size"] <= 100 and c["max_search_results"] <= 1000 and
          c["max_pr_files"] <= 3000 and c["max_history_queries"] <= 128,
          "GitHub pagination bounds exceeded")
-    need(c["max_pr_file_pages"] * c["page_size"] >= c["max_pr_files"],
+    need(c["max_pr_file_pages"] > c["max_pr_files"] // c["page_size"],
          "PR-file pagination budget too small")
     need(c["max_pages"] * c["page_size"] >= c["max_search_results"],
          "search pagination budget too small")

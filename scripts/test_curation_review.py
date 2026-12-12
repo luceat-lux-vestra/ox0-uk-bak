@@ -291,16 +291,16 @@ class TransportTest(unittest.TestCase):
 
     def test_pr_file_budget_separate_and_covers_configured_limit(self):
         limits = self.p["collection"]
-        self.assertGreaterEqual(limits["max_pr_file_pages"] * limits["page_size"], limits["max_pr_files"])
+        self.assertGreater(limits["max_pr_file_pages"], limits["max_pr_files"] // limits["page_size"])
         api = Scripted([[{"id": i}, {"id": i+1}] for i in range(0, 60, 2)])
         api.limits["max_pr_file_pages"] = 30
         with self.assertRaisesRegex(core.CollectionError, "pagination cap"):
             api.pages("/repos/example/product/pulls/7/files", expected=60)
         self.assertEqual(len(api.calls), 30)
-        api = Scripted([[{"id": i}, {"id": i+1}] for i in range(0, 58, 2)] + [[]])
-        api.limits["max_pr_file_pages"] = 30
-        self.assertEqual(len(api.pages("/repos/example/product/pulls/7/files", expected=58)), 58)
-        self.assertEqual(len(api.calls), 30)
+        api = Scripted([[{"id": i}, {"id": i+1}] for i in range(0, 60, 2)] + [[]])
+        api.limits["max_pr_file_pages"] = 31
+        self.assertEqual(len(api.pages("/repos/example/product/pulls/7/files", expected=60)), 60)
+        self.assertEqual(len(api.calls), 31)
         with self.assertRaisesRegex(core.CollectionError, "pagination cap"):
             Scripted([[{"id": 1}, {"id": 2}], [{"id": 3}, {"id": 4}], [{"id": 5}]]).pages("/repos/example/product/releases")
 

@@ -18,7 +18,7 @@ def load():
     p = core.policy_load()
     a = p["advanced"]
     for section, keys in (
-        ("portfolio", ("slots", "min_score", "max_adoption_band")),
+        ("portfolio", ("slots", "min_score", "max_adoption_band", "max_name_chars", "max_description_chars")),
         ("publications", ("max_items", "max_feed_bytes", "max_page_bytes",
                           "max_items_per_feed", "max_title_chars", "max_sitemap_urls",
                           "max_origin_seconds")),
@@ -77,9 +77,9 @@ def load():
                     "invalid Marketplace plugin identity")
         core.need(not row["featured"] or row["role"] == "product", "invalid featured eligibility")
         if row["role"] == "product" and (row["focus"] or row["featured"]):
-            limit = a["publications"]["max_title_chars"]
-            core.need(all(editorial_text_allowed(row.get(key), limit)
-                        for key in ("display_name", "description")), "invalid project editorial text")
+            core.need(editorial_text_allowed(row.get("display_name"), v["max_name_chars"]) and
+                      editorial_text_allowed(row.get("description"), v["max_description_chars"]),
+                      "invalid project editorial text")
     return p
 
 
