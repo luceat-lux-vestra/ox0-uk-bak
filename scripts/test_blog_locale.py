@@ -93,8 +93,40 @@ class LocaleTest(unittest.TestCase):
         for path, query in self.api.calls[1:]:
             self.assertEqual(query, {"ref": "a" * 40})
 
+    def test_incomplete_draft_and_trimmed_manifest_match_publication(self):
+        self.api.variants[0] = {"slug": " \ufeffenglish\u00a0", "locale": " en "}
+        original = self.api.get
+        draft = self.api.manifest_path.replace("/article/", "/draft/")
+
+        def get(path, **query):
+            if path == self.api.directory_path:
+                return [{"type": "dir", "name": "draft"}, {"type": "dir", "name": "article"}]
+            if path == draft:
+                return {"encoding": "base64", "content": base64.b64encode(b'{"variants":[]}').decode()}
+            return original(path, **query)
+
+        cfg = self.p["advanced"]["publications"]
+        cfg["sources"] = [self.source]
+        url = "https://blog.ox0.uk/english/"
+        feed_url = "https://blog.ox0.uk" + self.source["path"]
+
+        class Feed:
+            def get(self, link, host, limit, accept):
+                if link == feed_url:
+                    return (f"<rss><channel><item><title>English article</title><link>{url}</link>"
+                            "<pubDate>Wed, 09 Dec 2026 10:00:00 GMT</pubDate></item></channel></rss>").encode()
+                if link == url:
+                    return f'<html lang="en"><link rel="canonical" href="{url}"></html>'.encode()
+                raise AssertionError(link)
+
+        with patch.object(self.api, "get", side_effect=get), patch.object(
+                publications, "repo_meta", side_effect=self.metadata):
+            rows, coverage = publications.collect_latest(Feed(), self.p, NOW, self.api)
+        self.assertEqual([row["url"] for row in rows], [url])
+        self.assertEqual(coverage[self.source["name"]]["status"], "complete")
+
     def test_duplicate_slug_is_error(self):
-        self.api.variants.append({"slug": "english", "locale": "ko-KR"})
+        self.api.variants.append({"slug": " english ", "locale": "ko-KR"})
         with self.assertRaisesRegex(core.CollectionError, "duplicate Blog locale"):
             bl.collect_locales(self.api, self.p, self.source, self.metadata)
 

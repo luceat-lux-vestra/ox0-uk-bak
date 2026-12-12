@@ -53,7 +53,7 @@ class SearchCapacityError(CollectionError):
 class GitHubHTTPError(CollectionError):
     """Sanitized HTTP failure; never include response bodies or credentials."""
 
-    def __init__(self, status, path, headers):
+    def __init__(self, status, path, headers, *, graphql_throttle=False):
         self.status = status
         self.remaining = self._number(headers.get("X-RateLimit-Remaining"))
         self.reset = self._number(headers.get("X-RateLimit-Reset"))
@@ -61,8 +61,8 @@ class GitHubHTTPError(CollectionError):
         resource = headers.get("X-RateLimit-Resource", "")
         self.resource = resource if resource in {"core", "search", "graphql", "code_search"} else "unknown"
         self.category = (
-            "primary_rate_limit" if status in {403, 429} and self.remaining == 0 else
-            "secondary_or_throttled" if status == 429 or (status == 403 and self.retry_after is not None) else
+            "primary_rate_limit" if (graphql_throttle or status in {403, 429}) and self.remaining == 0 else
+            "secondary_or_throttled" if graphql_throttle or status == 429 or (status == 403 and self.retry_after is not None) else
             "forbidden_unknown" if status == 403 else
             "not_found_or_inaccessible" if status == 404 else
             "authentication" if status == 401 else "http"
@@ -83,12 +83,27 @@ class GitHubHTTPError(CollectionError):
             if self.retry_after is not None:
                 wait = max(wait, self.retry_after)
         elif self.category == "secondary_or_throttled":
-            wait = self.retry_after if self.retry_after is not None else limits["secondary_backoff_seconds"] * 2 ** attempt
+            backoff = limits["secondary_backoff_seconds"]
+            if self.status == 200:
+                backoff = max(60, backoff)  # GitHub GraphQL secondary-limit minimum.
+            wait = self.retry_after if self.retry_after is not None else backoff * 2 ** attempt
         elif self.status in {500, 502, 503, 504}:
             wait = 2 ** attempt
         else:
             return None
         return wait if wait <= limits["max_rate_wait_seconds"] else None
+
+
+def graphql_throttled(result):
+    """Only explicit rate-limit errors are retryable; never consume partial data."""
+    errors = result.get("errors") if isinstance(result, dict) else None
+    return isinstance(errors, list) and bool(errors) and all(
+        isinstance(error, dict) and (
+            error.get("type") == "RATE_LIMITED" or
+            (error.get("type") is None and isinstance(error.get("message"), str) and
+             error["message"].startswith(("You have exceeded a secondary rate limit.",
+                                          "API rate limit exceeded for "))))
+        for error in errors)
 
 
 def get_object(api, path, **query):
@@ -137,12 +152,19 @@ class GitHub:
                 with self.opener.open(Request(url, headers=headers, data=data),
                                       timeout=self.limits["timeout_seconds"]) as response:
                     raw = read_bounded(response, self.limits["max_response_bytes"])
-                    return decode_json(raw, "GitHub")
-            except HTTPError as exc:
-                try:
-                    failure = GitHubHTTPError(exc.code, path, exc.headers)
-                finally:
-                    exc.close()
+                    result = decode_json(raw, "GitHub")
+                    if path == "/graphql" and graphql_throttled(result):
+                        raise GitHubHTTPError(response.status, path, response.headers,
+                                              graphql_throttle=True)
+                    return result
+            except (HTTPError, GitHubHTTPError) as exc:
+                if isinstance(exc, HTTPError):
+                    try:
+                        failure = GitHubHTTPError(exc.code, path, exc.headers)
+                    finally:
+                        exc.close()
+                else:
+                    failure = exc
                 delay = failure.delay(self.limits, time.time(), attempt)
                 if (delay is None or attempt == self.limits["max_retries"] or
                         waited + delay > self.limits["max_rate_wait_seconds"]):

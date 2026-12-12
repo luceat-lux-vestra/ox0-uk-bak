@@ -146,6 +146,16 @@ def recheck_projects(api, p, families, featured, focus_coverage=None):
                     raise core.VisibilityError("selected Focus member eligibility changed")
 
 
+def section_error_diagnostic(error):
+    """Expose only normalized GitHub fields; never stringify external errors."""
+    label = type(error).__name__
+    cause = error if isinstance(error, gh.GitHubHTTPError) else error.__cause__
+    if isinstance(cause, gh.GitHubHTTPError):
+        label += (f":status={cause.status} category={cause.category} resource={cause.resource}"
+                  f" remaining={cause.remaining} reset={cause.reset} retry_after={cause.retry_after}")
+    return label
+
+
 def collect(p, api, client, now, previous=None, *, isolate=False):
     # Preview is strict; production can emit only fully collected fresh sections.
     sections = {name: [] for name in SECTIONS}
@@ -208,10 +218,11 @@ def collect(p, api, client, now, previous=None, *, isolate=False):
     if failure is None:
         try:
             recheck_projects(api, p, selection["selected"], sections["featured"], coverage.get("focus"))
-        except SECTION_ERRORS:
+        except SECTION_ERRORS as exc:
             # Unconfirmed final eligibility is a visibility failure, so stale
             # retained project evidence cannot bypass the final gate either.
             failure = core.VisibilityError("final selected project eligibility not confirmed")
+            failure.__cause__ = exc
     if failure is not None:
         if not isolate:
             raise failure
@@ -223,7 +234,7 @@ def collect(p, api, client, now, previous=None, *, isolate=False):
         for name in unavailable:
             sections[name] = []
             coverage.pop(name, None)
-            print("CURATION_SECTION_ERROR=" + name + ":" + type(errors[name]).__name__)
+            print("CURATION_SECTION_ERROR=" + name + ":" + section_error_diagnostic(errors[name]))
         if "focus" in errors:
             selection = {"selected": [], "challenge": None, "date": now.date().isoformat()}
         if len(unavailable) == len(SECTIONS):

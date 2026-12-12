@@ -11,6 +11,10 @@ import curation_core as core
 import github_source as gh
 
 
+# ECMAScript String.trim whitespace, matching the ox0-blog producer.
+MANIFEST_TRIM = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+
+
 def collect_locales(api, policy, source, repo_meta):
     c = source["locale_catalogue"]
     repo = policy["owner"] + "/" + c["repo"]
@@ -47,13 +51,15 @@ def collect_locales(api, policy, source, repo_meta):
         manifest = core.decode_json(raw, "Blog manifest")
         core.need(isinstance(manifest, dict), "invalid Blog manifest object")
         variants = manifest.get("variants")
-        core.need(isinstance(variants, list) and variants, "missing Blog locale variants")
+        core.need(isinstance(variants, list), "missing Blog locale variants")
         for variant in variants:
             core.need(isinstance(variant, dict), "invalid Blog locale variant")
             slug, locale = variant.get("slug"), variant.get("locale")
-            core.need(isinstance(slug, str) and core.SLUG.fullmatch(slug) and
-                    slug not in {".", ".."} and isinstance(locale, str) and locale,
-                    "invalid Blog locale variant")
+            core.need(isinstance(slug, str) and isinstance(locale, str),
+                      "invalid Blog locale variant")
+            slug, locale = slug.strip(MANIFEST_TRIM), locale.strip(MANIFEST_TRIM)
+            core.need(core.SLUG.fullmatch(slug) and slug not in {".", ".."} and locale,
+                      "invalid Blog locale variant")
             core.need(slug not in locales, "duplicate Blog locale slug")
             entry_bytes = len(json.dumps(slug, ensure_ascii=True)) + 2 + len(json.dumps(locale, ensure_ascii=True))
             output_bytes += entry_bytes + (2 if locales else 0)

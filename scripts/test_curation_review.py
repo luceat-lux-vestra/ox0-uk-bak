@@ -345,6 +345,38 @@ class TransportTest(unittest.TestCase):
             no_token.issue_closure("upstream/product", 12)
         opened.assert_not_called()
 
+    def test_graphql_http_200_throttling_uses_shared_retry_budget(self):
+        self.p["collection"].update(max_retries=2, max_rate_wait_seconds=10)
+        api = gh.GitHub(self.p, "fixture-token")
+        result = {"nameWithOwner": "upstream/product"}
+        good = {"data": {"repository": result}}
+
+        def reply(payload, **headers):
+            res = response(data=json.dumps(payload).encode("utf-8"))
+            for key, value in headers.items():
+                res.headers[key.replace("_", "-")] = str(value)
+            return res
+
+        throttled = {"errors": [{"type": "RATE_LIMITED"}], "data": good["data"]}
+        for headers, delay in (({"X_RateLimit_Remaining": 0, "X_RateLimit_Reset": 1003}, 4),
+                               ({"Retry_After": 2}, 2)):
+            with self.subTest(headers=headers), patch.object(gh.time, "time", return_value=1000), \
+                 patch.object(gh.time, "sleep") as sleep, patch.object(
+                     api.opener, "open", side_effect=[reply(throttled, **headers), reply(good)]) as opened:
+                self.assertEqual(api.issue_closure("upstream/product", 12), result)
+                self.assertEqual(opened.call_count, 2)
+                sleep.assert_called_once_with(delay)
+        for payload, headers in ((throttled, {"Retry_After": 11}), (throttled, {}),
+                                 ({"errors": [{"type": "NOT_FOUND"}], "data": good["data"]},
+                                  {"X_RateLimit_Remaining": 0}),
+                                 ({"errors": [{"type": "RATE_LIMITED"}, {"type": "FORBIDDEN"}]}, {"Retry_After": 1})):
+            with self.subTest(payload=payload, headers=headers), patch.object(
+                    gh.time, "sleep") as sleep, patch.object(api.opener, "open",
+                    return_value=reply(payload, **headers)) as opened, self.assertRaises(core.CollectionError):
+                api.issue_closure("upstream/product", 12)
+            opened.assert_called_once()
+            sleep.assert_not_called()
+
     def test_pr_file_budget_separate_and_covers_configured_limit(self):
         limits = self.p["collection"]
         self.assertGreater(limits["max_pr_file_pages"], limits["max_pr_files"] // limits["page_size"])

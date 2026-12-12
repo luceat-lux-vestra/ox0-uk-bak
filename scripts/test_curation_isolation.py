@@ -1,5 +1,6 @@
 """Offline section isolation, trust boundary, and degraded publication tests."""
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
+from io import StringIO
 from copy import deepcopy
 from pathlib import Path
 import tempfile
@@ -59,6 +60,21 @@ class IsolationTest(unittest.TestCase):
         self.assertEqual(s["sections"]["notable"], self.cards["notable"])
         self.meta.assert_called()
         self.assertEqual(s["sections"]["featured"], [])
+
+    def test_section_diagnostics_only_emit_typed_safe_fields(self):
+        self.featured.side_effect = gh.GitHubHTTPError(
+            403, "/repos/secret-token", {"X-RateLimit-Remaining": "0",
+                                        "X-RateLimit-Resource": "core",
+                                        "X-RateLimit-Reset": "1030"})
+        self.notable.side_effect = core.CollectionError("secret-body")
+        output = StringIO()
+        with redirect_stdout(output):
+            self.collect()
+        log = output.getvalue()
+        self.assertIn("featured:GitHubHTTPError:status=403 category=primary_rate_limit resource=core", log)
+        self.assertIn("notable:CollectionError\n", log)
+        self.assertNotIn("secret-token", log)
+        self.assertNotIn("secret-body", log)
 
     def test_focus_failure_removes_tie_breaker_and_challenge(self):
         self.focus.side_effect = core.CollectionError("search unavailable")
