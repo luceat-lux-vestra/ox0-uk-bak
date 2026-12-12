@@ -379,8 +379,8 @@ class TransportTest(unittest.TestCase):
                                  ({"errors": [{"type": "FORBIDDEN", "code": "graphql_rate_limit"}]}, {"Retry_After": 1}),
                                  ({"errors": app_throttled["errors"] + [{"type": "FORBIDDEN"}]}, {"Retry_After": 1}),
                                  ({"errors": [{"type": "RATE_LIMITED"}, {"type": "FORBIDDEN"}]}, {"Retry_After": 1})):
-            with self.subTest(payload=payload, headers=headers), patch.object(
-                    gh.time, "sleep") as sleep, patch.object(api.opener, "open",
+            with self.subTest(payload=payload, headers=headers), patch.object(gh.time, "time", return_value=1000), \
+                 patch.object(gh.time, "sleep") as sleep, patch.object(api.opener, "open",
                     return_value=reply(payload, **headers)) as opened, self.assertRaises(core.CollectionError):
                 api.issue_closure("upstream/product", 12)
             opened.assert_called_once()
