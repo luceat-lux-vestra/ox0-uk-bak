@@ -322,6 +322,31 @@ class PublicationTest(unittest.TestCase):
             parser.close()
             self.assertEqual(parser.canonicals, [url] if accepted else [])
 
+    def test_html_ancestor_tracking_avoids_stack_scans(self):
+        class NoScanStack(list):
+            def __contains__(self, item):
+                raise AssertionError("ancestor membership must use the index")
+
+            def __getitem__(self, key):
+                if isinstance(key, slice):
+                    raise AssertionError("ancestor stack must not be copied")
+                return super().__getitem__(key)
+
+        parser = publications.PageMeta()
+        parser.html_ancestors = NoScanStack()
+        parser.feed("<html lang='en'><div>" + "<section>" * 10000
+                    + "</section>" * 10000 + "</div>")
+        self.assertEqual(parser.html_ancestors, ["html"])
+        self.assertEqual(parser.html_positions, {"html": [0]})
+        parser.feed("<div><span><div><em></div></span></div>")
+        self.assertEqual(parser.html_ancestors, ["html"])
+        self.assertEqual(parser.html_positions, {"html": [0]})
+        parser.feed("<article><svg></article></svg></article></html>")
+        parser.close()
+        self.assertTrue(parser.ambiguous)
+        self.assertEqual(parser.html_ancestors, [])
+        self.assertEqual(parser.html_positions, {})
+
     def test_canonical_not_guessed(self):
         row, reason = publications.verify_publication(Client(self.html(canonical="https://ek.ox0.uk/other")),
                                             self.row, self.source, self.cfg, NOW)
@@ -389,6 +414,31 @@ class PublicationTest(unittest.TestCase):
                     ac.load()
             finally:
                 source["date_authority"] = "page_or_feed_order"
+
+    def test_invalid_og_candidate_date_does_not_fetch_sitemap(self):
+        prefix = ('<html lang="en"><meta property="og:url" content="' + self.url + '">')
+        def sitemap():
+            self.fail("ineligible OG candidate must not request sitemap")
+        for metadata, expected in (
+            ('<meta itemprop="datePublished" content="unknown">', "invalid_publication_date"),
+            ('<meta itemprop="datePublished" content="2099-01-01T00:00:00Z">', "future_publication"),
+            ('<meta itemprop="datePublished" content="2026-12-09T00:00:00Z">'
+             '<meta itemprop="datePublished" content="2026-12-08T00:00:00Z">', "conflicting_publication_date"),
+        ):
+            with self.subTest(expected=expected):
+                result, reason = publications.verify_publication(
+                    Client(prefix + metadata + "</html>"), self.row, self.source, self.cfg, NOW, sitemap)
+                self.assertIsNone(result)
+                self.assertEqual(reason, expected)
+        calls = []
+        def matching_sitemap():
+            calls.append(self.url)
+            return {self.url}
+        result, reason = publications.verify_publication(
+            Client(prefix + "</html>"), self.row, self.source, self.cfg, NOW, matching_sitemap)
+        self.assertIsNone(reason)
+        self.assertEqual(result["url_evidence"], "og_url_and_public_sitemap")
+        self.assertEqual(calls, [self.url])
 
     def test_malformed_date_rejects_article_without_feed_fallback(self):
         for date in ("unknown", "2026-99-99T00:00:00Z"):

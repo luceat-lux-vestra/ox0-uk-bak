@@ -38,6 +38,7 @@ class PageMeta(HTMLParser):
         self.template_depth = 0
         self.foreign_contexts = []
         self.html_ancestors = []
+        self.html_positions = {}
         self.foreign_integration = 0
         self.plaintext = False
 
@@ -55,7 +56,7 @@ class PageMeta(HTMLParser):
 
     def handle_endtag(self, tag):
         if self.foreign_contexts:
-            if tag in {"p", "br"} or (tag in self.html_ancestors and
+            if tag in {"p", "br"} or (tag in self.html_positions and
                                       tag not in self.foreign_contexts):
                 self.ambiguous = True
             if tag == self.foreign_contexts[-1]:
@@ -65,9 +66,16 @@ class PageMeta(HTMLParser):
             elif tag in {"svg", "math"} or tag in self.FOREIGN_INTEGRATION:
                 self.ambiguous = True
             return
-        if tag in self.html_ancestors:
-            index = len(self.html_ancestors) - 1 - self.html_ancestors[::-1].index(tag)
-            del self.html_ancestors[index:]
+        if tag in self.html_positions:
+            index = self.html_positions[tag][-1]
+            # Each tracked element is removed at most once, including
+            # mismatched closes that implicitly discard intervening tags.
+            while len(self.html_ancestors) > index:
+                closed = self.html_ancestors.pop()
+                positions = self.html_positions[closed]
+                positions.pop()
+                if not positions:
+                    del self.html_positions[closed]
         if tag == "template" and self.template_depth:
             self.template_depth -= 1
 
@@ -104,6 +112,7 @@ class PageMeta(HTMLParser):
             return
         if tag not in {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
                        "meta", "param", "source", "track", "wbr"}:
+            self.html_positions.setdefault(tag, []).append(len(self.html_ancestors))
             self.html_ancestors.append(tag)
         if tag == "plaintext":
             self.plaintext = True
@@ -234,9 +243,6 @@ def verify_publication(client, row, source, cfg, now, sitemap=None):
         url_evidence = "canonical"
     elif (source["url_authority"] == "canonical_or_og_sitemap" and
           len(meta.og_urls) == 1 and public_url(meta.og_urls[0], host) == url):
-        urls = sitemap() if callable(sitemap) else sitemap
-        if urls is None or url not in urls:
-            return None, "canonical_not_confirmed"
         url_evidence = "og_url_and_public_sitemap"
     else:
         return None, "canonical_not_confirmed"
@@ -260,6 +266,11 @@ def verify_publication(client, row, source, cfg, now, sitemap=None):
     sort_at = published or core.utc(row["feed_date"])
     if sort_at > now:
         return None, "future_publication"
+    # Only otherwise eligible OG candidates require network-backed proof.
+    if url_evidence == "og_url_and_public_sitemap":
+        urls = sitemap() if callable(sitemap) else sitemap
+        if urls is None or url not in urls:
+            return None, "canonical_not_confirmed"
     return {**row, "published": published.isoformat() if published else None,
             "sort_at": sort_at.isoformat(), "date_source": date_source, "url_evidence": url_evidence,
             "language": meta.langs[0], "language_label": "Article in Korean" if lang == "ko" else None}, None

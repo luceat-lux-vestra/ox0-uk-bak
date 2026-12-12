@@ -54,7 +54,11 @@ class LocaleTest(unittest.TestCase):
             bl.collect_locales(self.api, self.p, self.source, self.metadata)
 
     def test_aggregate_locale_output_budget(self):
-        self.p["collection"]["max_response_bytes"] = 2
+        variants = {"english": "en", "korean": "ko-KR"}
+        cap = len(json.dumps(variants, ensure_ascii=True))
+        self.p["collection"]["max_response_bytes"] = cap
+        self.assertEqual(bl.collect_locales(self.api, self.p, self.source, self.metadata), variants)
+        self.p["collection"]["max_response_bytes"] = cap - 1
         with self.assertRaisesRegex(core.CollectionError, "Blog locale output cap"):
             bl.collect_locales(self.api, self.p, self.source, self.metadata)
 

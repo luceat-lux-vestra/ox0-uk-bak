@@ -473,17 +473,17 @@ class RankingTest(unittest.TestCase):
         self.assertIsNone(later["challenge"])
 
     def test_challenge_requires_full_prior_selection_and_resets_on_vacancy(self):
-        self.p["focus"].update(slots=2, switch_margin=0.15, confirm_days=2)
+        self.p["focus"].update(slots=2, switch_margin=0.15, confirm_days=3)
         ranked = [{"family": 102, "score": 10}, {"family": 103, "score": 9},
                   {"family": 101, "score": 2}]
-        prior = {"selected": [101], "challenge": {"challenger": 103, "incumbent": 101, "count": 1},
+        prior = {"selected": [101], "challenge": {"challenger": 103, "incumbent": 101, "count": 2},
                  "date": "2026-12-09"}
         with self.assertRaisesRegex(core.CollectionError, "invalid challenge state"):
             ranking.focus_select(self.p, ranked, NOW, prior)
         prior["selected"].append(105)
         result = ranking.focus_select(self.p, ranked, NOW, prior)
         self.assertEqual(result["selected"], [102, 101])
-        self.assertEqual(result["challenge"], prior["challenge"])
+        self.assertEqual(result["challenge"], {"challenger": 103, "incumbent": 101, "count": 1})
 
     def test_ineligible_incumbent_replaced_immediately(self):
         ranked = [{"family": 103, "score": 2}, {"family": 102, "score": 1}]
