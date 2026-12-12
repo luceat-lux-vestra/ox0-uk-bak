@@ -94,6 +94,7 @@ class LocaleTest(unittest.TestCase):
             self.assertEqual(query, {"ref": "a" * 40})
 
     def test_incomplete_draft_and_trimmed_manifest_match_publication(self):
+        self.source["locale_catalogue"]["max_entries"] = 3
         self.api.variants[0] = {"slug": " \ufeffenglish\u00a0", "locale": " en "}
         original = self.api.get
         draft = self.api.manifest_path.replace("/article/", "/draft/")
