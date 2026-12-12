@@ -151,6 +151,11 @@ class BoundaryTest(unittest.TestCase):
         parser.feed('<html lang="en"><svg/><head>' + link + "</head>")
         self.assertEqual(parser.canonicals, [url])
 
+    def test_foreign_end_tag_can_expose_conflicting_metadata(self):
+        parser = publications.PageMeta()
+        parser.feed('<html lang="en"><div><svg></div><link rel="canonical" href="https://blog.ox0.uk/other"></svg>')
+        self.assertTrue(parser.ambiguous)
+
     def test_publication_itemprop_tokens_and_property_are_independent(self):
         parser = publications.PageMeta()
         parser.feed('<meta property="og:type" itemprop="datePublished dateCreated" content="2026-12-09">'

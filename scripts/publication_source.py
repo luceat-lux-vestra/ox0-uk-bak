@@ -37,6 +37,7 @@ class PageMeta(HTMLParser):
         self.ambiguous = False
         self.template_depth = 0
         self.foreign_contexts = []
+        self.html_ancestors = []
         self.foreign_integration = 0
         self.plaintext = False
 
@@ -54,7 +55,8 @@ class PageMeta(HTMLParser):
 
     def handle_endtag(self, tag):
         if self.foreign_contexts:
-            if tag in {"p", "br"}:
+            if tag in {"p", "br"} or (tag in self.html_ancestors and
+                                      tag not in self.foreign_contexts):
                 self.ambiguous = True
             if tag == self.foreign_contexts[-1]:
                 self.foreign_contexts.pop()
@@ -63,6 +65,9 @@ class PageMeta(HTMLParser):
             elif tag in {"svg", "math"} or tag in self.FOREIGN_INTEGRATION:
                 self.ambiguous = True
             return
+        if tag in self.html_ancestors:
+            index = len(self.html_ancestors) - 1 - self.html_ancestors[::-1].index(tag)
+            del self.html_ancestors[index:]
         if tag == "template" and self.template_depth:
             self.template_depth -= 1
 
@@ -97,6 +102,9 @@ class PageMeta(HTMLParser):
                 self.foreign_contexts.append(tag)
                 self.foreign_integration += 1
             return
+        if tag not in {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+                       "meta", "param", "source", "track", "wbr"}:
+            self.html_ancestors.append(tag)
         if tag == "plaintext":
             self.plaintext = True
         if self.plaintext:

@@ -9,12 +9,13 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 from urllib.parse import quote
 
 from curation_core import (POLICY, CollectionError, VisibilityError, decode_json,
                            need, policy_load, positive, read_bounded_file, utc)
 from github_source import API, GitHub, get_object
-from curation_rank import focus_rank, focus_select
+from curation_rank import focus_rank, focus_select, validate_previous_selection
 from repository_source import ReleaseEvidence, repo_meta
 
 
@@ -156,6 +157,7 @@ def main():
         if args.previous:
             need(isinstance(previous, dict) and isinstance(previous.get("selected"), list),
                  "invalid prior selection")
+        validate_previous_selection(p, now, previous)
         eligible, events, coverage = collect(GitHub(p, os.getenv("GITHUB_TOKEN")), p, now)
         ranked = focus_rank(p, eligible, events, now)
         selection = focus_select(p, ranked, now, previous)
@@ -163,9 +165,9 @@ def main():
                              "eligible_families": sorted(eligible), "coverage": coverage,
                              "ranked": ranked, "selection": selection},
                             indent=2, sort_keys=True, allow_nan=False, ensure_ascii=True)
-        # Leave room for stdout's newline even on platforms using CRLF.
-        need(len(output.encode("ascii")) + len(os.linesep) <= limit, "Focus diagnostic size exceeded")
-        print(output)
+        data = (output + "\n").encode("ascii")
+        need(len(data) <= limit, "Focus diagnostic size exceeded")
+        sys.stdout.buffer.write(data)
     except (CollectionError, ValueError, TypeError, KeyError, AttributeError, OSError, re.error) as exc:
         raise SystemExit("Curation dry-run failed: " + str(exc) if isinstance(exc, CollectionError)
                          else "Curation dry-run failed: invalid configuration or source data") from None

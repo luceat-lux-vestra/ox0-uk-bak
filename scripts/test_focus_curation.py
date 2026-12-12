@@ -119,6 +119,14 @@ class PaginationTest(unittest.TestCase):
             with self.subTest(value=value), self.assertRaisesRegex(core.CollectionError, "invalid list page"):
                 Scripted([[value]]).pages("/files")
 
+    def test_full_expected_page_requires_terminal_evidence(self):
+        rows = [{"id": 1}, {"id": 2}]
+        api = Scripted([rows, []])
+        self.assertEqual(api.pages("/files", expected=2), rows)
+        self.assertEqual(len(api.calls), 2)
+        with self.assertRaisesRegex(core.CollectionError, "list total changed"):
+            Scripted([rows, [{"id": 3}]]).pages("/files", expected=2)
+
     def test_incomplete_file_pages_fail(self):
         with self.assertRaisesRegex(core.CollectionError, "incomplete list"):
             Scripted([[{"id": 1}]]).pages("/files", expected=2)
@@ -178,6 +186,15 @@ class PolicyTest(unittest.TestCase):
                  self.assertRaisesRegex(SystemExit, "previous selection size exceeded"):
                 fc.main()
             collect.assert_not_called()
+
+    def test_previous_cli_rejects_invalid_selection_before_collection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = Path(tmp) / "previous.json"
+            previous.write_text('{"selected":[true]}', encoding="utf-8")
+            with patch("sys.argv", ["focus_curation.py", "--previous", str(previous)]), patch.object(fc, "policy_load", return_value=fixture_policy()), patch.object(fc, "collect") as collect:
+                with self.assertRaisesRegex(SystemExit, "invalid previous selection"):
+                    fc.main()
+                collect.assert_not_called()
 
     def test_duplicate_identity_rejected(self):
         p = fixture_policy()

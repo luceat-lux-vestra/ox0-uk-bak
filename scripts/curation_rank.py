@@ -53,13 +53,11 @@ def focus_rank(policy, eligible, events, as_of):
     return sorted(result, key=lambda row: (-row["score"], row["family"]))
 
 
-def focus_select(policy, ranked, as_of, previous=None):
+def validate_previous_selection(policy, as_of, previous=None):
     f = policy["focus"]
     need(previous is None or isinstance(previous, dict), "invalid previous state")
-    scores = {row["family"]: row["score"] for row in ranked}
-    order = list(scores)
     today = as_of.date().isoformat()
-    old = previous or {"selected": [], "challenge": None, "date": None}
+    old = previous if previous is not None else {"selected": [], "challenge": None, "date": None}
     need(isinstance(old.get("selected"), list) and
          all(positive(x) for x in old["selected"]) and
          len(set(old["selected"])) == len(old["selected"]) <= f["slots"],
@@ -76,6 +74,16 @@ def focus_select(policy, ranked, as_of, previous=None):
              prior["incumbent"] in old["selected"] and positive(prior["count"]) and
              prior["count"] < f["confirm_days"] and old_date is not None,
              "invalid challenge state")
+    return old
+
+
+def focus_select(policy, ranked, as_of, previous=None):
+    f = policy["focus"]
+    old = validate_previous_selection(policy, as_of, previous)
+    scores = {row["family"]: row["score"] for row in ranked}
+    order = list(scores)
+    today = as_of.date().isoformat()
+    old_date, prior = old.get("date"), old.get("challenge")
     chosen = [identity for identity in old["selected"] if identity in scores]
     for identity in order:
         if len(chosen) < f["slots"] and identity not in chosen:

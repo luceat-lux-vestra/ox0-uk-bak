@@ -170,8 +170,8 @@ class GitHub:
             rows.extend(items)
             if expected is not None:
                 need(len(rows) <= expected, "list total changed")
-                if len(rows) == expected:
-                    return rows
+                # A full final page is not proof of completeness: the
+                # count can change between the detail and file-list reads.
             if len(items) < size:
                 need(expected is None or len(rows) == expected, "incomplete list")
                 return rows
