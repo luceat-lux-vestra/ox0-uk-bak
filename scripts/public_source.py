@@ -43,19 +43,33 @@ def publication_language(value, allowed):
     primary, *subtags = value.lower().split("-")
     if primary not in allowed:
         return False
-    # Extensions require a unique non-x singleton and one or more 2–8
-    # character subtags. Private use consumes the remaining 1–8 character
-    # subtags, including single-character values.
-    used = set()
-    for index, subtag in enumerate(subtags):
-        if len(subtag) != 1:
-            continue
-        if subtag == "x":
-            return index + 1 < len(subtags)
-        if (subtag in used or index + 1 == len(subtags) or
-                len(subtags[index + 1]) == 1):
+    # Application subset: optional script and region, distinct variants,
+    # followed by distinct extension singletons and optional private use.
+    index = 0
+    if index < len(subtags) and re.fullmatch(r"[a-z]{4}", subtags[index]):
+        index += 1
+    if index < len(subtags) and re.fullmatch(r"(?:[a-z]{2}|[0-9]{3})", subtags[index]):
+        index += 1
+    variants = set()
+    while index < len(subtags) and re.fullmatch(r"(?:[a-z0-9]{5,8}|[0-9][a-z0-9]{3})", subtags[index]):
+        if subtags[index] in variants:
             return False
-        used.add(subtag)
+        variants.add(subtags[index])
+        index += 1
+    used = set()
+    while index < len(subtags):
+        singleton = subtags[index]
+        if len(singleton) != 1 or singleton in used:
+            return False
+        index += 1
+        if singleton == "x":
+            return index < len(subtags)
+        used.add(singleton)
+        start = index
+        while index < len(subtags) and len(subtags[index]) >= 2:
+            index += 1
+        if start == index:
+            return False
     return True
 
 
@@ -86,7 +100,7 @@ def public_url(value, host, *, root=False):
 
 def request_public(opener, url, host, limit, accept, timeout, *, live=False):
     """Worker-side bounded HTTP request; no redirects or credentials."""
-    headers = {"User-Agent": "ox0-public-curation", "Accept": accept}
+    headers = {"User-Agent": "ox0-public-curation", "Accept": accept, "Accept-Encoding": "identity"}
     if live:
         headers.update({"User-Agent": "ox0-public-verification",
                         "Cache-Control": "no-cache", "Accept-Encoding": "identity"})
@@ -95,11 +109,10 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
             core.need(response.geturl() == url, "publication redirect rejected")
             core.need(response.status == 200 and "Content-Range" not in response.headers,
                       "public source requires full HTTP 200 response")
-            if live:
-                codings = response.headers.get_all("Content-Encoding") or []
-                core.need(not codings or all(part.strip().lower() == "identity"
-                          for coding in codings for part in coding.split(",")),
-                          "live verification requires identity content encoding")
+            codings = response.headers.get_all("Content-Encoding") or []
+            core.need(not codings or all(part.strip().lower() == "identity"
+                      for coding in codings for part in coding.split(",")),
+                      "public source requires identity content encoding")
             return transport.read_bounded(response, limit)
     except HTTPError as exc:
         code = exc.code

@@ -98,6 +98,21 @@ class TransportTest(unittest.TestCase):
             opener.open.return_value = res
             self.assertEqual(publics.request_public(opener, url, "ek.ox0.uk", 10, "application/json", 1, live=True), b"{}")
 
+    def test_nonlive_source_rejects_nonidentity_encoding(self):
+        res = response(length=2)
+        res.headers["Content-Encoding"] = "gzip"
+        opener = MagicMock()
+        opener.open.return_value = res
+        with self.assertRaisesRegex(core.CollectionError, "identity content encoding"):
+            publics.request_public(opener, "https://ek.ox0.uk/test", "ek.ox0.uk", 10, "application/json", 1)
+        res.read.assert_not_called()
+
+    def test_chunk_framing_budget_counts_extensions(self):
+        wire = BytesIO(b"1;extension\r\na\r\n" * 4 + b"0\r\n\r\n")
+        with patch.object(transport, "MAX_CHUNK_FRAMING_BYTES", 32):
+            with self.assertRaisesRegex(core.CollectionError, "framing budget"):
+                transport.read_chunked(wire, 10)
+
     def test_chunked_wire_framing_requires_complete_terminator(self):
         class Socket:
             def __init__(self, data):
@@ -286,6 +301,12 @@ class TransportTest(unittest.TestCase):
 
 
 class SourcePolicyTest(unittest.TestCase):
+    def test_missing_publication_sources_rejected(self):
+        p = ac.load()
+        p["advanced"]["publications"]["sources"] = []
+        with patch.object(core, "policy_load", return_value=p), self.assertRaisesRegex(core.CollectionError, "incomplete publication sources"):
+            ac.load()
+
     def test_writing_locale_cannot_be_removed(self):
         p = ac.load()
         p["advanced"]["publications"].update(sources=publication_sources(), max_title_chars=240)

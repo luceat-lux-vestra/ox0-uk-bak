@@ -9,6 +9,7 @@ from curation_core import need
 # HTTP field/line size and bound cumulative trailers even for an empty body.
 MAX_FRAMING_LINE = 8192
 MAX_TRAILER_BYTES = 65536
+MAX_CHUNK_FRAMING_BYTES = 1024 * 1024
 
 
 def framing_line(stream):
@@ -21,8 +22,11 @@ def framing_line(stream):
 def read_chunked(stream, limit):
     """Decode chunked transfer coding, requiring the final CRLF after trailers."""
     raw = bytearray()
+    framing_bytes = 0
     while True:
         line = framing_line(stream)
+        framing_bytes += len(line) + 2
+        need(framing_bytes <= MAX_CHUNK_FRAMING_BYTES, "oversized chunk framing budget")
         size_text, _, extension = line.partition(b";")
         need(re.fullmatch(rb"[0-9A-Fa-f]{1,16}", size_text) is not None and
              all(c == 9 or 32 <= c <= 126 for c in extension),
@@ -41,6 +45,8 @@ def read_chunked(stream, limit):
                 need(sep and re.fullmatch(rb"[!#$%&'*+.^_`|~0-9A-Za-z-]+", name) and
                      all(c == 9 or 32 <= c <= 126 or c >= 128 for c in value),
                      "invalid chunk trailer")
+        framing_bytes += 2
+        need(framing_bytes <= MAX_CHUNK_FRAMING_BYTES, "oversized chunk framing budget")
         part = stream.read(size)
         need(len(part) == size and stream.read(2) == b"\r\n", "incomplete chunk body")
         raw.extend(part)

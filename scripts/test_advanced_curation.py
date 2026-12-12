@@ -246,7 +246,8 @@ class PublicationTest(unittest.TestCase):
         for tag in ("en", "ko-KR", "en-x-a", "en-u-ca-gregory", "en-a-abc-x-a"):
             with self.subTest(valid=tag):
                 self.assertTrue(publics.publication_language(tag, ["en", "ko"]))
-        for tag in ("en-x", "en-u", "en-u-a", "en-a-b-abc", "en-u-ca-u-nu", "en-a-abc-x"):
+        for tag in ("en-x", "en-u", "en-u-a", "en-a-b-abc", "en-u-ca-u-nu", "en-a-abc-x",
+                    "en-1a", "en-US-US", "en-Latn-Latn", "en-1901-1901"):
             with self.subTest(invalid=tag):
                 self.assertFalse(publics.publication_language(tag, ["en", "ko"]))
                 result, reason = publications.verify_publication(Client(self.html(lang=tag)),

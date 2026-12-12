@@ -151,6 +151,23 @@ class BoundaryTest(unittest.TestCase):
         parser.feed('<html lang="en"><svg/><head>' + link + "</head>")
         self.assertEqual(parser.canonicals, [url])
 
+    def test_publication_itemprop_tokens_and_property_are_independent(self):
+        parser = publications.PageMeta()
+        parser.feed('<meta property="og:type" itemprop="datePublished dateCreated" content="2026-12-09">'
+                    '<time itemprop="dateCreated datePublished" datetime="invalid"></time>'
+                    '<time itemprop="DatePublished" datetime="ignored"></time>')
+        self.assertEqual(parser.published, ["2026-12-09", "invalid"])
+
+    def test_boolean_ranking_policy_rejected(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "policy.json"
+            for key in ("switch_margin", "active_day_weight"):
+                p = json.loads(json.dumps(self.p))
+                p["focus"][key] = True
+                path.write_text(json.dumps(p), encoding="utf-8")
+                with self.subTest(key=key), self.assertRaisesRegex(core.CollectionError, "invalid ranking margin"):
+                    core.policy_load(path)
+
     def test_public_url_matches_navigation_scheme(self):
         self.assertIsNone(publics.public_url("HTTPS://ek.ox0.uk/notes/a", "ek.ox0.uk"))
         self.assertEqual(publics.public_url("https://ek.ox0.uk/notes/a", "ek.ox0.uk"),

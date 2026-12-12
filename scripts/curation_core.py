@@ -100,7 +100,9 @@ def policy_load(path=POLICY):
                 "minimum_completed", "daily_cap", "open_limit", "confirm_days"):
         need(positive(f[key]), "invalid focus setting: " + key)
     need(f["recent_days"] <= f["lookback_days"], "invalid recency window")
-    need(0 <= f["switch_margin"] < 1 and 0 <= f["active_day_weight"] <= 1,
+    need(type(f["switch_margin"]) in (int, float) and
+         type(f["active_day_weight"]) in (int, float) and
+         0 <= f["switch_margin"] < 1 and 0 <= f["active_day_weight"] <= 1,
          "invalid ranking margin")
     need(set(f["weights"]) == {"merged", "proof", "release", "open"} and
          all(positive(v) for v in f["weights"].values()), "invalid activity weights")

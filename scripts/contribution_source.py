@@ -131,7 +131,7 @@ def collect_impact(api, p, now):
                 if raw.get("merged") is not True or not raw.get("merged_at"):
                     continue
                 merged = core.utc(raw["merged_at"])
-                if not ranking.recent_outcome(merged, now, cfg):
+                if merged < created or not ranking.recent_outcome(merged, now, cfg):
                     continue
                 row.update(kind="merged_pr", outcome_at=merged.isoformat())
             else:

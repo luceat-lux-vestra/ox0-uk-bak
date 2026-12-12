@@ -53,6 +53,21 @@ class LocaleTest(unittest.TestCase):
         with self.assertRaisesRegex(core.CollectionError, "listing unavailable or capped"):
             bl.collect_locales(self.api, self.p, self.source, self.metadata)
 
+    def test_aggregate_locale_output_budget(self):
+        self.p["collection"]["max_response_bytes"] = 2
+        with self.assertRaisesRegex(core.CollectionError, "Blog locale output cap"):
+            bl.collect_locales(self.api, self.p, self.source, self.metadata)
+
+    def test_bounded_worker_preserves_visibility_error(self):
+        import subprocess
+        import github_source as gh
+        api = gh.GitHub(self.p)
+        for code, error in ((3, core.VisibilityError), (2, core.CollectionError)):
+            with self.subTest(code=code), patch.object(bl.subprocess, "run", return_value=subprocess.CompletedProcess([], code, b"", b"")):
+                with self.assertRaises(error) as raised:
+                    bl.collect_locales_bounded(api, self.p, self.source, 1)
+                self.assertIs(type(raised.exception), error)
+
     def test_pinned_locale_projection(self):
         rows = bl.collect_locales(self.api, self.p, self.source, self.metadata)
         self.assertEqual(rows, {"english": "en", "korean": "ko-KR"})

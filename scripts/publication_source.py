@@ -118,10 +118,11 @@ class PageMeta(HTMLParser):
             self.canonicals.append(data.get("href"))
         if tag == "meta" and data.get("property") == "og:url":
             self.og_urls.append(data.get("content"))
-        if tag == "meta" and (data.get("property") or data.get("itemprop")) in {
-                "article:published_time", "datePublished"}:
+        properties = re.split(r"[ \t\r\n\f]+", data.get("itemprop") or "")
+        if tag == "meta" and (data.get("property") in {"article:published_time", "datePublished"} or
+                              any(prop in {"article:published_time", "datePublished"} for prop in properties)):
             self.published.append(data.get("content"))
-        if tag == "time" and data.get("itemprop") == "datePublished":
+        if tag == "time" and "datePublished" in properties:
             self.published.append(data.get("datetime"))
 
 

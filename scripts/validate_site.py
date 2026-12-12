@@ -40,7 +40,8 @@ def public_characters_allowed(value):
 def public_display_allowed(value):
     """English display-text subset: Latin letters, punctuation and symbols."""
     return public_characters_allowed(value) and all(
-        not c.isalpha() or "LATIN" in unicodedata.name(c, "") for c in value)
+        unicodedata.category(c) != "Cf" and
+        (not c.isalpha() or "LATIN" in unicodedata.name(c, "")) for c in value)
 
 
 DISPLAY_ATTRIBUTES = frozenset({"alt", "title", "aria-label", "aria-description",
@@ -81,7 +82,7 @@ class Site(HTMLParser):
                 # values share the public character contract, including ARIA.
                 require(public_characters_allowed(value), f"invalid public attribute characters: {key}")
                 display = key in DISPLAY_ATTRIBUTES or (key == "content" and tag == "meta" and
-                    (attrs.get("name") in {"description", "author", "keywords", "application-name"} or
+                    (attrs.get("name") in {"description", "author", "keywords", "application-name", "twitter:title", "twitter:description"} or
                      attrs.get("property") in {"og:title", "og:description", "twitter:title", "twitter:description"}))
                 if display:
                     require(public_display_allowed(value), f"invalid public attribute characters: {key}")

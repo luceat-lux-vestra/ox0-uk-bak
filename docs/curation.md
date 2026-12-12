@@ -159,8 +159,9 @@ including final selected-project gates. This avoids duplicate release-list
 pagination without caching visibility or persisting release evidence. It is
 still an observation, not a transactional view of concurrent GitHub changes.
 No raw PR body, title, patch, token or
-untrusted HTML is persisted by the CLI. Output contains only normalized public
-identity, event type/date/URL, source coverage and selected family IDs.
+untrusted HTML is persisted by the CLI. Diagnostic output can include normalized
+public identity, event type/date/URL, source coverage, ranked scores and complete
+normalized ranking evidence, and selected family IDs.
 
 References:
 - https://docs.github.com/en/rest/search/search

@@ -27,6 +27,7 @@ def collect_locales(api, policy, source, repo_meta):
     core.need(isinstance(entries, list) and len(entries) < c["max_entries"],
             "Blog locale listing unavailable or capped")
     locales = {}
+    output_bytes = 2  # JSON object delimiters
     for entry in entries:
         core.need(isinstance(entry, dict), "invalid Blog listing entry")
         if entry.get("type") != "dir":
@@ -53,6 +54,9 @@ def collect_locales(api, policy, source, repo_meta):
                     slug not in {".", ".."} and isinstance(locale, str) and locale,
                     "invalid Blog locale variant")
             core.need(slug not in locales, "duplicate Blog locale slug")
+            entry_bytes = len(json.dumps(slug, ensure_ascii=True)) + 2 + len(json.dumps(locale, ensure_ascii=True))
+            output_bytes += entry_bytes + (2 if locales else 0)
+            core.need(output_bytes <= policy["collection"]["max_response_bytes"], "Blog locale output cap")
             locales[slug] = locale
     core.need(locales, "empty Blog locale catalogue")
     final = repo_meta(api, repo, c["id"])

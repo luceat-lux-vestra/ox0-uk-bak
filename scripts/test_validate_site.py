@@ -88,6 +88,15 @@ class SiteValidationTest(unittest.TestCase):
         self.insert_html('<a href="https://example.org/&#x4E2D;">Caf&#233; — notes</a>')
         site.validate()
 
+    def test_format_controls_and_twitter_display_metadata_rejected(self):
+        self.assertFalse(site.public_display_allowed("English\u202e text"))
+        original = self.html.read_text(encoding="utf-8")
+        for field in ("twitter:title", "twitter:description"):
+            self.html.write_text(original, encoding="utf-8")
+            self.insert_html('<meta name="' + field + '" content="&#x4E2D;">')
+            with self.assertRaisesRegex(SystemExit, "invalid public attribute characters"):
+                site.validate()
+
     def test_boolean_href(self):
         self.insert_html("<a href>Invalid</a>")
         with self.assertRaisesRegex(SystemExit, "unsupported navigation"):

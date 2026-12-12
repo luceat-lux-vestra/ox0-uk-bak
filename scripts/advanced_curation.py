@@ -45,6 +45,8 @@ def load():
                 for x in sources), "invalid publication display name")
     core.need(len({x["name"] for x in sources}) == len(sources) and
             len({x["host"] for x in sources}) == len(sources), "duplicate feed source")
+    core.need({x["host"] for x in sources} == {"ek.ox0.uk", "r2a.ox0.uk", "blog.ox0.uk"},
+              "incomplete publication sources")
     for source in sources:
         host = source["host"]
         core.need(host in {"ek.ox0.uk", "r2a.ox0.uk", "blog.ox0.uk"} and
