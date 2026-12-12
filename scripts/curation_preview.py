@@ -72,7 +72,7 @@ def project_card(p, identity, section):
     limits = p["advanced"]["portfolio"]
     core.need(publics.editorial_text_allowed(row["display_name"], limits["max_name_chars"]) and
               publics.editorial_text_allowed(row["description"], limits["max_description_chars"]),
-              "invalid project editorial text")
+              "invalid public display text")
     return {"id": identity, "name": row["display_name"],
             "description": row["description"],
             "url": "https://github.com/" + p["owner"] + "/" + row["name"]}

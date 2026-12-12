@@ -209,7 +209,7 @@ class SnapshotTest(unittest.TestCase):
         row["description"] = "A" * 150
         self.assertEqual(cp.project_card(self.p, 101, "focus")["description"], row["description"])
         self.p["advanced"]["portfolio"]["max_description_chars"] = 100
-        with self.assertRaisesRegex(core.CollectionError, "invalid project editorial text"):
+        with self.assertRaisesRegex(core.CollectionError, "invalid public display text"):
             cp.project_card(self.p, 101, "focus")
 
     def test_notable_title_uses_impact_limit_independently(self):
