@@ -209,13 +209,18 @@ def parse_feed(data, source, cfg, now):
         try:
             raw_date = item.findtext("pubDate") or ""
             # Validate numeric zone components before email.utils normalizes them.
-            zone = re.search(r"\b[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\s*([+-][0-9]+)(?=\s|$)", raw_date)
-            if zone:
-                offset = zone.group(1)
-                core.need(len(offset) == 5 and int(offset[1:3]) < 24 and int(offset[3:]) < 60,
+            zone = re.search(r"\b[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\s+(\S+)", raw_date)
+            core.need(zone is not None, "timezone required in RSS item date")
+            offset = zone.group(1)
+            if offset[0] in "+-0123456789":
+                core.need(re.fullmatch(r"[+-][0-9]{4}", offset) is not None and
+                          int(offset[1:3]) < 24 and int(offset[3:]) < 60,
                           "invalid numeric RSS timezone")
+            else:
+                core.need(re.fullmatch(r"[A-Za-z]+", offset) is not None,
+                          "invalid RSS timezone")
             date = parsedate_to_datetime(raw_date)
-            if date.tzinfo is None and zone and zone.group(1) == "-0000":
+            if date.tzinfo is None and offset == "-0000":
                 date = date.replace(tzinfo=timezone.utc)
             core.need(date.tzinfo is not None, "timezone required in RSS item date")
             feed_date = date.astimezone(timezone.utc).isoformat()

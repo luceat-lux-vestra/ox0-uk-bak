@@ -276,6 +276,8 @@ class SnapshotTest(unittest.TestCase):
         cp.validate_selection(self.p, selection, NOW)
 
     def test_previous_only_for_fresh_compatible_selection(self):
+        self.p["snapshot"].update(state_max_age_days=7, render_max_age_hours=24)
+        self.s = fixture(self.p)
         self.assertEqual(cp.previous_selection(self.p, self.s, NOW), self.s["selection"])
         boundary = NOW + timedelta(days=self.p["snapshot"]["state_max_age_days"])
         self.assertEqual(cp.previous_selection(self.p, self.s, boundary), self.s["selection"])

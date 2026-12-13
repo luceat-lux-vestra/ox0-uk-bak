@@ -2,7 +2,7 @@
 import base64
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from curation_test_fixtures import publication_sources
 import advanced_curation as ac
@@ -78,11 +78,22 @@ class LocaleTest(unittest.TestCase):
         import subprocess
         import github_source as gh
         api = gh.GitHub(self.p)
+        cfg = self.p["advanced"]["publications"]
+        cfg.update(sources=[self.source], max_origin_seconds=120)
+        feed = Mock()
+        feed.get.return_value = b"<rss><channel/></rss>"
         for code, error in ((3, core.VisibilityError), (2, core.CollectionError)):
-            with self.subTest(code=code), patch.object(bl.subprocess, "run", return_value=subprocess.CompletedProcess([], code, b"", b"")):
+            with self.subTest(code=code), patch.object(
+                    publications.time, "monotonic", side_effect=[100, 101, 102, 103]), patch.object(
+                    bl.subprocess, "run", return_value=subprocess.CompletedProcess([], code, b"", b"")) as worker:
                 with self.assertRaises(error) as raised:
-                    bl.collect_locales_bounded(api, self.p, self.source, 1)
+                    publications.collect_latest(feed, self.p, NOW, api)
                 self.assertIs(type(raised.exception), error)
+                worker.assert_called_once()
+                self.assertEqual(worker.call_args.kwargs["timeout"], 117)
+            feed.get.assert_called_with("https://blog.ox0.uk" + self.source["path"],
+                                        "blog.ox0.uk", cfg["max_feed_bytes"],
+                                        "application/rss+xml, application/xml")
 
     def test_pinned_locale_projection(self):
         rows = bl.collect_locales(self.api, self.p, self.source, self.metadata)

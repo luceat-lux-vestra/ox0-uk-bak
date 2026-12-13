@@ -109,6 +109,21 @@ class SiteValidationTest(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "invalid public attribute characters"):
                 site.validate()
 
+    def test_open_graph_display_metadata_not_structural_urls(self):
+        original = self.html.read_text(encoding="utf-8")
+        for field in ("og:site_name", "og:image:alt", "OG:IMAGE:ALT"):
+            with self.subTest(field=field):
+                self.html.write_text(original, encoding="utf-8")
+                self.insert_html('<meta property="' + field + '" content="&#x4E2D;">')
+                with self.assertRaisesRegex(SystemExit, "invalid public attribute characters"):
+                    site.validate()
+        self.html.write_text(original, encoding="utf-8")
+        self.insert_html('<meta property="og:site_name" content="Caf&#233;">'
+                         '<meta property="og:image:alt" content="Engineering portfolio">'
+                         '<meta property="og:image" content="https://example.org/&#x4E2D;">'
+                         '<meta property="og:url" content="https://example.org/&#x4E2D;">')
+        site.validate()
+
     def test_boolean_href(self):
         self.insert_html("<a href>Invalid</a>")
         with self.assertRaisesRegex(SystemExit, "unsupported navigation"):

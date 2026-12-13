@@ -150,6 +150,7 @@ class PolicyTest(unittest.TestCase):
             previous = Path(tmp) / "previous.json"
             argv = ["focus_curation.py", "--previous", str(previous)]
             p = fixture_policy()
+            p["collection"]["max_response_bytes"] = 4096
             for version in (True, 1.0, "1", None):
                 previous.write_text(json.dumps({"schema": version, "selection": {}}), encoding="utf-8")
                 with self.subTest(version=version), patch("sys.argv", argv), \
@@ -187,13 +188,15 @@ class PolicyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             previous = Path(tmp) / "previous.json"
             argv = ["focus_curation.py", "--previous", str(previous), "--as-of", "2026-12-10T09:00:00Z"]
+            p = fixture_policy()
+            p["collection"]["max_response_bytes"] = 4096
             for stamp, expected in (("2026-12-10T18:00:00Z", "prior snapshot is after observation time"),
                                     (None, "invalid timestamp"),
                                     ("2026-12-10T09:00:00Z", "collection reached"),
                                     ("2026-12-10T08:00:00Z", "collection reached")):
                 previous.write_text(json.dumps({"schema": 1, "as_of": stamp, "selection": {"selected": []}}), encoding="utf-8")
                 with self.subTest(stamp=stamp), patch("sys.argv", argv), \
-                     patch.object(fc, "policy_load", return_value=fixture_policy()), \
+                     patch.object(fc, "policy_load", return_value=p), \
                      patch.object(fc, "collect", side_effect=core.CollectionError("collection reached")) as collect, \
                      self.assertRaisesRegex(SystemExit, expected):
                     fc.main()

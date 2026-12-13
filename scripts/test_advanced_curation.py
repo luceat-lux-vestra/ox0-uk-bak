@@ -82,7 +82,8 @@ class PublicationTest(unittest.TestCase):
 
     def test_rss_numeric_zone_is_validated_before_normalization(self):
         for zone, expected in (("+0060", None), ("-1260", None), ("+2400", None),
-                               ("+100", None), ("", None), ("GMT", "10:00:00"),
+                               ("+100", None), ("0100", None), ("0000", None),
+                               ("+0100junk", None), ("", None), ("GMT", "10:00:00"),
                                ("-0000", "10:00:00"), ("+0100", "09:00:00"),
                                ("-0130", "11:30:00")):
             with self.subTest(zone=zone):
@@ -90,6 +91,15 @@ class PublicationTest(unittest.TestCase):
                        f"<pubDate>Wed, 09 Dec 2026 10:00:00 {zone}</pubDate></item></channel></rss>").encode()
                 row, = publications.parse_feed(xml, self.source, self.cfg, NOW)
                 self.assertEqual(row["feed_date"], "2026-12-09T" + expected + "+00:00" if expected else None)
+
+    def test_invalid_rss_zone_does_not_override_verified_page_date(self):
+        xml = (f"<rss><channel><item><title>Concurrency</title><link>{self.url}</link>"
+               "<pubDate>Wed, 09 Dec 2026 10:00:00 0100</pubDate></item></channel></rss>").encode()
+        row, = publications.parse_feed(xml, self.source, self.cfg, NOW)
+        self.assertIsNone(row["feed_date"])
+        result, reason = publications.verify_publication(Client(self.html()), row, self.source, self.cfg, NOW)
+        self.assertIsNone(reason)
+        self.assertEqual(result["published"], "2026-12-09T10:00:00+00:00")
 
     def test_feed_deduplicates_identical_rows_but_rejects_conflicts(self):
         item = f"<item><title>Concurrency</title><link>{self.url}</link></item>"

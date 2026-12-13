@@ -415,7 +415,13 @@ daily 03:27 UTC (12:27 KST) and manual dispatch refresh the curation;
 pull requests run offline tests only. Main executions share a concurrency
 group and do not cancel in-flight deployments. Before collecting and again
 before deploying, the workflow checks the current main ref; a superseded
-run cannot intentionally deploy. There is still an unavoidable race after
+run cannot intentionally deploy. Refresh also emits its actual run attempt;
+Deploy rejects outputs from a different attempt even when the main SHA is
+unchanged. A deploy-only or failed-jobs rerun that reuses an earlier successful
+Refresh is therefore rejected. Dispatch a new Pages run or rerun all jobs to
+collect current evidence instead. Main concurrency serializes these fresh
+observations; no Actions history permission or deployment ledger is required.
+There is still an unavoidable race after
 the final ref check; the next main run reconciles the output.
 
 The optional Actions cache stores one bounded JSON file of normalized public

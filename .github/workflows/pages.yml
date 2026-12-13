@@ -46,6 +46,7 @@ jobs:
       fresh: ${{ steps.refresh.outputs.fresh }}
       mode: ${{ steps.refresh.outputs.mode }}
       manifest: ${{ steps.refresh.outputs.manifest }}
+      attempt: ${{ steps.attempt.outputs.value }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -55,6 +56,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Record refresh attempt
+        id: attempt
+        run: printf 'value=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Restore previous public observation
         continue-on-error: true
         uses: actions/cache/restore@v6
@@ -97,10 +101,16 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Reject superseded main revision
+      - name: Reject stale refresh and superseded main revision
         env:
           GH_TOKEN: ${{ github.token }}
-        run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          REFRESH_ATTEMPT: ${{ needs.refresh.outputs.attempt }}
+        run: |
+          if [ "$REFRESH_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
+            echo 'A fresh refresh job is required; dispatch Pages or rerun all jobs.' >&2
+            exit 1
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5.0.1
