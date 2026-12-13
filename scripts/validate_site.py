@@ -81,6 +81,9 @@ class Site(HTMLParser):
         require(len(attrs) == len({key for key, _ in attrs}),
                 f"duplicate attribute on {tag}")
         attrs = dict(attrs)
+        # HTML input type keywords use ASCII case-insensitive matching.
+        input_type = attrs.get("type") or "text"
+        non_display_input = input_type.isascii() and input_type.lower() in NON_DISPLAY_INPUT_TYPES
         for key, value in attrs.items():
             if value is not None:
                 check_public_text(unquote(value), f"HTML attribute on {tag}")
@@ -88,7 +91,7 @@ class Site(HTMLParser):
                 # values share the public character contract, including ARIA.
                 require(public_characters_allowed(value), f"invalid public attribute characters: {key}")
                 display = key in DISPLAY_ATTRIBUTES or (key == "value" and tag == "input" and
-                    (attrs.get("type") or "text").lower() not in NON_DISPLAY_INPUT_TYPES) or (
+                    not non_display_input) or (
                     key == "content" and tag == "meta" and
                     ((attrs.get("name") or "").lower() in DISPLAY_META_NAMES or
                      (attrs.get("property") or "").lower() in SOCIAL_DISPLAY_METADATA))

@@ -424,7 +424,8 @@ def parse_public_xml(data, limit):
     text = decode_public_text(data, "utf-8-sig")
     # XML has its own encoding declaration; never silently reinterpret a
     # differently declared document through the UTF-8 text decoder.
-    declaration = re.match(r"<\?xml[ \t\r\n]+[^?]*\?>", text)
+    # A single required whitespace character avoids overlapping quantifiers.
+    declaration = re.match(r"<\?xml[ \t\r\n][^?]*\?>", text)
     if declaration:
         encoding = re.search(r"""[ \t\r\n]encoding[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')""",
                              declaration[0])

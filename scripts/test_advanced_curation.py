@@ -1,5 +1,8 @@
 """Offline independent tests for advanced public curation."""
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import subprocess
+import sys
 import unittest
 
 from curation_test_fixtures import publication_sources
@@ -653,8 +656,27 @@ class PublicationTest(unittest.TestCase):
                 self.assertIsNone(reason)
 
     def test_xml_declaration_with_long_whitespace_without_encoding(self):
-        xml = b'<?xml version="1.0"' + b' ' * 200000 + b'?><rss/>'
-        self.assertEqual(publications.parse_public_xml(xml, len(xml)).tag, "rss")
+        for xml in (b'<?xml version="1.0"' + b' ' * 200000 + b'?><rss/>',
+                    b'<?xml' + b' ' * 200000 + b'version="1.0" encoding="UTF-8"?><rss/>'):
+            with self.subTest(size=len(xml)):
+                self.assertEqual(publications.parse_public_xml(xml, len(xml)).tag, "rss")
+
+    def test_unterminated_xml_declaration_has_bounded_parse_time(self):
+        # Isolate the parse so a quadratic regression fails with a timeout
+        # instead of hanging the offline suite.
+        script = """
+import xml.etree.ElementTree as ET
+from publication_source import parse_public_xml
+data = b'<?xml' + b' ' * 1000000
+try:
+    parse_public_xml(data, len(data))
+except ET.ParseError:
+    pass
+else:
+    raise AssertionError('unterminated declaration accepted')
+"""
+        subprocess.run([sys.executable, "-c", script], cwd=Path(__file__).resolve().parent,
+                       check=True, timeout=10)
 
     def test_literal_xml_declaration_text_is_not_a_dtd(self):
         feed = (f"<rss><channel><item><title>Concurrency</title><link>{self.url}</link>"

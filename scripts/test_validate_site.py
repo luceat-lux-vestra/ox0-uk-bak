@@ -69,12 +69,13 @@ class SiteValidationTest(unittest.TestCase):
         for fragment in ('<button type="submit" name="topic" value="&#x4E2D;">Choose topic</button>',
                          '<input type="hidden" value="&#x4E2D;">',
                          '<input type="checkbox" value="&#x4E2D;">',
+                         '<input type="CHECKBOX" value="&#x4E2D;">',
                          '<option value="&#x4E2D;">English</option>'):
             with self.subTest(fragment=fragment):
                 self.html.write_text(original, encoding="utf-8")
                 self.insert_html(fragment)
                 site.validate()
-        for kind in ("submit", "reset", "text", "search", "unknown"):
+        for kind in ("submit", "reset", "text", "search", "unknown", "chec&#x212A;box"):
             with self.subTest(kind=kind):
                 self.html.write_text(original, encoding="utf-8")
                 self.insert_html('<input type="' + kind + '" value="&#x4E2D;">')
