@@ -360,6 +360,28 @@ class TransportTest(unittest.TestCase):
                     self.assertIs(type(raised.exception), core.CollectionError)
                     res.read.assert_not_called()
 
+    def test_xml_content_type_rejects_combined_or_malformed_media(self):
+        opener = MagicMock()
+        for url, accept, live in ((vs.CANONICAL + "sitemap.xml", "*/*", True),
+                                  ("https://ek.ox0.uk/test", "application/xml", False),
+                                  ("https://ek.ox0.uk/test", "application/rss+xml, application/xml", False)):
+            for media, valid in (("text/plain", True), ("", True),
+                                 ('application/xml; note="a,b"; charset=utf-8', True),
+                                 ("text/plain, application/xml; charset=utf-8", False),
+                                 ("application/xml, text/plain", False),
+                                 ("application", False), ("application /xml", False)):
+                with self.subTest(url=url, accept=accept, media=media):
+                    res = response(length=2, url=url)
+                    res.headers["Content-Type"] = media
+                    opener.open.return_value = res
+                    host = "ox0.uk" if live else "ek.ox0.uk"
+                    if valid:
+                        self.assertEqual(publics.request_public(opener, url, host, 10, accept, 1, live=live), b"{}")
+                    else:
+                        with self.assertRaisesRegex(core.CollectionError, "Content-Type media type"):
+                            publics.request_public(opener, url, host, 10, accept, 1, live=live)
+                        res.read.assert_not_called()
+
     def test_advanced_and_publication_byte_limits_reject_overflow(self):
         for key in ("max_feed_bytes", "max_page_bytes", "max_bytes"):
             p = ac.load()
@@ -646,11 +668,16 @@ class TransportTest(unittest.TestCase):
             self.assertEqual(payload["variables"],
                              {"owner": "upstream", "name": "product", "number": 12})
             query = " ".join(payload["query"].split())
+            repository_fields = query.split("repository(owner: $owner, name: $name) {", 1)[1].split("issue(", 1)[0]
+            self.assertTrue({"nameWithOwner", "isPrivate", "visibility"} <= set(repository_fields.split()))
             # Bind assertions to the issue selection, not similarly named closer fields.
             issue_fields = query.split("issue(number: $number) {", 1)[1].split("timelineItems(", 1)[0]
             self.assertTrue({"number", "url", "createdAt", "closedAt", "state", "stateReason"}
                             <= set(issue_fields.split()))
-            self.assertIn("timelineItems(last: 1, itemTypes: [CLOSED_EVENT, REOPENED_EVENT]) { nodes {", query)
+            timeline = "timelineItems(last: 1, itemTypes: [CLOSED_EVENT, REOPENED_EVENT]) { nodes {"
+            self.assertIn(timeline, query)
+            node_fields = query.split(timeline, 1)[1].split("... on ClosedEvent", 1)[0]
+            self.assertIn("__typename", node_fields.split())
             self.assertIn("... on ClosedEvent { createdAt closer { __typename ... on PullRequest {", query)
             closer_fields = query.split("... on PullRequest {", 1)[1].split("repository {", 1)[0]
             self.assertTrue({"number", "url", "createdAt", "merged", "mergedAt"}

@@ -107,7 +107,11 @@ class LocaleTest(unittest.TestCase):
             unused = [unused]
         self.p["unused"] = unused
         self.source["unused"] = unused
+        # Standalone source at its own decoder depth boundary; copying its
+        # entire catalogue into a worker envelope would add another level.
+        self.source["locale_catalogue"]["unused"] = unused[0]
         core.decode_json(json.dumps(self.p), "policy")
+        core.decode_json(json.dumps(self.source), "source")
         api = gh.GitHub(self.p, "fixture-token")
         with patch.object(bl.subprocess, "run", return_value=subprocess.CompletedProcess(
                 [], 0, b'{"english":"en"}', b"")) as worker:
@@ -117,7 +121,10 @@ class LocaleTest(unittest.TestCase):
         self.assertEqual(set(payload["policy"]["collection"]),
                          {"max_response_bytes", "max_retries", "timeout_seconds",
                           "max_rate_wait_seconds", "secondary_backoff_seconds"})
-        self.assertEqual(payload["source"], {"locale_catalogue": self.source["locale_catalogue"]})
+        catalogue = payload["source"]["locale_catalogue"]
+        self.assertEqual(set(payload["source"]), {"locale_catalogue"})
+        self.assertEqual(set(catalogue), {"id", "repo", "directory", "manifest", "max_entries"})
+        self.assertEqual(catalogue, {key: self.source["locale_catalogue"][key] for key in catalogue})
         self.assertEqual(payload["authorization"], "Bearer fixture-token")
 
     def test_pinned_locale_projection(self):

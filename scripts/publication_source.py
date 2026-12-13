@@ -157,9 +157,22 @@ def compatible_prescan_encoding(data):
 # Generic HTMLParser unescape differs from the attribute-context rule for
 # legacy named references without a semicolon followed by ASCII alnum or '='.
 NAMED_REFERENCE = re.compile(r"&([A-Za-z][A-Za-z0-9]{0,31})")
+NUMERIC_REFERENCE = re.compile(r"&#(?:[xX]([0-9A-Fa-f]+)|([0-9]+));?")
 
 
 def ambiguous_attribute_reference(raw):
+    # HTMLParser/html.unescape can drop invalid controls and noncharacters,
+    # whereas browser attribute decoding may retain or replace them. Check
+    # the raw numeric references before trusting the decoded identity.
+    for match in NUMERIC_REFERENCE.finditer(raw):
+        digits = (match[1] or match[2]).lstrip("0") or "0"
+        base = 16 if match[1] is not None else 10
+        if len(digits) > (6 if base == 16 else 7):
+            return True
+        point = int(digits, base)
+        if (point < 32 or 127 <= point <= 159 or point > 0x10FFFF or
+                0xD800 <= point <= 0xDFFF or unescape(match[0]) != chr(point)):
+            return True
     for match in NAMED_REFERENCE.finditer(raw):
         name = match[1]
         for length in range(len(name), 0, -1):

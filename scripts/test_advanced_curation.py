@@ -63,6 +63,14 @@ class PublicationTest(unittest.TestCase):
                 self.assertIsNone(publics.public_url(url, "ek.ox0.uk"))
         self.assertEqual(publics.public_url(self.url, "ek.ox0.uk"), self.url)
 
+    def test_raw_path_requires_interoperable_percent_encoding(self):
+        for raw, encoded in (('"', "%22"), ("`", "%60"), ("{", "%7B"),
+                             ("}", "%7D"), ("^", "%5E"), ("|", "%7C")):
+            with self.subTest(raw=raw):
+                self.assertIsNone(publics.public_url(self.url + "/a" + raw + "b", "ek.ox0.uk"))
+                url = self.url + "/a" + encoded + "b"
+                self.assertEqual(publics.public_url(url, "ek.ox0.uk"), url)
+
     def test_title_policy(self):
         for text in ("한글 제목", "English 한글", "<script>hello</script>",
                      "stats.ox0.uk", "no\u202eevil"):
@@ -593,6 +601,15 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual(report["status"], "complete")
         self.assertEqual(calls, [])
+        # A fixed different OG URL must never trigger the sitemap callback.
+        def unexpected_sitemap():
+            self.fail("nonmatching OG must not fetch sitemap")
+        mismatch = '<html lang="en"><meta property="og:url" content="' + second + '"></html>'
+        result, reason = publications.verify_publication(
+            Client(mismatch), self.row, source, cfg, NOW, unexpected_sitemap)
+        self.assertIsNone(result)
+        self.assertEqual(reason, "canonical_not_confirmed")
+        self.assertEqual(calls, [])
         html = '<html lang="en"><meta property="og:url" content="' + url + '"></html>'
         with self.assertRaisesRegex(core.CollectionError, "sitemap outage"):
             publications.collect_publication_source(Source(), source, cfg, NOW, None, self.p)
@@ -632,6 +649,27 @@ class PublicationTest(unittest.TestCase):
                         Client(html), row, self.source, self.cfg, NOW, {url})
                     self.assertEqual(result is not None, accepted)
                     self.assertEqual(reason, None if accepted else "ambiguous_page_metadata")
+
+    def test_numeric_reference_cannot_change_url_identity(self):
+        url = self.url + "/ab"
+        row = dict(self.row, url=url)
+        for reference in ("&#11;", "&#xB;", "&#00011;", "&#127;", "&#xFDD0;",
+                          "&#0;", "&#x110000;", "&#xD800;"):
+            href = self.url + "/a" + reference + "b"
+            for kind in ("canonical", "og"):
+                html = (self.html(canonical=href) if kind == "canonical" else
+                        '<html lang="en"><meta property="og:url" content="' + href + '"></html>')
+                with self.subTest(reference=reference, kind=kind):
+                    result, reason = publications.verify_publication(
+                        Client(html), row, self.source, self.cfg, NOW, {url})
+                    self.assertIsNone(result)
+                    self.assertEqual(reason, "ambiguous_page_metadata")
+        for reference in ("&#98;", "&#x62;", "b"):
+            result, reason = publications.verify_publication(
+                Client(self.html(canonical=self.url + "/a" + reference)),
+                row, self.source, self.cfg, NOW)
+            self.assertIsNotNone(result)
+            self.assertIsNone(reason)
 
     def test_raw_selectors_reject_parser_recovery_without_references(self):
         for fragment in (
@@ -1196,8 +1234,10 @@ class ImpactTest(unittest.TestCase):
                     nodes[0]["closer"]["mergeCommit"]["oid"] = "invalid"
                 elif kind == "wrong_url":
                     nodes[0]["closer"]["url"] = "https://github.com/another/project/pull/30"
-                with patch.object(api, "issue_closure", return_value=data), self.assertRaises(core.CollectionError):
+                expected = core.VisibilityError if kind in ("private_repository", "private_pr") else core.CollectionError
+                with patch.object(api, "issue_closure", return_value=data), self.assertRaises(expected) as raised:
                     contributions.verified_fix(api, "upstream/product", self.issue, NOW, self.cfg)
+                self.assertIs(type(raised.exception), expected)
 
     def test_closed_not_planned_not_fix(self):
         self.issue["state_reason"] = "not_planned"

@@ -83,6 +83,10 @@ def public_url(value, host, *, root=False):
                 not value.isascii() or any(ord(c) <= 32 or ord(c) == 127 for c in value)):
             return None
         u = urlsplit(value)
+        # RFC 3986 path syntax: require percent-encoding for raw characters
+        # outside pchar, so the browser and HTTP worker use the same spelling.
+        if re.fullmatch(r"(?:[A-Za-z0-9._~!$&'()*+,;=:@/-]|%[0-9A-Fa-f]{2})+", u.path) is None:
+            return None
         path = unquote(u.path, errors="strict")
         valid = (value.startswith("https://") and vs.navigation_allowed(value) and
                  u.scheme == "https" and u.netloc == host and
@@ -105,6 +109,9 @@ HTTP_PARAMETER = re.compile(
     r"""[ \t]*;[ \t]*([!#$%&'*+\-.^_\x60|~0-9A-Za-z]+)="""
     r"""(?:([!#$%&'*+\-.^_\x60|~0-9A-Za-z]+)|"((?:[\t\x20-\x21\x23-\x5b\x5d-\x7e]|\\[\t\x20-\x7e])*)")[ \t]*"""
 )
+
+
+HTTP_MEDIA_TYPE = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+/[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 
 
 UTF8_LABELS = frozenset({"utf-8", "utf8", "unicode-1-1-utf-8", "unicode11utf8",
@@ -141,6 +148,17 @@ def live_text_charset(content_type, *, live=True, context=None):
         offset = match.end()
     require_representation(not charsets or (len(charsets) == 1 and charsets[0] in UTF8_LABELS),
                            context + " requires UTF-8 charset", live=live)
+
+
+def xml_response_charset(content_type, *, context):
+    # The body, not an XML MIME label, establishes evidence. An explicit
+    # nonempty field must nevertheless identify one unambiguous media type.
+    if not content_type.strip():
+        return
+    media = content_type.partition(";")[0].strip(" \t")
+    core.need(HTTP_MEDIA_TYPE.fullmatch(media) is not None,
+              "invalid " + context + " Content-Type media type")
+    live_text_charset(content_type, context=context)
 
 
 def request_public(opener, url, host, limit, accept, timeout, *, live=False):
@@ -192,14 +210,14 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
                 require_representation(len(media_types) <= 1,
                                        "ambiguous live sitemap Content-Type", live=True)
                 if media_types:
-                    live_text_charset(media_types[0])
+                    xml_response_charset(media_types[0], context="live sitemap")
             if not live and accept in {"application/rss+xml, application/xml", "application/xml"}:
                 # Feed and sitemap evidence is parsed as UTF-8. A MIME label
                 # is not required, but an explicit charset must agree.
                 media_types = response.headers.get_all("Content-Type") or []
                 core.need(len(media_types) <= 1, "ambiguous public XML Content-Type")
-                if media_types and media_types[0].strip():
-                    live_text_charset(media_types[0], context="public XML")
+                if media_types:
+                    xml_response_charset(media_types[0], context="public XML")
             return body if article else transport.read_bounded(response, limit)
     except ArticleRepresentationError:
         # Header rejection happens only after the bounded article body is read.

@@ -376,7 +376,7 @@ class CollectorFixture:
                     "head": {"ref": "feature", "sha": "b" * 40},
                     "state": "open" if self.open_only else "closed",
                     "draft": self.draft, "merged": not self.open_only,
-                    "created_at": NOW.isoformat(),
+                    "created_at": NOW.isoformat(), "updated_at": NOW.isoformat(),
                     "merged_at": None if self.open_only else NOW.isoformat(),
                     "title": "feat: public product improvement",
                     "body": "RAW BODY MUST NOT BE PERSISTED",
@@ -528,7 +528,8 @@ class CollectorTest(unittest.TestCase):
                 ("base", {"repo": {"id": 101}, "ref": "other", "sha": "a" * 40}),
                 ("base", {"repo": {"id": 101}, "ref": "main", "sha": "c" * 40}),
                 ("title", "docs: changed"), ("draft", True),
-                ("state", "closed"), ("changed_files", 2)):
+                ("state", "closed"), ("changed_files", 2),
+                ("updated_at", (NOW + timedelta(seconds=1)).isoformat())):
             reads = []
             def get(path, **query):
                 value = original(path, **query)
@@ -635,6 +636,16 @@ class RankingTest(unittest.TestCase):
         prior["selected"].append(105)
         result = ranking.focus_select(self.p, ranked, NOW, prior)
         self.assertEqual(result["selected"], [102, 101])
+        self.assertEqual(result["challenge"], {"challenger": 103, "incumbent": 101, "count": 1})
+
+    def test_changed_challenger_resets_count_with_unchanged_selection(self):
+        self.p["focus"].update(slots=1, switch_margin=0.15, confirm_days=3)
+        prior = {"selected": [101], "challenge": {"challenger": 102, "incumbent": 101, "count": 2},
+                 "date": "2026-12-09"}
+        ranked = [{"family": 103, "score": 10}, {"family": 102, "score": 9},
+                  {"family": 101, "score": 2}]
+        result = ranking.focus_select(self.p, ranked, NOW, prior)
+        self.assertEqual(result["selected"], [101])
         self.assertEqual(result["challenge"], {"challenger": 103, "incumbent": 101, "count": 1})
 
     def test_ineligible_incumbent_replaced_immediately(self):
