@@ -34,6 +34,7 @@ class BoundaryTest(unittest.TestCase):
         self.p["collection"]["max_response_bytes"] = len(raw)
         api = gh.GitHub(self.p)
         response = BytesIO(raw)
+        response.status = 200
         response.headers = Message()
         response.headers["Content-Length"] = str(len(raw))
         with patch.object(api.opener, "open", return_value=response), \

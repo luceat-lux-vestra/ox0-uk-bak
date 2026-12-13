@@ -62,6 +62,7 @@ class LocaleTest(unittest.TestCase):
                 self.assertEqual(bool(self.api.calls), not initial)
 
     def test_listing_rejects_unknown_entry_type(self):
+        self.source["locale_catalogue"]["max_entries"] = 3
         original = self.api.get
         for entry, valid in (({"name": "README", "type": "file"}, True),
                              ({"name": "unknown"}, False),
