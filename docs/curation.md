@@ -281,7 +281,8 @@ empty or conflicting page publication date rejects that article, not the entire
 origin, and cannot fall back to RSS. RSS title/link must each be a single scalar;
 ambiguous RSS dates cannot supply evidence. Article responses must be inline
 HTML with compatible UTF-8 declarations; explicitly incompatible parsed HTML
-charset or legacy Content-Type declarations are rejected conservatively even if
+charset or legacy Content-Type declarations outside excluded template content
+are rejected conservatively even if
 a browser might override them via HTTP or BOM. Such representation rejections
 exclude only that article; malformed UTF-8 bytes and transport failures still
 invalidate origin completeness. Page timestamps must be exactly representable at

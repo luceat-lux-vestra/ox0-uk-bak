@@ -244,7 +244,7 @@ class BoundaryTest(unittest.TestCase):
                 target = root / "preview"
                 with patch.object(cp, "ROOT", source), patch.object(cp, "collect", return_value=(s, {})), \
                      self.assertRaisesRegex(cp.PreviewCommitError, "local staged artifact validation"):
-                    cp.build(self.p, None, None, NOW, target)
+                    cp.build(self.p, None, None, core.utc(s["as_of"]), target)
                 self.assertFalse(target.exists())
                 self.assertEqual(list(root.glob(".curation-*")), [])
 

@@ -280,6 +280,8 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(self.state.read_bytes(), old)
 
     def test_retention_rejects_expired_or_unbound_manifest(self):
+        self.p["publication"]["retain_max_age_hours"] = 48
+        self.s = fixture(self.p)
         self.fresh(False)
         state = pub.load_state(self.p, self.state, NOW)
         with patch.object(pub, "live_matches", return_value=True) as live:

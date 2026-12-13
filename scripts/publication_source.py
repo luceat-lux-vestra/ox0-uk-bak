@@ -139,8 +139,6 @@ class PageMeta(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if self.plaintext:
             return
-        if tag == "meta" and not compatible_meta_encoding(attrs):
-            self.incompatible_encoding = True
         # A time element without datetime must not have element descendants.
         # Leave its reserved publication value invalid on malformed markup.
         self.time_text = None
@@ -178,6 +176,8 @@ class PageMeta(HTMLParser):
             self.template_depth += 1
         if self.template_depth:
             return
+        if tag == "meta" and not compatible_meta_encoding(attrs):
+            self.incompatible_encoding = True
         # Frameset insertion modes are outside the supported metadata subset.
         # Do not treat tokens discarded by the HTML tree builder as evidence.
         if tag == "frameset":
@@ -299,7 +299,8 @@ def parse_sitemap(data, host, cfg):
     urls = set()
     for item in items:
         locs = item.findall(ns + "loc")
-        core.need(len(locs) == 1 and locs[0].text is not None, "invalid sitemap entry")
+        core.need(len(locs) == 1 and not len(locs[0]) and locs[0].text is not None,
+                  "invalid sitemap entry")
         url = public_url(locs[0].text.strip(), host, root=True)
         core.need(url and url not in urls, "invalid or duplicate sitemap URL")
         urls.add(url)

@@ -240,6 +240,9 @@ class PublicationTest(unittest.TestCase):
             ('<meta http-equiv="content-type" content="text/html">', False),
             ('<meta charset="utf-8" http-equiv="content-type" content="text/html; charset=windows-1252">', False),
             ('<!-- <meta charset="windows-1252"> -->', True),
+            ('<template><meta charset="windows-1252"></template>', True),
+            ('<template><template><meta http-equiv="content-type" content="text/html; charset=windows-1252"></template></template>', True),
+            ('<template><meta charset="utf-8"></template><meta charset="windows-1252">', False),
             ('<meta name="description" content="charset=windows-1252">', True),
         )
         for declaration, accepted in cases:
@@ -703,6 +706,7 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(publications.parse_sitemap(data, "ek.ox0.uk", self.cfg), {self.url})
         for invalid in ((start + entry + entry + '</urlset>').encode(),
                         data.replace(b"ek.ox0.uk", b"evil.example"),
+                        data.replace(b"</loc>", b"<extra/>tail</loc>"),
                         b'<!DOCTYPE urlset>' + data):
             with self.assertRaises(core.CollectionError):
                 publications.parse_sitemap(invalid, "ek.ox0.uk", self.cfg)
