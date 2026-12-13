@@ -18,6 +18,7 @@ from curation_test_fixtures import publication_sources
 import advanced_curation as ac
 import portfolio_source as portfolio
 import public_source as publics
+import publication_source as publications
 import repository_source as repositories
 import curation_publish as pub
 from test_focus_curation import Scripted
@@ -178,7 +179,7 @@ class TransportTest(unittest.TestCase):
 
     def test_invalid_article_utf8_is_origin_failure_even_with_rejected_headers(self):
         opener = MagicMock()
-        for media in ("text/plain", "text/html", "text/html; charset=windows-1252"):
+        for media in ("text/plain", "text/html; charset=windows-1252"):
             res = response(data=b"\xff", length=1)
             res.headers["Content-Type"] = media
             opener.open.return_value = res
@@ -191,6 +192,21 @@ class TransportTest(unittest.TestCase):
         opener.open.return_value = res
         with self.assertRaises(publics.ArticleRepresentationError):
             publics.request_public(opener, "https://ek.ox0.uk/test", "ek.ox0.uk", 10, "text/html", 1)
+
+    def test_accepted_article_bytes_are_validated_by_verifier(self):
+        url = "https://ek.ox0.uk/test"
+        opener = MagicMock()
+        res = response(data=b"\xff", length=1)
+        res.headers["Content-Type"] = "text/html"
+        opener.open.return_value = res
+        raw = publics.request_public(opener, url, "ek.ox0.uk", 10, "text/html", 1)
+        self.assertEqual(raw, b"\xff")
+        cfg = self.p["advanced"]["publications"]
+        source = next(source for source in cfg["sources"] if source["host"] == "ek.ox0.uk")
+        client = MagicMock()
+        client.get.return_value = raw
+        with self.assertRaisesRegex(core.CollectionError, "invalid public source encoding"):
+            publications.verify_publication(client, {"url": url}, source, cfg, NOW)
 
     def test_article_worker_preserves_rejection_type(self):
         import subprocess
@@ -636,7 +652,10 @@ class TransportTest(unittest.TestCase):
                             <= set(issue_fields.split()))
             self.assertIn("timelineItems(last: 1, itemTypes: [CLOSED_EVENT, REOPENED_EVENT]) { nodes {", query)
             self.assertIn("... on ClosedEvent { createdAt closer { __typename ... on PullRequest {", query)
-            self.assertIn("number url merged mergedAt repository { nameWithOwner isPrivate visibility } mergeCommit { oid }", query)
+            closer_fields = query.split("... on PullRequest {", 1)[1].split("repository {", 1)[0]
+            self.assertTrue({"number", "url", "createdAt", "merged", "mergedAt"}
+                            <= set(closer_fields.split()))
+            self.assertIn("repository { nameWithOwner isPrivate visibility } mergeCommit { oid }", query)
             self.assertEqual(request.get_header("Content-type"), "application/json")
         for bad in ({"data": data["data"], "errors": [{"message": "partial"}]},
                     {"data": None}, {"data": {"repository": None}},

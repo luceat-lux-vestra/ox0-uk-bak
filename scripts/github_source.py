@@ -29,7 +29,7 @@ ISSUE_CLOSURE_QUERY = """query IssueClosure($owner: String!, $name: String!, $nu
             closer {
               __typename
               ... on PullRequest {
-                number url merged mergedAt
+                number url createdAt merged mergedAt
                 repository { nameWithOwner isPrivate visibility }
                 mergeCommit { oid }
               }

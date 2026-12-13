@@ -167,10 +167,6 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
             if article:
                 # A transport failure is never definitive article ineligibility.
                 body = transport.read_bounded(response, limit)
-                try:
-                    body.decode("utf-8-sig")
-                except UnicodeError:
-                    raise core.CollectionError("invalid public source encoding") from None
                 expected_type = "text/html"
             if expected_type is not None:
                 media_types = response.headers.get_all("Content-Type") or []
@@ -205,6 +201,14 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
                 if media_types and media_types[0].strip():
                     live_text_charset(media_types[0], context="public XML")
             return body if article else transport.read_bounded(response, limit)
+    except ArticleRepresentationError:
+        # Header rejection happens only after the bounded article body is read.
+        # Accepted articles are decoded by the verifier instead.
+        try:
+            body.decode("utf-8-sig")
+        except UnicodeError:
+            raise core.CollectionError("invalid public source encoding") from None
+        raise
     except HTTPError as exc:
         code = exc.code
         exc.close()

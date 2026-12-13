@@ -69,13 +69,15 @@ def verified_fix(api, repo, issue, now, cfg):
             type(closer.get("merged")) is bool, "closure PR identity mismatch")
     if not closer["merged"]:
         return None
+    pr_created = core.utc(closer.get("createdAt"))
     merged = core.utc(closer.get("mergedAt"))
     commit = closer.get("mergeCommit")
     if commit is None:
         return None
     core.need(isinstance(commit, dict) and isinstance(commit.get("oid"), str) and
             COMMIT_SHA.fullmatch(commit["oid"]), "invalid closure merge commit")
-    if not (created <= merged <= closed and ranking.recent_outcome(merged, now, cfg)):
+    if not (pr_created <= merged and created <= merged <= closed and
+            ranking.recent_outcome(merged, now, cfg)):
         return None
     return {"fix_url": base + "/pull/" + str(pr_num), "merged": merged.isoformat()}
 

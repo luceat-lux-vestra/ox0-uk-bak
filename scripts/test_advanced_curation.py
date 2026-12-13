@@ -1075,18 +1075,19 @@ class FixAPI:
 
     def __init__(self, body="Fixes #12", merged=True, repo="upstream/product",
                  confirmed=True, merge_sha=None, closure_date=PAST,
-                 merged_at="2026-12-09T00:00:00Z"):
+                 merged_at="2026-12-09T00:00:00Z", pr_created_at="2025-01-01T00:00:00Z"):
         self.body, self.merged, self.repo = body, merged, repo
         self.confirmed = confirmed
         self.merge_sha = self.SHA if merge_sha is None else merge_sha
         self.closure_date, self.merged_at = closure_date, merged_at
+        self.pr_created_at = pr_created_at
 
     def issue_closure(self, repo, number):
         base = "https://github.com/" + repo
         pr_repo = {"nameWithOwner": self.repo, "isPrivate": False, "visibility": "PUBLIC"}
         closer = {"__typename": "PullRequest", "number": 30,
                   "url": "https://github.com/" + self.repo + "/pull/30",
-                  "merged": self.merged, "mergedAt": self.merged_at,
+                  "createdAt": self.pr_created_at, "merged": self.merged, "mergedAt": self.merged_at,
                   "repository": pr_repo, "mergeCommit": {"oid": self.merge_sha}}
         return {"nameWithOwner": repo, "isPrivate": False, "visibility": "PUBLIC",
                 "issue": {"number": number, "url": base + "/issues/" + str(number),
@@ -1137,6 +1138,18 @@ class ImpactTest(unittest.TestCase):
                     FixAPI(merged_at="2026-12-10T00:00:00Z")):
             with self.subTest(api=vars(api)):
                 self.assertIsNone(contributions.verified_fix(api, "upstream/product", self.issue, NOW, self.cfg))
+
+    def test_closing_pr_creation_must_precede_or_equal_merge(self):
+        merged = core.utc("2026-12-09T00:00:00Z")
+        for delta in (-1, 0, 1):
+            api = FixAPI(pr_created_at=(merged + timedelta(seconds=delta)).isoformat())
+            with self.subTest(delta=delta):
+                result = contributions.verified_fix(api, "upstream/product", self.issue, NOW, self.cfg)
+                self.assertEqual(result is not None, delta <= 0)
+        for invalid in (None, "not-a-timestamp"):
+            with self.subTest(invalid=invalid), self.assertRaises(core.CollectionError):
+                contributions.verified_fix(FixAPI(pr_created_at=invalid), "upstream/product",
+                                           self.issue, NOW, self.cfg)
 
     def test_latest_closure_event_and_visibility_must_match(self):
         from copy import deepcopy
