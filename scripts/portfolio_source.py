@@ -34,10 +34,13 @@ def collect_featured(api, p, now, focus=(), marketplace_client=None, releases=No
         final = repositories.repo_meta(api, repo, row["id"])
         if final["fork"] != meta["fork"] or final["archived"] != meta["archived"]:
             raise core.VisibilityError("portfolio eligibility changed")
+        stars = final.get("stargazers_count")
+        if type(stars) is not int or stars < 0:
+            stars = None
         candidates.append({"id": row["id"], "name": row["display_name"],
                            "description": row["description"], "url": "https://github.com/" + repo,
                            "documented": True, "stable_release": bool(stable), "marketplace": marketplace,
-                           "stars": final.get("stargazers_count"),
+                           "stars": stars,
                            "latest_release": max(stable).isoformat() if stable else None})
     selected = ranking.featured_rank(p, candidates, focus)
     for row in selected:

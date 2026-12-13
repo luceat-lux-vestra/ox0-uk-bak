@@ -61,6 +61,23 @@ class LocaleTest(unittest.TestCase):
                     bl.collect_locales(self.api, self.p, self.source, self.metadata)
                 self.assertEqual(bool(self.api.calls), not initial)
 
+    def test_listing_rejects_unknown_entry_type(self):
+        original = self.api.get
+        for entry, valid in (({"name": "README", "type": "file"}, True),
+                             ({"name": "unknown"}, False),
+                             ({"name": "unknown", "type": "future"}, False),
+                             ({"type": []}, False)):
+            def get(path, **query):
+                data = original(path, **query)
+                return data + [entry] if path == self.api.directory_path else data
+            with self.subTest(entry=entry), patch.object(self.api, "get", side_effect=get):
+                if valid:
+                    self.assertEqual(bl.collect_locales(self.api, self.p, self.source, self.metadata),
+                                     {"english": "en", "korean": "ko-KR"})
+                else:
+                    with self.assertRaisesRegex(core.CollectionError, "invalid Blog listing entry"):
+                        bl.collect_locales(self.api, self.p, self.source, self.metadata)
+
     def test_catalogue_listing_at_cap_rejected(self):
         self.source["locale_catalogue"]["max_entries"] = 1
         with self.assertRaisesRegex(core.CollectionError, "listing unavailable or capped"):
@@ -126,6 +143,20 @@ class LocaleTest(unittest.TestCase):
         self.assertEqual(set(catalogue), {"id", "repo", "directory", "manifest", "max_entries"})
         self.assertEqual(catalogue, {key: self.source["locale_catalogue"][key] for key in catalogue})
         self.assertEqual(payload["authorization"], "Bearer fixture-token")
+
+    def test_worker_restores_authorization_before_read(self):
+        from io import BytesIO
+        import github_source as gh
+        import repository_source
+        request = {"policy": self.p, "source": self.source, "authorization": "Bearer fixture-token"}
+        output = BytesIO()
+        def get(api, path, **query):
+            self.assertEqual(api.headers.get("Authorization"), "Bearer fixture-token")
+            return self.api.get(path, **query)
+        with patch.object(gh.GitHub, "get", get), patch.object(
+                repository_source, "repo_meta", side_effect=self.metadata):
+            bl.worker_main(BytesIO(json.dumps(request).encode()), output)
+        self.assertEqual(json.loads(output.getvalue()), {"english": "en", "korean": "ko-KR"})
 
     def test_pinned_locale_projection(self):
         rows = bl.collect_locales(self.api, self.p, self.source, self.metadata)

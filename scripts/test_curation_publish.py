@@ -351,8 +351,12 @@ class PublicationTest(unittest.TestCase):
                  patch.object(cp, "latest_cards", return_value=sections["latest"]), \
                  patch.object(repositories, "repo_meta", return_value={"id": 123, "fork": False, "archived": False}), \
                  patch.object(contributions, "verified_fix", return_value={"fix_url": upstream["fix_url"], "merged": upstream["outcome_at"]}):
-                self.assertEqual(pub.revalidate_prior(self.p, API(), None, state, NOW), expected)
+                deadline = pub.time.monotonic() + 120
+                self.assertEqual(pub.revalidate_prior(self.p, API(), None, state, NOW,
+                                                     publication_deadline=deadline), expected)
                 self.assertEqual(live.call_count, len(matches))
+                for call in live.call_args_list:
+                    self.assertEqual(call.kwargs["deadline"], deadline)
 
     def test_retention_expires_during_final_live_check(self):
         self.p["publication"]["retain_max_age_hours"] = 48

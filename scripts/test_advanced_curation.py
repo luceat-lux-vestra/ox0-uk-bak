@@ -779,6 +779,21 @@ else:
         self.assertEqual(publications.parse_feed(b"<rss><channel/></rss>", self.source,
                                        self.cfg, NOW), [])
 
+    def test_active_meta_refresh_rejects_only_article(self):
+        base = self.html()
+        directive = '<meta http-equiv="refresh" content="0;url=/">'
+        for fragment, valid in ((directive, False),
+                                ('<meta http-equiv=" ReFrEsH " content="5">', False),
+                                ("<template>" + directive + "</template>", True),
+                                ("<script>var text = '" + directive + "';</script>", True),
+                                ("<!--" + directive + "-->", True)):
+            with self.subTest(fragment=fragment):
+                result, reason = publications.verify_publication(
+                    Client(base.replace("</html>", fragment + "</html>")),
+                    self.row, self.source, self.cfg, NOW)
+                self.assertEqual(result is not None, valid)
+                self.assertEqual(reason, None if valid else "invalid_article_representation")
+
     def test_page_publication_evidence(self):
         row, reason = publications.verify_publication(Client(self.html()), self.row,
                                             self.source, self.cfg, NOW)
@@ -1069,7 +1084,7 @@ else:
         new = dict(old, url="https://ek.ox0.uk/z", published="1600-01-01T10:00:00.000002Z")
         for rows in ([old, new], [new, old]):
             self.assertEqual(ranking.latest_rank(rows, 1), [new])
-        tied = dict(old, published="1600-01-01T11:00:00.000002+01:00")
+        tied = dict(old, published="1600-01-01T09:00:00.000002-01:00")
         self.assertEqual(ranking.latest_rank([new, tied], 1), [tied])
 
     def test_latest_diversity_and_determinism(self):

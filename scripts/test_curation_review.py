@@ -145,7 +145,7 @@ class TransportTest(unittest.TestCase):
                 opener.open.return_value = res
                 with self.assertRaisesRegex(publics.ArticleRepresentationError, "public article"):
                     publics.request_public(opener, url, "ek.ox0.uk", 10, "text/html", 1)
-                res.read.assert_called_once_with(11)
+                res.read.assert_called()
         for media in ("text/html", "Text/HTML; charset=utf-8"):
             res = response(length=2)
             res.headers["Content-Type"] = media
@@ -207,6 +207,39 @@ class TransportTest(unittest.TestCase):
         client.get.return_value = raw
         with self.assertRaisesRegex(core.CollectionError, "invalid public source encoding"):
             publications.verify_publication(client, {"url": url}, source, cfg, NOW)
+
+    def test_html_refresh_header_rejected_after_article_transport(self):
+        opener = MagicMock()
+        for live in (False, True):
+            url = vs.CANONICAL if live else "https://ek.ox0.uk/test"
+            host = "ox0.uk" if live else "ek.ox0.uk"
+            for raw in (b"{}", b"\xff"):
+                res = response(data=raw, length=len(raw), url=url)
+                res.headers["Content-Type"] = "text/html"
+                res.headers["Refresh"] = "0;url=/"
+                opener.open.return_value = res
+                expected = core.CollectionError if live or raw == b"\xff" else publics.ArticleRepresentationError
+                with self.subTest(live=live, raw=raw), self.assertRaises(expected) as raised:
+                    publics.request_public(opener, url, host, 10, "text/html", 1, live=live)
+                self.assertIs(type(raised.exception), expected)
+                if not live:
+                    res.read.assert_called()
+
+    def test_github_requires_complete_http_response(self):
+        api = gh.GitHub(self.p)
+        for status, content_range in ((206, None), (200, "bytes 0-1/3"), (200, None)):
+            res = response(data=b"[]", length=2)
+            res.status = status
+            if content_range is not None:
+                res.headers["Content-Range"] = content_range
+            with self.subTest(status=status, content_range=content_range), patch.object(
+                    api.opener, "open", return_value=res):
+                if status == 200 and content_range is None:
+                    self.assertEqual(api.get("/repos/example/project/releases"), [])
+                else:
+                    with self.assertRaisesRegex(core.CollectionError, "full HTTP 200"):
+                        api.get("/repos/example/project/releases")
+                    res.read.assert_not_called()
 
     def test_article_worker_preserves_rejection_type(self):
         import subprocess
@@ -854,6 +887,12 @@ class SourcePolicyTest(unittest.TestCase):
         api = API()
         with patch.object(repositories, "repo_meta", side_effect=meta):
             self.assertEqual([row["id"] for row in portfolio.collect_featured(api, p, NOW)], [102])
+            for stars in (None, "unknown", float("inf"), -1, True, 0, 42):
+                def star_meta(api, repo, expected):
+                    return dict(meta(api, repo, expected), stargazers_count=stars)
+                with self.subTest(stars=stars), patch.object(repositories, "repo_meta", side_effect=star_meta):
+                    selected, = portfolio.collect_featured(api, p, NOW)
+                    self.assertEqual(selected["stars"], stars if type(stars) is int and stars >= 0 else None)
             for invalid in (None, False, -1, "0", 0.0):
                 with self.subTest(size=invalid), self.assertRaises(core.CollectionError):
                     api.size = invalid

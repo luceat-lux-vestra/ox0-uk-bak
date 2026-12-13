@@ -114,7 +114,8 @@ def collect(api, policy, as_of, releases=None):
                 stamp = pr.get("merged_at") if mode == "merged" else pr.get("created_at")
                 need(bool(stamp) and ((mode == "merged" and pr.get("state") == "closed" and
                      pr.get("merged") is True) or
-                     (pr.get("state") == "open" and not pr.get("merged_at"))),
+                     (mode == "open" and pr.get("state") == "open" and
+                      pr.get("merged") is False and pr.get("merged_at") is None)),
                      "PR state changed during collection")
                 at = utc(stamp)
                 if mode == "merged":

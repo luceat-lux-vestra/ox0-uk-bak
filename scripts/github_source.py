@@ -172,6 +172,8 @@ class GitHub:
             try:
                 with self.opener.open(Request(url, headers=headers, data=data),
                                       timeout=self.limits["timeout_seconds"]) as response:
+                    need(response.status == 200 and "Content-Range" not in response.headers,
+                         "GitHub requires full HTTP 200 response")
                     raw = read_bounded(response, self.limits["max_response_bytes"])
                     result = decode_json(raw, "GitHub")
                     if path == "/graphql" and graphql_throttled(result):

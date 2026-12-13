@@ -34,7 +34,8 @@ def collect_locales(api, policy, source, repo_meta):
     locales = {}
     output_bytes = 2  # JSON object delimiters
     for entry in entries:
-        core.need(isinstance(entry, dict), "invalid Blog listing entry")
+        core.need(isinstance(entry, dict) and entry.get("type") in
+                  ("dir", "file", "symlink", "submodule"), "invalid Blog listing entry")
         if entry.get("type") != "dir":
             continue
         name = entry.get("name")
@@ -99,10 +100,10 @@ def collect_locales_bounded(api, policy, source, timeout):
     return core.decode_json(result.stdout, "Blog locale catalogue")
 
 
-if __name__ == "__main__":
+def worker_main(stdin, stdout):
     from repository_source import repo_meta
     try:
-        payload = core.decode_json(sys.stdin.buffer.read(), "Blog locale request")
+        payload = core.decode_json(stdin.read(), "Blog locale request")
         policy = payload["policy"]
         api = gh.GitHub(policy)
         if payload["authorization"]:
@@ -114,4 +115,8 @@ if __name__ == "__main__":
         raise SystemExit(3) from None
     except (core.CollectionError, OSError) + core.DATA_ERRORS:
         raise SystemExit(2) from None
-    sys.stdout.buffer.write(data)
+    stdout.write(data)
+
+
+if __name__ == "__main__":
+    worker_main(sys.stdin.buffer, sys.stdout.buffer)

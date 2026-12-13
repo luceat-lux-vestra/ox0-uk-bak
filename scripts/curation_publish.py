@@ -113,7 +113,7 @@ def revalidate_prior(p, api, client, state, now, *, started=None, publication_de
     expected = {"index.html": sha256(html.encode("utf-8")).hexdigest()}
     expected.update({name: sha256((cp.ROOT / name).read_bytes()).hexdigest()
                      for name in vs.PUBLIC if name != "index.html"})
-    if expected != state["files"] or not live_matches(p, state["files"]):
+    if expected != state["files"] or not live_matches(p, state["files"], deadline=publication_deadline):
         return False
     sections = snapshot["sections"]
     # Share the same selection boundary with fresh collection: all enabled
@@ -175,7 +175,7 @@ def revalidate_prior(p, api, client, state, now, *, started=None, publication_de
         cp.recheck_projects(api, p, families, sections["featured"])
     except cp.SECTION_ERRORS:
         return False
-    return live_matches(p, state["files"]) and within_age()
+    return live_matches(p, state["files"], deadline=publication_deadline) and within_age()
 
 
 def safe_shell(p, now, public):

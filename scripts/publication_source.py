@@ -249,6 +249,7 @@ class PageMeta(HTMLParser):
         self.langs, self.canonicals, self.published, self.og_urls = [], [], [], []
         self.ambiguous = False
         self.incompatible_encoding = False
+        self.active_refresh = False
         self.template_depth = 0
         self.foreign_contexts = []
         self.foreign_counts = {}
@@ -397,6 +398,9 @@ class PageMeta(HTMLParser):
             self.template_depth += 1
         if self.template_depth:
             return
+        if tag == "meta" and any(key == "http-equiv" and
+                (value or "").strip(" \t\r\n\f").lower() == "refresh" for key, value in attrs):
+            self.active_refresh = True
         # Frameset insertion modes are outside the supported metadata subset.
         # Do not treat tokens discarded by the HTML tree builder as evidence.
         if tag == "frameset":
@@ -631,7 +635,7 @@ def verify_publication(client, row, source, cfg, now, sitemap=None):
         # Malformed character references in active markup cannot establish
         # trustworthy metadata, but must not discard healthy sibling articles.
         return None, "ambiguous_page_metadata"
-    if meta.incompatible_encoding:
+    if meta.incompatible_encoding or meta.active_refresh:
         return None, "invalid_article_representation"
     if (meta.ambiguous or meta.foreign_contexts or meta.template_depth or
             meta.cdata_elem not in (None, "plaintext")):

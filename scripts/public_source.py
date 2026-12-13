@@ -173,7 +173,7 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
             core.need(response.status == 200 and "Content-Range" not in response.headers,
                       "public source requires full HTTP 200 response")
             codings = response.headers.get_all("Content-Encoding") or []
-            core.need(not codings or all(part.strip().lower() == "identity"
+            core.need(not codings or all(part.strip(" \t").lower() == "identity"
                       for coding in codings for part in coding.split(",")),
                       "public source requires identity content encoding")
             expected_type = {vs.CANONICAL: "text/html",
@@ -197,10 +197,14 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
                 # conflicting HTTP charset. Both text contracts require UTF-8.
                 live_text_charset(media_types[0], live=live)
                 if expected_type == "text/html":
+                    require_representation(
+                        "Refresh" not in response.headers,
+                        ("live homepage" if live else "public article") +
+                        " must not redirect via Refresh", live=live)
                     dispositions = response.headers.get_all("Content-Disposition") or []
                     require_representation(
                         not dispositions or (len(dispositions) == 1 and
-                        dispositions[0].split(";", 1)[0].strip().lower() == "inline"),
+                        dispositions[0].split(";", 1)[0].strip(" \t").lower() == "inline"),
                         ("live homepage" if live else "public article") +
                         " requires inline content disposition", live=live)
             if live and url == vs.CANONICAL + "sitemap.xml":

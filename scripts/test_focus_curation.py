@@ -520,6 +520,20 @@ class CollectorTest(unittest.TestCase):
         _, events, _ = fc.collect(self.api, self.p, NOW)
         self.assertEqual(events, [])
 
+    def test_open_pr_rejects_conflicting_merge_state(self):
+        self.api.open_only = True
+        original = self.api.get
+        for field, value in (("merged", True), ("merged", None), ("merged_at", "")):
+            def get(path, **query):
+                row = original(path, **query)
+                if path.endswith("/pulls/7"):
+                    row[field] = value
+                return row
+            with self.subTest(field=field, value=value), patch.object(
+                    self.api, "get", side_effect=get), self.assertRaisesRegex(
+                    core.CollectionError, "PR state changed"):
+                fc.collect(self.api, self.p, NOW)
+
     def test_file_collection_rejects_changed_pr_revision_or_classification(self):
         self.api.open_only = True
         original = self.api.get
@@ -646,6 +660,16 @@ class RankingTest(unittest.TestCase):
                   {"family": 101, "score": 2}]
         result = ranking.focus_select(self.p, ranked, NOW, prior)
         self.assertEqual(result["selected"], [101])
+        self.assertEqual(result["challenge"], {"challenger": 103, "incumbent": 101, "count": 1})
+
+    def test_changed_incumbent_resets_count_with_unchanged_selection(self):
+        self.p["focus"].update(slots=2, switch_margin=0.15, confirm_days=3)
+        prior = {"selected": [101, 102], "challenge": {"challenger": 103, "incumbent": 102, "count": 2},
+                 "date": "2026-12-09"}
+        ranked = [{"family": 103, "score": 10}, {"family": 102, "score": 9},
+                  {"family": 101, "score": 2}]
+        result = ranking.focus_select(self.p, ranked, NOW, prior)
+        self.assertEqual(result["selected"], [102, 101])
         self.assertEqual(result["challenge"], {"challenger": 103, "incumbent": 101, "count": 1})
 
     def test_ineligible_incumbent_replaced_immediately(self):

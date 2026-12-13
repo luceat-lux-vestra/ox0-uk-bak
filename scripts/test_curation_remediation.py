@@ -142,11 +142,14 @@ class MarketplaceTest(unittest.TestCase):
         updates = f'https://plugins.jetbrains.com/api/plugins/123/updates?channel=&size={self.cfg["updates_page_size"]}'
         client = publics.FeedClient(self.policy)
 
+        final_hidden = False
+
         def open_response(request, **kwargs):
             url = request.full_url
             calls.append(url)
             if url == "https://plugins.jetbrains.com/api/plugins/intellij/com.example.plugin":
-                data = self.META
+                data = self.META if len(calls) == 1 else dict(
+                    self.META, downloads=321, isHidden=final_hidden)
             elif url == updates:
                 data = [self.UPDATE]
             else:
@@ -163,9 +166,14 @@ class MarketplaceTest(unittest.TestCase):
         with patch.object(publics, "run_public_worker", side_effect=worker):
             result = mp.collect_marketplace(client, self.policy, self.ID, 123, self.NOW)
         self.assertEqual(result["version"], "1.2.3")
-        self.assertEqual(result["downloads"], 278)
+        self.assertEqual(result["downloads"], 321)
         self.assertEqual(len(calls), 3)
         self.assertEqual(calls[0], calls[2])
+        calls.clear()
+        final_hidden = True
+        with patch.object(publics, "run_public_worker", side_effect=worker), self.assertRaises(core.VisibilityError):
+            mp.collect_marketplace(client, self.policy, self.ID, 123, self.NOW)
+        self.assertEqual(len(calls), 3)
 
 if __name__ == "__main__":
     unittest.main()
