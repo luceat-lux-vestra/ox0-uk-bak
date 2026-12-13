@@ -160,19 +160,26 @@ NAMED_REFERENCE = re.compile(r"&([A-Za-z][A-Za-z0-9]{0,31})")
 NUMERIC_REFERENCE = re.compile(r"&#(?:[xX]([0-9A-Fa-f]+)|([0-9]+));?")
 
 
-def ambiguous_attribute_reference(raw):
+def ambiguous_numeric_reference(raw):
     # HTMLParser/html.unescape can drop invalid controls and noncharacters,
-    # whereas browser attribute decoding may retain or replace them. Check
-    # the raw numeric references before trusting the decoded identity.
+    # whereas browser decoding may retain or replace them. Check the raw
+    # numeric references before trusting decoded evidence.
     for match in NUMERIC_REFERENCE.finditer(raw):
         digits = (match[1] or match[2]).lstrip("0") or "0"
         base = 16 if match[1] is not None else 10
         if len(digits) > (6 if base == 16 else 7):
             return True
         point = int(digits, base)
-        if (point < 32 or 127 <= point <= 159 or point > 0x10FFFF or
+        if ((point < 32 and point not in (9, 10, 12, 13)) or
+                127 <= point <= 159 or point > 0x10FFFF or
                 0xD800 <= point <= 0xDFFF or unescape(match[0]) != chr(point)):
             return True
+    return False
+
+
+def ambiguous_attribute_reference(raw):
+    if ambiguous_numeric_reference(raw):
+        return True
     for match in NAMED_REFERENCE.finditer(raw):
         name = match[1]
         for length in range(len(name), 0, -1):
@@ -250,6 +257,29 @@ class PageMeta(HTMLParser):
         self.foreign_integration = 0
         self.plaintext = False
         self.time_text = None
+        # Keep the bounded original document for evidence text callbacks,
+        # which HTMLParser otherwise supplies only after entity decoding.
+        self.document = ""
+        self.raw_line = 1
+        self.raw_line_start = 0
+
+    def feed(self, data):
+        self.document += data
+        super().feed(data)
+
+    def raw_data_fragment(self):
+        line, column = self.getpos()
+        # Callback positions are monotonic. Walk each newline at most once;
+        # do not rescan the whole page for each time element.
+        while self.raw_line < line:
+            newline = self.document.find("\n", self.raw_line_start)
+            if newline < 0:
+                return None
+            self.raw_line_start = newline + 1
+            self.raw_line += 1
+        start = self.raw_line_start + column
+        end = self.document.find("<", start)
+        return self.document[start:] if end < 0 else self.document[start:end]
 
     def push_foreign_context(self, tag):
         self.foreign_contexts.append(tag)
@@ -259,7 +289,12 @@ class PageMeta(HTMLParser):
         if self.plaintext:
             return
         if self.time_text is not None:
-            self.time_text[1].append(data)
+            raw = self.raw_data_fragment()
+            if (not raw or ambiguous_numeric_reference(raw) or unescape(raw) != data):
+                self.ambiguous = True
+                self.time_text = None
+            else:
+                self.time_text[1].append(data)
         # HTMLParser does not consistently implement HTML5 script escaped/
         # double-escaped states. A script comment opener is unsupported.
         if self.cdata_elem == "script" and "<!--" in data:

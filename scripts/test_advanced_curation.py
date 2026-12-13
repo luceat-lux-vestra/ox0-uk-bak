@@ -805,6 +805,35 @@ else:
                 self.assertIsNone(row)
                 self.assertEqual(reason, "invalid_publication_date")
 
+    def test_time_text_numeric_references_preserve_date_identity(self):
+        prefix = self.html(date=None).replace("</html>", "<body>\n")
+        for stamp, valid in (("20&#11;26-12-09T10:00:00Z", False),
+                             ("20&#xB;26-12-09T10:00:00Z", False),
+                             ("20&#xFDD0;26-12-09T10:00:00Z", False),
+                             ("20&#127;26-12-09T10:00:00Z", False),
+                             ("20<!-- ignored &#11; -->26-12-09T10:00:00Z", True),
+                             ("&#9;2026-12-09T10:00:00Z&#10;", True),
+                             ("20&#50;6-12-09T10:00:00Z", True),
+                             ("2026-12-09T10:00:00Z", True)):
+            with self.subTest(stamp=stamp):
+                html = (prefix + '<p>Unrelated &#11; text</p>\n'
+                        '<time itemprop="datePublished">' + stamp + '</time></body></html>')
+                result, reason = publications.verify_publication(
+                    Client(html), self.row, self.source, self.cfg, NOW)
+                self.assertEqual(result is not None, valid)
+                self.assertEqual(reason, None if valid else "ambiguous_page_metadata")
+                if valid:
+                    self.assertEqual(result["published"], "2026-12-09T10:00:00+00:00")
+
+    def test_numeric_html_whitespace_preserves_metadata_token_lists(self):
+        for reference in ("&#9;", "&#10;", "&#12;", "&#13;"):
+            with self.subTest(reference=reference):
+                html = self.html().replace('rel="canonical"', 'rel="alternate' + reference + 'canonical"')
+                row, reason = publications.verify_publication(
+                    Client(html), self.row, self.source, self.cfg, NOW)
+                self.assertIsNotNone(row)
+                self.assertIsNone(reason)
+
     def test_korean_page_labelled_not_english(self):
         row, reason = publications.verify_publication(Client(self.html(lang="ko-KR")), self.row,
                                             self.source, self.cfg, NOW)

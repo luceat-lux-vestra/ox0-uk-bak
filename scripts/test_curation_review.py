@@ -365,7 +365,8 @@ class TransportTest(unittest.TestCase):
         for url, accept, live in ((vs.CANONICAL + "sitemap.xml", "*/*", True),
                                   ("https://ek.ox0.uk/test", "application/xml", False),
                                   ("https://ek.ox0.uk/test", "application/rss+xml, application/xml", False)):
-            for media, valid in (("text/plain", True), ("", True),
+            for media, valid in (("text/plain", True), ("", True), (" \t", True),
+                                 ("\u00a0", False), ("\u2003", False),
                                  ('application/xml; note="a,b"; charset=utf-8', True),
                                  ("text/plain, application/xml; charset=utf-8", False),
                                  ("application/xml, text/plain", False),

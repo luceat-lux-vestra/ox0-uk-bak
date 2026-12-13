@@ -153,7 +153,7 @@ def live_text_charset(content_type, *, live=True, context=None):
 def xml_response_charset(content_type, *, context):
     # The body, not an XML MIME label, establishes evidence. An explicit
     # nonempty field must nevertheless identify one unambiguous media type.
-    if not content_type.strip():
+    if not content_type.strip(" \t"):
         return
     media = content_type.partition(";")[0].strip(" \t")
     core.need(HTTP_MEDIA_TYPE.fullmatch(media) is not None,
