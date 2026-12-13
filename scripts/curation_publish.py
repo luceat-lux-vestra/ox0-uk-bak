@@ -155,7 +155,8 @@ def revalidate_prior(p, api, client, state, now, *, started=None, publication_de
                     core.utc(fix["merged"]) != core.utc(row["outcome_at"])):
                 return False
         elif row["kind"] == "merged_pr":
-            if item.get("merged") is not True or not item.get("merged_at"):
+            if (item.get("state") != "closed" or item.get("merged") is not True or
+                    not item.get("merged_at")):
                 return False
             merged = core.utc(item["merged_at"])
             if merged != core.utc(row["outcome_at"]) or not ranking.recent_outcome(

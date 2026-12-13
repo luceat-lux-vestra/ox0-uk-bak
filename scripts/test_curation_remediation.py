@@ -96,6 +96,8 @@ class MarketplaceTest(unittest.TestCase):
         self.assertEqual(mp.project_metadata(self.META, self.ID, 123), 278)
         with self.assertRaises(core.CollectionError):
             mp.project_metadata(self.META, self.ID, 321)
+        with self.assertRaises(core.CollectionError):
+            mp.project_metadata(dict(self.META, xmlId="com.example.other"), self.ID, 123)
         for flag in ("isHidden", "isBlocked"):
             with self.assertRaises(core.VisibilityError):
                 mp.project_metadata(dict(self.META, **{flag: True}), self.ID, 123)

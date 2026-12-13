@@ -63,8 +63,9 @@ def compatible_prescan_encoding(data):
         if end < 0:
             return False
         declaration = data[:end]
-        offset = declaration.find(b"encoding")
-        if offset >= 0:
+        assignment = re.search(rb"encoding[ \t\r\n\f]*=", declaration)
+        if assignment is not None:
+            offset = assignment.start()
             match = re.match(rb"""encoding[ \t\r\n\f]*=[ \t\r\n\f]*(?:"([^"]*)"|'([^']*)')""",
                              declaration[offset:])
             if not match or not utf8_label(next(value for value in match.groups()
@@ -227,6 +228,37 @@ def raw_evidence_attributes(raw, tag, attrs):
     return values
 
 
+def refresh_directive(tag, attrs):
+    return tag == "meta" and any(key == "http-equiv" and
+            (value or "").strip(" \t\r\n\f").lower() == "refresh" for key, value in attrs)
+
+
+class NoscriptRefresh(HTMLParser):
+    """Inspect scripting-disabled markup for redirects only, never metadata."""
+    CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + (
+        "title", "textarea", "xmp", "iframe", "noembed", "noframes")
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.active = False
+        self.template_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "template":
+            self.template_depth += 1
+        if not self.template_depth and refresh_directive(tag, attrs):
+            self.active = True
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag in self.CDATA_CONTENT_ELEMENTS:
+            self.set_cdata_mode(tag)
+
+    def handle_endtag(self, tag):
+        if tag == "template" and self.template_depth:
+            self.template_depth -= 1
+
+
 class PageMeta(HTMLParser):
     # Treat scripting-enabled noscript and other text-only elements as
     # opaque, including fake nested tags in their literal text.
@@ -289,6 +321,11 @@ class PageMeta(HTMLParser):
     def handle_data(self, data):
         if self.plaintext:
             return
+        if self.cdata_elem == "noscript" and not self.template_depth and not self.foreign_contexts:
+            probe = NoscriptRefresh()
+            probe.feed(data)
+            probe.close()
+            self.active_refresh |= probe.active
         if self.time_text is not None:
             raw = self.raw_data_fragment()
             if (not raw or ambiguous_numeric_reference(raw) or unescape(raw) != data):
@@ -398,8 +435,7 @@ class PageMeta(HTMLParser):
             self.template_depth += 1
         if self.template_depth:
             return
-        if tag == "meta" and any(key == "http-equiv" and
-                (value or "").strip(" \t\r\n\f").lower() == "refresh" for key, value in attrs):
+        if refresh_directive(tag, attrs):
             self.active_refresh = True
         # Frameset insertion modes are outside the supported metadata subset.
         # Do not treat tokens discarded by the HTML tree builder as evidence.

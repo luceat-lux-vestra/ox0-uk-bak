@@ -27,6 +27,9 @@ def collect_featured(api, p, now, focus=(), marketplace_client=None, releases=No
         size = readme.get("size")
         core.need(type(size) is int and size >= 0, "documentation evidence unavailable")
         if size == 0:
+            final = repositories.repo_meta(api, repo, row["id"])
+            if final["fork"] != meta["fork"] or final["archived"] != meta["archived"]:
+                raise core.VisibilityError("portfolio eligibility changed")
             continue
         stable = [release.published for release in releases.get(row["id"], repo)
                   if release.published <= now]

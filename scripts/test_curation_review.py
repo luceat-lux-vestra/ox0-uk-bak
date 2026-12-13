@@ -226,6 +226,7 @@ class TransportTest(unittest.TestCase):
                     res.read.assert_called()
 
     def test_github_requires_complete_http_response(self):
+        self.p["collection"]["max_response_bytes"] = 2
         api = gh.GitHub(self.p)
         for status, content_range in ((206, None), (200, "bytes 0-1/3"), (200, None)):
             res = response(data=b"[]", length=2)
@@ -887,6 +888,11 @@ class SourcePolicyTest(unittest.TestCase):
         api = API()
         with patch.object(repositories, "repo_meta", side_effect=meta):
             self.assertEqual([row["id"] for row in portfolio.collect_featured(api, p, NOW)], [102])
+            with patch.object(repositories, "repo_meta", side_effect=[
+                    meta(api, "empty", 101), core.VisibilityError("revoked")]) as metadata:
+                with self.assertRaisesRegex(core.VisibilityError, "revoked"):
+                    portfolio.collect_featured(api, p, NOW)
+                self.assertEqual(metadata.call_count, 2)
             for stars in (None, "unknown", float("inf"), -1, True, 0, 42):
                 def star_meta(api, repo, expected):
                     return dict(meta(api, repo, expected), stargazers_count=stars)

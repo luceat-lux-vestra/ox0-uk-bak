@@ -493,6 +493,8 @@ class PublicationTest(unittest.TestCase):
     def test_retention_reapplies_merged_pr_recency(self):
         # Valid snapshot just inside the contribution-age boundary, independent
         # of the much shorter snapshot retention window.
+        self.p["publication"]["retain_max_age_hours"] = 48
+        self.s = fixture(self.p)
         row = self.s["sections"]["notable"][0]
         days = self.p["advanced"]["impact"]["recent_fix_days"]
         merged = NOW - timedelta(days=days) + timedelta(hours=1)
@@ -505,7 +507,8 @@ class PublicationTest(unittest.TestCase):
         sections = self.s["sections"]
         item = {"number": row["number"], "html_url": row["url"],
                 "user": {"login": self.p["owner"]}, "title": row["title"],
-                "created_at": row["created"], "merged": True, "merged_at": merged.isoformat()}
+                "created_at": row["created"], "state": "closed",
+                "merged": True, "merged_at": merged.isoformat()}
         class API:
             def get(self, path):
                 return item
@@ -520,6 +523,8 @@ class PublicationTest(unittest.TestCase):
                  patch.object(cp, "latest_cards", return_value=sections["latest"]), \
                  patch.object(repositories, "repo_meta", return_value={"id": 123, "fork": False, "archived": False}):
                 self.assertEqual(pub.revalidate_prior(self.p, API(), None, state, NOW + age), expected)
+                with patch.dict(item, state="open"):
+                    self.assertFalse(pub.revalidate_prior(self.p, API(), None, state, NOW + age))
 
     def test_invalid_cache_is_not_authority(self):
         self.state.parent.mkdir()

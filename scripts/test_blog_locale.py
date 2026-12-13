@@ -149,14 +149,19 @@ class LocaleTest(unittest.TestCase):
         from io import BytesIO
         import github_source as gh
         import repository_source
-        request = {"policy": self.p, "source": self.source, "authorization": "Bearer fixture-token"}
+        import subprocess
+        api = gh.GitHub(self.p, "fixture-token")
+        with patch.object(bl.subprocess, "run", return_value=subprocess.CompletedProcess(
+                [], 0, b'{"english":"en"}', b"")) as worker:
+            bl.collect_locales_bounded(api, self.p, self.source, 5)
+        request = worker.call_args.kwargs["input"]
         output = BytesIO()
         def get(api, path, **query):
             self.assertEqual(api.headers.get("Authorization"), "Bearer fixture-token")
             return self.api.get(path, **query)
         with patch.object(gh.GitHub, "get", get), patch.object(
                 repository_source, "repo_meta", side_effect=self.metadata):
-            bl.worker_main(BytesIO(json.dumps(request).encode()), output)
+            bl.worker_main(BytesIO(request), output)
         self.assertEqual(json.loads(output.getvalue()), {"english": "en", "korean": "ko-KR"})
 
     def test_pinned_locale_projection(self):

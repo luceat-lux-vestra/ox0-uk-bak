@@ -280,6 +280,15 @@ class PublicationTest(unittest.TestCase):
                     self.assertEqual(result is not None, accepted)
                     self.assertEqual(reason, None if accepted else "invalid_article_representation")
 
+    def test_stylesheet_filename_is_not_encoding_declaration(self):
+        for filename in ("encoding.css", "theme.css"):
+            html = '<?xml-stylesheet type="text/css" href="' + filename + '"?>' + self.html()
+            with self.subTest(filename=filename):
+                result, reason = publications.verify_publication(
+                    Client(html), self.row, self.source, self.cfg, NOW)
+                self.assertIsNotNone(result)
+                self.assertIsNone(reason)
+
     def test_template_encoding_is_independent_of_publication_metadata(self):
         for declaration in ('<meta charset="windows-1252">',
                             '<meta http-equiv="content-type" content="text/html; charset=windows-1252">'):
@@ -790,6 +799,19 @@ else:
             with self.subTest(fragment=fragment):
                 result, reason = publications.verify_publication(
                     Client(base.replace("</html>", fragment + "</html>")),
+                    self.row, self.source, self.cfg, NOW)
+                self.assertEqual(result is not None, valid)
+                self.assertEqual(reason, None if valid else "invalid_article_representation")
+
+    def test_noscript_refresh_does_not_supply_metadata(self):
+        directive = '<meta http-equiv="refresh" content="0;url=/">'
+        for fragment, valid in (("<noscript>" + directive + "</noscript>", False),
+                                ("<noscript><!--" + directive + "--></noscript>", True),
+                                ("<template><noscript>" + directive + "</noscript></template>", True),
+                                ('<noscript><link rel="canonical" href="https://example.com/"></noscript>', True)):
+            with self.subTest(fragment=fragment):
+                result, reason = publications.verify_publication(
+                    Client(self.html().replace("<head>", "<head>" + fragment)),
                     self.row, self.source, self.cfg, NOW)
                 self.assertEqual(result is not None, valid)
                 self.assertEqual(reason, None if valid else "invalid_article_representation")
@@ -1320,6 +1342,26 @@ class ImpactTest(unittest.TestCase):
         ]
         self.assertEqual([r["url"] for r in ranking.impact_rank(rows, self.cfg)],
                          ["a/1", "b/1", "c/1"])
+
+    def test_collector_requires_coherent_merged_pr_state(self):
+        p = ac.load()
+        p["advanced"]["impact"]["recent_fix_days"] = 2
+        repo = "upstream/product"
+        item = {"repository_url": contributions.gh.API + "/repos/" + repo,
+                "number": 12, "user": {"login": p["owner"]}, "state": "closed",
+                "closed_at": PAST}
+        detail = dict(item, html_url="https://github.com/" + repo + "/pull/12",
+                      title="Fix product behavior", created_at="2025-01-01T00:00:00Z",
+                      merged=True, merged_at=PAST)
+        for state, count in (("open", 0), ("closed", 1)):
+            with self.subTest(state=state), patch.object(contributions.gh, "search_history",
+                    side_effect=[[], [item]]), patch.object(contributions.gh, "get_object",
+                    return_value=dict(detail, state=state)), patch.object(contributions.repositories,
+                    "repo_meta", return_value={"id": 1, "fork": False, "archived": False}):
+                rows, _ = contributions.collect_impact(None, p, NOW)
+                self.assertEqual(len(rows), count)
+                if count:
+                    self.assertEqual(rows[0]["kind"], "merged_pr")
 
     def test_merged_pr_is_distinguished_from_report(self):
         rows = [{"repo": "a/project", "url": "a/1", "kind": "merged_pr",
