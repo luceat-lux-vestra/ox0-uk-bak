@@ -307,8 +307,9 @@ def page_date(kind, value):
                   "invalid page publication timezone")
         zone = match["sign"] + match["hours"] + ":" + minutes
     clock = match["clock"]
-    if len(fraction) > 6:
-        clock = clock[:-(len(fraction) - 6)]
+    if fraction:
+        # Normalize to six digits for runtimes with narrower ISO parsers.
+        clock = clock[:-len(fraction)] + fraction[:6].ljust(6, "0")
     return core.utc(clock + zone)
 
 

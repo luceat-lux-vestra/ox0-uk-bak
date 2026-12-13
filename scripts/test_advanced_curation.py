@@ -189,7 +189,9 @@ class PublicationTest(unittest.TestCase):
     def test_page_date_fraction_must_be_exact_and_equivalent_offsets_agree(self):
         for fraction, expected in ((".1234561", None), (".1234569", None),
                                    (".1234560", ".123456"), (".123456", ".123456"),
-                                   (".123", ".123000")):
+                                   (".1", ".100000"), (".12", ".120000"),
+                                   (".123", ".123000"), (".1234", ".123400"),
+                                   (".12345", ".123450")):
             with self.subTest(fraction=fraction):
                 html = self.html(date="2026-12-09T10:00:00" + fraction + "Z")
                 result, reason = publications.verify_publication(
