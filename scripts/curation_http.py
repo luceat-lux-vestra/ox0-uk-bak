@@ -2,7 +2,7 @@
 import re
 from urllib.request import HTTPRedirectHandler
 
-from curation_core import need
+from curation_core import bounded_byte_limit, need
 
 
 # HTTP framing limits, independent of editorial policy. Match a conservative
@@ -54,6 +54,7 @@ def read_chunked(stream, limit):
 
 def read_bounded(response, limit):
     """Reject incomplete or ambiguous wire framing, including parseable prefixes."""
+    need(bounded_byte_limit(limit), "invalid response byte limit")
     lengths = response.headers.get_all("Content-Length", [])
     transfers = response.headers.get_all("Transfer-Encoding", [])
     need(len(lengths) <= 1, "ambiguous response length")

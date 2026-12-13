@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import math
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -180,7 +181,7 @@ class PolicyTest(unittest.TestCase):
                      self.assertRaisesRegex(SystemExit, "invalid prior selection"):
                     fc.main()
                 collect.assert_not_called()
-            for prior in ({"schema": 1, "as_of": "2026-01-01T00:00:00Z", "selection": {"selected": []}}, {"selected": []}):
+            for prior in ({"schema": 1, "as_of": "2026-01-01T00:00:00Z", "selection": {"selected": [], "date": "2026-01-01"}}, {"selected": []}):
                 previous.write_text(json.dumps(prior), encoding="utf-8")
                 with patch("sys.argv", argv), patch.object(fc, "policy_load", return_value=p), \
                      patch.object(fc, "collect", side_effect=core.CollectionError("collection reached")), \
@@ -204,14 +205,34 @@ class PolicyTest(unittest.TestCase):
             for stamp, expected in (("2026-12-10T18:00:00Z", "prior snapshot is after observation time"),
                                     (None, "invalid timestamp"),
                                     ("2026-12-10T09:00:00Z", "collection reached"),
-                                    ("2026-12-10T08:00:00Z", "collection reached")):
-                previous.write_text(json.dumps({"schema": 1, "as_of": stamp, "selection": {"selected": []}}), encoding="utf-8")
+                                    ("2026-12-10T08:00:00Z", "collection reached"),
+                                    ("2026-12-11T00:00:00+16:00", "collection reached"),
+                                    ("2026-12-09T08:00:00Z", "prior selection date differs")):
+                previous.write_text(json.dumps({"schema": 1, "as_of": stamp,
+                                                "selection": {"selected": [], "date": "2026-12-10"}}), encoding="utf-8")
                 with self.subTest(stamp=stamp), patch("sys.argv", argv), \
                      patch.object(fc, "policy_load", return_value=p), \
                      patch.object(fc, "collect", side_effect=core.CollectionError("collection reached")) as collect, \
                      self.assertRaisesRegex(SystemExit, expected):
                     fc.main()
                 self.assertEqual(collect.call_count, int(expected == "collection reached"))
+
+    def test_collection_byte_limit_validated_before_reading_previous(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            policy = Path(tmp) / "policy.json"
+            previous = Path(tmp) / "previous.json"
+            previous.write_text('{"selected":[]}', encoding="utf-8")
+            p = core.policy_load()
+            for value in (sys.maxsize, sys.maxsize + 1):
+                p["collection"]["max_response_bytes"] = value
+                policy.write_text(json.dumps(p), encoding="utf-8")
+                with self.subTest(value=value), patch("sys.argv", ["focus_curation.py",
+                        "--policy", str(policy), "--previous", str(previous)]), \
+                     patch.object(fc, "read_bounded_file") as read, patch.object(fc, "collect") as collect, \
+                     self.assertRaisesRegex(SystemExit, "invalid collection byte limit"):
+                    fc.main()
+                read.assert_not_called()
+                collect.assert_not_called()
 
     def test_previous_cli_bounds_input_before_collection(self):
         with tempfile.TemporaryDirectory() as tmp:

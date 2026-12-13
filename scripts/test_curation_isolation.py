@@ -367,12 +367,17 @@ class IsolationTest(unittest.TestCase):
                       if row["host"] == "blog.ox0.uk")
         api = ManifestAPI(self.p, source)
         original = api.get
+        manifest_requests = []
         def get(path, **query):
-            return [] if path == api.manifest_path else original(path, **query)
+            if path == api.manifest_path:
+                manifest_requests.append((path, query))
+                return []
+            return original(path, **query)
         api.get = get
-        self.latest.side_effect = lambda *args: bl.collect_locales(
+        self.latest.side_effect = lambda *args, **kwargs: bl.collect_locales(
             api, self.p, source, lambda *args: {"fork": False, "archived": False, "default_branch": "main"})
         self.assertEqual(self.collect()["unavailable"], ["latest"])
+        self.assertEqual(manifest_requests, [(api.manifest_path, {"ref": "a" * 40})])
 
     def test_real_malformed_notable_detail_isolated(self):
         owner = self.p["owner"]

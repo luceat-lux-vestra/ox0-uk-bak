@@ -35,6 +35,8 @@ class PublicationTest(unittest.TestCase):
         self.cfg.update(max_feed_bytes=4096, max_page_bytes=4096,
                         max_items_per_feed=10, max_sitemap_urls=10,
                         max_title_chars=240, max_origin_seconds=120,
+                        refresh_pre_origin_reserve_seconds=600,
+                        refresh_post_origin_reserve_seconds=600,
                         sources=publication_sources())
         self.source = next(row for row in self.cfg["sources"] if row["host"] == "ek.ox0.uk")
         self.blog = next(row for row in self.cfg["sources"] if row["host"] == "blog.ox0.uk")

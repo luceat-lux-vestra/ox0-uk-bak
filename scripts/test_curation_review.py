@@ -253,7 +253,7 @@ class TransportTest(unittest.TestCase):
             res.headers.replace_header("Content-Type", media + "; charset=windows-1252")
             self.assertEqual(publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1), b"{}")
 
-    def test_live_sitemap_charset_is_checked_without_changing_external_xml(self):
+    def test_live_sitemap_and_external_xml_require_compatible_charset(self):
         url = vs.CANONICAL + "sitemap.xml"
         opener = MagicMock()
         for media, accepted in ((None, True), ("application/xml", True),
@@ -267,12 +267,60 @@ class TransportTest(unittest.TestCase):
                 if accepted:
                     self.assertEqual(publics.request_public(
                         opener, url, "ox0.uk", 10, "*/*", 1, live=True), b"{}")
+                    self.assertEqual(publics.request_public(
+                        opener, url, "ox0.uk", 10, "application/xml", 1), b"{}")
                 else:
                     with self.assertRaisesRegex(core.CollectionError, "UTF-8 charset"):
                         publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1, live=True)
+                    with self.assertRaisesRegex(core.CollectionError, "UTF-8 charset"):
+                        publics.request_public(opener, url, "ox0.uk", 10, "application/xml", 1)
                     res.read.assert_not_called()
+
+    def test_feed_charset_and_ambiguous_content_type(self):
+        url = "https://ek.ox0.uk/test"
+        opener = MagicMock()
+        for media, accepted in (([], True), ([""], True), (["text/plain"], True),
+                                (["application/rss+xml; charset=UTF-8"], True),
+                                (["application/xml; charset=iso-8859-1"], False),
+                                (["text/plain; charset=windows-1252"], False),
+                                (["application/xml", "application/xml"], False)):
+            res = response(length=2, url=url)
+            for value in media:
+                res.headers["Content-Type"] = value
+            opener.open.return_value = res
+            with self.subTest(media=media):
+                if accepted:
                     self.assertEqual(publics.request_public(
-                        opener, url, "ox0.uk", 10, "application/xml", 1), b"{}")
+                        opener, url, "ek.ox0.uk", 10, "application/rss+xml, application/xml", 1), b"{}")
+                else:
+                    with self.assertRaises(core.CollectionError) as raised:
+                        publics.request_public(
+                            opener, url, "ek.ox0.uk", 10, "application/rss+xml, application/xml", 1)
+                    self.assertIs(type(raised.exception), core.CollectionError)
+                    res.read.assert_not_called()
+
+    def test_advanced_and_publication_byte_limits_reject_overflow(self):
+        for key in ("max_feed_bytes", "max_page_bytes", "max_bytes"):
+            p = ac.load()
+            target = (p["advanced"]["portfolio"]["marketplace"] if key == "max_bytes"
+                      else p["advanced"]["publications"])
+            for value in (sys.maxsize - 1, sys.maxsize, sys.maxsize + 1):
+                target[key] = value
+                with self.subTest(key=key, value=value), patch.object(core, "policy_load", return_value=p):
+                    if value < sys.maxsize:
+                        self.assertIs(ac.load(), p)
+                    else:
+                        with self.assertRaises(core.CollectionError):
+                            ac.load()
+        for key in ("max_live_file_bytes", "max_state_bytes"):
+            p = ac.load()
+            p["publication"][key] = sys.maxsize
+            with self.subTest(key=key), self.assertRaisesRegex(core.CollectionError, "publication byte limit"):
+                pub.settings(p)
+        res = response()
+        with self.assertRaisesRegex(core.CollectionError, "response byte limit"):
+            transport.read_bounded(res, sys.maxsize)
+        res.read.assert_not_called()
 
     def test_advanced_policy_rejects_invalid_budget_and_maturity_threshold(self):
         p = ac.load()
@@ -533,9 +581,13 @@ class TransportTest(unittest.TestCase):
             request = opened.call_args.args[0]
             self.assertEqual(request.full_url, gh.API + "/graphql")
             self.assertEqual(request.get_method(), "POST")
-            self.assertEqual(json.loads(request.data), {
-                "query": gh.ISSUE_CLOSURE_QUERY,
-                "variables": {"owner": "upstream", "name": "product", "number": 12}})
+            payload = json.loads(request.data)
+            self.assertEqual(payload["variables"],
+                             {"owner": "upstream", "name": "product", "number": 12})
+            query = " ".join(payload["query"].split())
+            self.assertIn("timelineItems(last: 1, itemTypes: [CLOSED_EVENT, REOPENED_EVENT]) { nodes {", query)
+            self.assertIn("... on ClosedEvent { createdAt closer { __typename ... on PullRequest {", query)
+            self.assertIn("number url merged mergedAt repository { nameWithOwner isPrivate visibility } mergeCommit { oid }", query)
             self.assertEqual(request.get_header("Content-type"), "application/json")
         for bad in ({"data": data["data"], "errors": [{"message": "partial"}]},
                     {"data": None}, {"data": {"repository": None}},

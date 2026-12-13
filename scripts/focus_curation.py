@@ -176,8 +176,13 @@ def main():
         if isinstance(previous, dict) and "selection" in previous:
             need(type(previous.get("schema")) is int and previous["schema"] == p["schema"],
                  "prior snapshot schema mismatch")
-            need(utc(previous.get("as_of")) <= now, "prior snapshot is after observation time")
+            observed = utc(previous.get("as_of"))
+            need(observed <= now, "prior snapshot is after observation time")
             previous = previous["selection"]
+            need(isinstance(previous, dict) and isinstance(previous.get("selected"), list),
+                 "invalid prior selection")
+            need(previous.get("date") == observed.date().isoformat(),
+                 "prior selection date differs from observation date")
         if args.previous:
             need(isinstance(previous, dict) and isinstance(previous.get("selected"), list),
                  "invalid prior selection")

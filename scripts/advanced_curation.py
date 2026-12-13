@@ -31,6 +31,9 @@ def load():
     ):
         core.need(all(core.positive(a[section][key]) for key in keys),
                 "invalid advanced policy")
+    core.need(all(core.bounded_byte_limit(a["publications"][key])
+                  for key in ("max_feed_bytes", "max_page_bytes")),
+              "invalid publication byte limit")
     v = a["portfolio"]
     core.need(set(v["weights"]) == {"documented", "stable_release", "adoption"} and
             all(core.positive(x) for x in v["weights"].values()) and
@@ -40,7 +43,7 @@ def load():
     core.need(v["min_score"] <= v["weights"]["documented"] + v["weights"]["stable_release"],
               "portfolio minimum exceeds guaranteed maturity score")
     market = v["marketplace"]
-    core.need(market["host"] == "plugins.jetbrains.com" and core.positive(market["max_bytes"]) and
+    core.need(market["host"] == "plugins.jetbrains.com" and core.bounded_byte_limit(market["max_bytes"]) and
             core.positive(market["updates_page_size"]) and market["updates_page_size"] <= 20 and
             all(core.positive(x) for x in market["download_thresholds"]) and
             sorted(set(market["download_thresholds"])) == market["download_thresholds"],

@@ -75,7 +75,14 @@ def collect_locales_bounded(api, policy, source, timeout):
     """Run the complete locale catalogue read within the origin's remaining budget."""
     # Keep the credential out of the command line and never include worker output
     # in failure diagnostics. The worker uses the same read-only catalogue code.
-    payload = json.dumps({"policy": policy, "source": source,
+    limits = ("max_response_bytes", "max_retries", "timeout_seconds",
+              "max_rate_wait_seconds", "secondary_backoff_seconds")
+    catalogue = ("id", "repo", "directory", "manifest", "max_entries")
+    worker_policy = {"owner": policy["owner"],
+                     "collection": {key: policy["collection"][key] for key in limits}}
+    worker_source = {"locale_catalogue": {key: source["locale_catalogue"][key]
+                                         for key in catalogue}}
+    payload = json.dumps({"policy": worker_policy, "source": worker_source,
                           "authorization": api.headers.get("Authorization")}).encode("utf-8")
     try:
         result = subprocess.run([sys.executable, str(Path(__file__).resolve())],

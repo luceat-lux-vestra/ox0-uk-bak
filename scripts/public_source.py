@@ -125,22 +125,21 @@ def require_representation(condition, message, *, live):
         raise error(message)
 
 
-def live_text_charset(content_type, *, live=True):
+def live_text_charset(content_type, *, live=True, context=None):
+    context = context or ("live artifact" if live else "public article")
     _, separator, suffix = content_type.partition(";")
     remaining = separator + suffix
     offset, charsets = 0, []
     while offset < len(remaining):
         match = HTTP_PARAMETER.match(remaining, offset)
-        require_representation(match is not None, "invalid " + ("live" if live else "public article") +
-                               " Content-Type parameters", live=live)
+        require_representation(match is not None, "invalid " + context + " Content-Type parameters", live=live)
         name, token, quoted = match.groups()
         if name.lower() == "charset":
             value = token if token is not None else re.sub(r"\\(.)", r"\1", quoted)
             charsets.append(value.strip(" \t").lower())
         offset = match.end()
     require_representation(not charsets or (len(charsets) == 1 and charsets[0] in UTF8_LABELS),
-                           ("live artifact" if live else "public article") +
-                           " requires UTF-8 charset", live=live)
+                           context + " requires UTF-8 charset", live=live)
 
 
 def request_public(opener, url, host, limit, accept, timeout, *, live=False):
@@ -193,6 +192,13 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
                                        "ambiguous live sitemap Content-Type", live=True)
                 if media_types:
                     live_text_charset(media_types[0])
+            if not live and accept in {"application/rss+xml, application/xml", "application/xml"}:
+                # Feed and sitemap evidence is parsed as UTF-8. A MIME label
+                # is not required, but an explicit charset must agree.
+                media_types = response.headers.get_all("Content-Type") or []
+                core.need(len(media_types) <= 1, "ambiguous public XML Content-Type")
+                if media_types and media_types[0].strip():
+                    live_text_charset(media_types[0], context="public XML")
             return body if article else transport.read_bounded(response, limit)
     except HTTPError as exc:
         code = exc.code

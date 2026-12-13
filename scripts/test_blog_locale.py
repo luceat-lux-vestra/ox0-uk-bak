@@ -97,6 +97,29 @@ class LocaleTest(unittest.TestCase):
                                         "blog.ox0.uk", cfg["max_feed_bytes"],
                                         "application/rss+xml, application/xml")
 
+    def test_worker_request_projects_only_required_fields(self):
+        import subprocess
+        import github_source as gh
+        # The policy is valid at the decoder depth boundary but cannot be
+        # embedded verbatim in another JSON object.
+        unused = None
+        for _ in range(core.MAX_JSON_DEPTH - 1):
+            unused = [unused]
+        self.p["unused"] = unused
+        self.source["unused"] = unused
+        core.decode_json(json.dumps(self.p), "policy")
+        api = gh.GitHub(self.p, "fixture-token")
+        with patch.object(bl.subprocess, "run", return_value=subprocess.CompletedProcess(
+                [], 0, b'{"english":"en"}', b"")) as worker:
+            self.assertEqual(bl.collect_locales_bounded(api, self.p, self.source, 5), {"english": "en"})
+        payload = core.decode_json(worker.call_args.kwargs["input"], "worker request")
+        self.assertEqual(set(payload["policy"]), {"owner", "collection"})
+        self.assertEqual(set(payload["policy"]["collection"]),
+                         {"max_response_bytes", "max_retries", "timeout_seconds",
+                          "max_rate_wait_seconds", "secondary_backoff_seconds"})
+        self.assertEqual(payload["source"], {"locale_catalogue": self.source["locale_catalogue"]})
+        self.assertEqual(payload["authorization"], "Bearer fixture-token")
+
     def test_pinned_locale_projection(self):
         rows = bl.collect_locales(self.api, self.p, self.source, self.metadata)
         self.assertEqual(rows, {"english": "en", "korean": "ko-KR"})

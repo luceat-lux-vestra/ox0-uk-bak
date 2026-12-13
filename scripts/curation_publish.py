@@ -30,6 +30,9 @@ def settings(p):
     core.need(set(cfg) == {"retain_max_age_hours", "max_live_file_bytes",
                         "verification_attempts", "verification_interval_seconds", "max_state_bytes"}
             and all(core.positive(x) for x in cfg.values()), "invalid publication policy")
+    core.need(all(core.bounded_byte_limit(cfg[key])
+                  for key in ("max_live_file_bytes", "max_state_bytes")),
+              "invalid publication byte limit")
     try:
         timedelta(hours=cfg["retain_max_age_hours"])
     except OverflowError:
