@@ -141,7 +141,8 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
                       for coding in codings for part in coding.split(",")),
                       "public source requires identity content encoding")
             expected_type = {vs.CANONICAL: "text/html",
-                             vs.CANONICAL + "styles.css": "text/css"}.get(url) if live else None
+                             vs.CANONICAL + "styles.css": "text/css",
+                             vs.CANONICAL + "robots.txt": "text/plain"}.get(url) if live else None
             if expected_type is not None:
                 media_types = response.headers.get_all("Content-Type") or []
                 core.need(len(media_types) == 1 and

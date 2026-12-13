@@ -92,6 +92,27 @@ class PublicationTest(unittest.TestCase):
                 row, = publications.parse_feed(xml, self.source, self.cfg, NOW)
                 self.assertEqual(row["feed_date"], "2026-12-09T" + expected + "+00:00" if expected else None)
 
+    def test_rss_date_comment_cannot_supply_a_different_timezone(self):
+        for stamp, expected in (("10.00.00 +0060 (11:00 GMT )", None),
+                                ("10:00:00 +0060 (11:00 GMT)", None),
+                                ("10:00:00 +0100 (11:00 GMT)", "2026-12-09T09:00:00+00:00"),
+                                ("10:00:00 GMT (11:00 +0100)", "2026-12-09T10:00:00+00:00")):
+            with self.subTest(stamp=stamp):
+                xml = (f"<rss><channel><item><title>Concurrency</title><link>{self.url}</link>"
+                       f"<pubDate>Wed, 09 Dec 2026 {stamp}</pubDate></item></channel></rss>").encode()
+                row, = publications.parse_feed(xml, self.source, self.cfg, NOW)
+                self.assertEqual(row["feed_date"], expected)
+
+    def test_frameset_metadata_is_not_document_evidence(self):
+        html = ('<html lang="en"><head></head><frameset><link rel="canonical" href="' +
+                self.url + '"></frameset></html>')
+        result, reason = publications.verify_publication(Client(html), self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(result)
+        self.assertEqual(reason, "ambiguous_page_metadata")
+        result, reason = publications.verify_publication(Client(self.html()), self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(reason)
+        self.assertEqual(result["url_evidence"], "canonical")
+
     def test_invalid_rss_zone_does_not_override_verified_page_date(self):
         xml = (f"<rss><channel><item><title>Concurrency</title><link>{self.url}</link>"
                "<pubDate>Wed, 09 Dec 2026 10:00:00 0100</pubDate></item></channel></rss>").encode()

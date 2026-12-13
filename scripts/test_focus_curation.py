@@ -219,7 +219,9 @@ class PolicyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             previous = Path(tmp) / "previous.json"
             previous.write_text('{"selected":[true]}', encoding="utf-8")
-            with patch("sys.argv", ["focus_curation.py", "--previous", str(previous)]), patch.object(fc, "policy_load", return_value=fixture_policy()), patch.object(fc, "collect") as collect:
+            p = fixture_policy()
+            p["collection"]["max_response_bytes"] = 4096
+            with patch("sys.argv", ["focus_curation.py", "--previous", str(previous)]), patch.object(fc, "policy_load", return_value=p), patch.object(fc, "collect") as collect:
                 with self.assertRaisesRegex(SystemExit, "invalid previous selection"):
                     fc.main()
                 collect.assert_not_called()

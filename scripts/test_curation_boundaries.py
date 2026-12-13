@@ -103,7 +103,7 @@ class BoundaryTest(unittest.TestCase):
         self.assertEqual(opener.call_count, 2)
 
     def test_focus_identity_mismatch_is_visibility_error(self):
-        row = next(x for x in self.p["projects"] if x["focus"])
+        row = {"id": 101, "name": "fixture-project"}
         data = {"id": row["id"], "full_name": self.p["owner"] + "/" + row["name"],
                 "private": False, "visibility": "public", "fork": False,
                 "archived": False, "default_branch": "main"}

@@ -103,11 +103,16 @@ class SiteValidationTest(unittest.TestCase):
     def test_format_controls_and_twitter_display_metadata_rejected(self):
         self.assertFalse(site.public_display_allowed("English\u202e text"))
         original = self.html.read_text(encoding="utf-8")
-        for field in ("description", "Description", "twitter:title", "twitter:description", "Twitter:Title"):
+        for field in ("description", "Description", "twitter:title", "twitter:description", "Twitter:Title",
+                      "twitter:image:alt", "Twitter:Image:Alt"):
             self.html.write_text(original, encoding="utf-8")
             self.insert_html('<meta name="' + field + '" content="&#x4E2D;">')
             with self.assertRaisesRegex(SystemExit, "invalid public attribute characters"):
                 site.validate()
+
+    def test_twitter_image_alt_latin_allowed(self):
+        self.insert_html('<meta name="twitter:image:alt" content="Team photo">')
+        site.validate()
 
     def test_open_graph_display_metadata_not_structural_urls(self):
         original = self.html.read_text(encoding="utf-8")

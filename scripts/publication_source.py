@@ -149,6 +149,11 @@ class PageMeta(HTMLParser):
             self.template_depth += 1
         if self.template_depth:
             return
+        # Frameset insertion modes are outside the supported metadata subset.
+        # Do not treat tokens discarded by the HTML tree builder as evidence.
+        if tag == "frameset":
+            self.ambiguous = True
+            return
         relevant = {"html": {"lang"}, "link": {"rel", "href"},
                     "meta": {"property", "itemprop", "content"}, "time": {"itemprop", "datetime"}}
         names = [key for key, _ in attrs if key in relevant.get(tag, set())]
@@ -208,10 +213,16 @@ def parse_feed(data, source, cfg, now):
             continue
         try:
             raw_date = item.findtext("pubDate") or ""
-            # Validate numeric zone components before email.utils normalizes them.
-            zone = re.search(r"\b[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\s+(\S+)", raw_date)
-            core.need(zone is not None, "timezone required in RSS item date")
-            offset = zone.group(1)
+            # Bind clock and timezone to the same RFC-style date prefix.
+            # A trailing comment cannot supply a different clock or timezone.
+            match = re.fullmatch(
+                r"[ \t\r\n]*((?:[A-Za-z]{3},[ \t]+)?[0-9]{1,2}[ \t]+"
+                r"[A-Za-z]{3}[ \t]+[0-9]{4}[ \t]+"
+                r"[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?[ \t]+)"
+                r"([+-][0-9]{4}|[A-Za-z]+)(?:[ \t]+\([^()\r\n]*\))?[ \t\r\n]*",
+                raw_date)
+            core.need(match is not None, "invalid RSS date or timezone")
+            offset = match.group(2)
             if offset[0] in "+-0123456789":
                 core.need(re.fullmatch(r"[+-][0-9]{4}", offset) is not None and
                           int(offset[1:3]) < 24 and int(offset[3:]) < 60,
@@ -219,7 +230,7 @@ def parse_feed(data, source, cfg, now):
             else:
                 core.need(re.fullmatch(r"[A-Za-z]+", offset) is not None,
                           "invalid RSS timezone")
-            date = parsedate_to_datetime(raw_date)
+            date = parsedate_to_datetime(match.group(1) + offset)
             if date.tzinfo is None and offset == "-0000":
                 date = date.replace(tzinfo=timezone.utc)
             core.need(date.tzinfo is not None, "timezone required in RSS item date")

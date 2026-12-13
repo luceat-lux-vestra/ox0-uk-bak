@@ -419,7 +419,9 @@ run cannot intentionally deploy. Refresh also emits its actual run attempt;
 Deploy rejects outputs from a different attempt even when the main SHA is
 unchanged. A deploy-only or failed-jobs rerun that reuses an earlier successful
 Refresh is therefore rejected. Dispatch a new Pages run or rerun all jobs to
-collect current evidence instead. Main concurrency serializes these fresh
+collect current evidence instead. Each attempt uses its own Pages artifact
+name, so a retained artifact from an earlier attempt cannot conflict with the
+new upload or be chosen by deployment. Main concurrency serializes these fresh
 observations; no Actions history permission or deployment ledger is required.
 There is still an unavoidable race after
 the final ref check; the next main run reconciles the output.

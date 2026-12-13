@@ -19,6 +19,8 @@ class PagesWorkflowTest(unittest.TestCase):
         self.assertIn("printf 'value=%s\\n' \"$GITHUB_RUN_ATTEMPT\" >> \"$GITHUB_OUTPUT\"", refresh)
         self.assertIn("REFRESH_ATTEMPT: ${{ needs.refresh.outputs.attempt }}", deploy)
         self.assertLess(deploy.index("Reject stale refresh"), deploy.index("uses: actions/deploy-pages"))
+        self.assertIn("name: github-pages-${{ github.run_attempt }}", refresh)
+        self.assertIn("artifact_name: github-pages-${{ github.run_attempt }}", deploy)
 
     @unittest.skipUnless(shutil.which("sh"), "POSIX shell required for runner guard")
     def test_deploy_guard_fails_closed_for_old_or_missing_attempt_and_moved_main(self):

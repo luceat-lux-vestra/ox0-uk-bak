@@ -111,7 +111,8 @@ class MarketplaceTest(unittest.TestCase):
         for key, value in (("version", "1.0-SNAPSHOT"), ("approve", None), ("channel", None)):
             with self.subTest(key=key), self.assertRaises(core.CollectionError):
                 mp.stable_update([dict(self.UPDATE, **{key: value})], self.cfg, self.NOW)
-        with self.assertRaises(core.CollectionError):
+        self.cfg["updates_page_size"] = 2
+        with self.assertRaisesRegex(core.CollectionError, "invalid Marketplace update identity"):
             mp.stable_update([self.UPDATE, self.UPDATE], self.cfg, self.NOW)
 
     def test_invalid_marketplace_payload_is_collection_failure(self):
@@ -136,6 +137,7 @@ class MarketplaceTest(unittest.TestCase):
             self.assertFalse(mp.update_url_allowed(bad, self.cfg))
 
     def test_public_plugin_and_updates_identity(self):
+        self.cfg["max_bytes"] = 4096
         calls = []
         updates = f'https://plugins.jetbrains.com/api/plugins/123/updates?channel=&size={self.cfg["updates_page_size"]}'
         client = publics.FeedClient(self.policy)

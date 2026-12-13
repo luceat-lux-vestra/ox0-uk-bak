@@ -594,9 +594,24 @@ def require_live_readable(p, public):
         raise PreviewCommitError("local public artifact size check failed") from exc
 
 
+def snapshot_bytes(snapshot):
+    return (json.dumps(snapshot, indent=2, sort_keys=True,
+                       ensure_ascii=True, allow_nan=False) + "\n").encode("utf-8")
+
+
+def require_snapshot_capacity(p, now):
+    sections = {name: [] for name in SECTIONS}
+    empty_snapshot = {"schema": SCHEMA, "policy_sha256": digest(p), "as_of": now.isoformat(),
+                      "selection": {"selected": [], "challenge": None, "date": now.date().isoformat()},
+                      "sections": sections, "content_sha256": content_digest(sections)}
+    if len(snapshot_bytes(empty_snapshot)) > p["publication"]["max_state_bytes"]:
+        raise PreviewCommitError("snapshot state size exceeded: empty snapshot cannot fit")
+
+
 def build(p, api, client, now, target, previous=None, *, isolate=False, before_commit=None):
     require_new_destination(target)
     snapshot_policy(p)
+    require_snapshot_capacity(p, now)
     state = previous_selection(p, previous, now)
     snapshot, coverage = collect(p, api, client, now, state, isolate=isolate)
     try:
@@ -620,11 +635,10 @@ def build(p, api, client, now, target, previous=None, *, isolate=False, before_c
         except (SystemExit, core.CollectionError, ET.ParseError) + core.DATA_ERRORS as exc:
             raise PreviewCommitError("local staged artifact validation failed") from exc
         require_live_readable(p, public)
-        snapshot_bytes = (json.dumps(snapshot, indent=2, sort_keys=True,
-                                     ensure_ascii=True, allow_nan=False) + "\n").encode("utf-8")
-        if len(snapshot_bytes) > p["publication"]["max_state_bytes"]:
+        serialized = snapshot_bytes(snapshot)
+        if len(serialized) > p["publication"]["max_state_bytes"]:
             raise PreviewCommitError("snapshot state size exceeded")
-        (tmp / "snapshot.json").write_bytes(snapshot_bytes)
+        (tmp / "snapshot.json").write_bytes(serialized)
         (tmp / "coverage.json").write_text(json.dumps(coverage, indent=2, sort_keys=True,
                                       ensure_ascii=True, allow_nan=False) + "\n", encoding="utf-8")
         if before_commit is not None:

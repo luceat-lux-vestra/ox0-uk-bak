@@ -39,6 +39,7 @@ class ManifestAPI:
 class LocaleTest(unittest.TestCase):
     def setUp(self):
         self.p = ac.load()
+        self.p["collection"]["max_response_bytes"] = 4096
         self.source = next(row for row in publication_sources()
                            if row["host"] == "blog.ox0.uk")
         self.api = ManifestAPI(self.p, self.source)

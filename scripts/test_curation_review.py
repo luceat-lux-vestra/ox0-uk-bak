@@ -121,6 +121,23 @@ class TransportTest(unittest.TestCase):
         opener.open.return_value = res
         self.assertEqual(publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1), b"{}")
 
+    def test_live_robots_requires_plain_text_media_type(self):
+        url = vs.CANONICAL + "robots.txt"
+        opener = MagicMock()
+        for values in ([], ["text/html"], ["text/plain", "text/html"]):
+            res = response(length=2, url=url)
+            for value in values:
+                res.headers["Content-Type"] = value
+            opener.open.return_value = res
+            with self.subTest(values=values), self.assertRaisesRegex(core.CollectionError, "text/plain content type"):
+                publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1, live=True)
+            res.read.assert_not_called()
+        for value in ("text/plain", "Text/Plain; charset=utf-8"):
+            res = response(length=2, url=url)
+            res.headers["Content-Type"] = value
+            opener.open.return_value = res
+            self.assertEqual(publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1, live=True), b"{}")
+
     def test_live_homepage_requires_inline_disposition(self):
         url = vs.CANONICAL
         opener = MagicMock()

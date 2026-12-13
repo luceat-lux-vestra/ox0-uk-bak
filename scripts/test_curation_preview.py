@@ -366,6 +366,25 @@ class SnapshotTest(unittest.TestCase):
             with self.assertRaisesRegex(core.CollectionError, "template marker"):
                 cp.render(self.p, self.s, NOW, t)
 
+    def test_empty_snapshot_capacity_checked_before_collection(self):
+        sections = {name: [] for name in cp.SECTIONS}
+        empty = {"schema": cp.SCHEMA, "policy_sha256": cp.digest(self.p), "as_of": NOW.isoformat(),
+                 "selection": {"selected": [], "challenge": None, "date": NOW.date().isoformat()},
+                 "sections": sections, "content_sha256": cp.content_digest(sections)}
+        cap = len(cp.snapshot_bytes(empty))
+        self.p["publication"]["max_state_bytes"] = cap - 1
+        with tempfile.TemporaryDirectory() as root, patch.object(cp, "collect") as collect:
+            target = Path(root) / "preview"
+            with self.assertRaisesRegex(cp.PreviewCommitError, "empty snapshot cannot fit"):
+                cp.build(self.p, None, None, NOW, target)
+            collect.assert_not_called()
+            self.assertFalse(target.exists())
+            self.p["publication"]["max_state_bytes"] = cap
+            empty["policy_sha256"] = cp.digest(self.p)
+            collect.return_value = (empty, {})
+            cp.build(self.p, None, None, NOW, target)
+            self.assertEqual((target / "snapshot.json").stat().st_size, cap)
+
     def test_build_stages_only_four_public_files(self):
         with tempfile.TemporaryDirectory() as root:
             target = Path(root) / "preview"
