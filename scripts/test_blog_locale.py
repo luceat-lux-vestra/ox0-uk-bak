@@ -83,6 +83,7 @@ class LocaleTest(unittest.TestCase):
         cfg.update(sources=[self.source], max_origin_seconds=120)
         feed = Mock()
         feed.get.return_value = b"<rss><channel/></rss>"
+        cfg["max_feed_bytes"] = len(feed.get.return_value)
         for code, error in ((3, core.VisibilityError), (2, core.CollectionError)):
             with self.subTest(code=code), patch.object(
                     publications.time, "monotonic", side_effect=[100, 101, 102, 103]), patch.object(

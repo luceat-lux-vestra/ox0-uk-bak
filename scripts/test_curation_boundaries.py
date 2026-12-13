@@ -213,6 +213,7 @@ class BoundaryTest(unittest.TestCase):
             self.assertEqual(result is not None, accepted)
 
     def test_marketplace_absence_preserves_other_evidence(self):
+        self.p["advanced"]["portfolio"]["marketplace"]["max_bytes"] = 4096
         calls = []
         class Client:
             def get(self, url, host, limit, accept):

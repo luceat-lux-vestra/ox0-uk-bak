@@ -98,6 +98,35 @@ class TransportTest(unittest.TestCase):
             opener.open.return_value = res
             self.assertEqual(publics.request_public(opener, url, "ek.ox0.uk", 10, "application/json", 1, live=True), b"{}")
 
+    def test_article_transport_requires_html_representation(self):
+        url = "https://ek.ox0.uk/test"
+        opener = MagicMock()
+        for types, disposition in (([], None), (["text/plain"], None),
+                                   (["application/xhtml+xml"], None),
+                                   (["text/html", "text/html"], None),
+                                   (["text/html; charset=windows-1252"], None),
+                                   (["text/html"], "attachment")):
+            with self.subTest(types=types, disposition=disposition):
+                res = response(length=2)
+                for value in types:
+                    res.headers["Content-Type"] = value
+                if disposition:
+                    res.headers["Content-Disposition"] = disposition
+                opener.open.return_value = res
+                with self.assertRaises(core.CollectionError):
+                    publics.request_public(opener, url, "ek.ox0.uk", 10, "text/html", 1)
+                res.read.assert_not_called()
+        for media in ("text/html", "Text/HTML; charset=utf-8"):
+            res = response(length=2)
+            res.headers["Content-Type"] = media
+            opener.open.return_value = res
+            self.assertEqual(publics.request_public(opener, url, "ek.ox0.uk", 10, "text/html", 1), b"{}")
+        for accept in ("application/rss+xml, application/xml", "application/xml", "application/json"):
+            res = response(length=2)
+            res.headers["Content-Type"] = "text/plain"
+            opener.open.return_value = res
+            self.assertEqual(publics.request_public(opener, url, "ek.ox0.uk", 10, accept, 1), b"{}")
+
     def test_live_homepage_requires_html_media_type(self):
         url = vs.CANONICAL
         opener = MagicMock()

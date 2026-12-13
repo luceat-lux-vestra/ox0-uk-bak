@@ -141,6 +141,50 @@ class PublicationTest(unittest.TestCase):
         self.assertIsNone(reason)
         self.assertEqual(result["published"], "2026-12-09T10:00:00+00:00")
 
+    def test_ambiguous_rss_dates_require_verified_page_date(self):
+        url = "https://blog.ox0.uk/real-english/"
+        valid = "<pubDate>Wed, 09 Dec 2026 10:00:00 GMT</pubDate>"
+        for fields in (valid + "<pubDate>Tue, 08 Dec 2026 10:00:00 GMT</pubDate>",
+                       valid + valid, valid + "<pubDate/>",
+                       "<pubDate>Wed, 09 Dec 2026 10:00:00 GMT<x/></pubDate>"):
+            with self.subTest(fields=fields):
+                xml = (f"<rss><channel><item><title>Concurrency</title><link>{url}</link>"
+                       f"{fields}</item></channel></rss>").encode()
+                row, = publications.parse_feed(xml, self.blog, self.cfg, NOW)
+                self.assertIsNone(row["feed_date"])
+                result, reason = publications.verify_publication(
+                    Client(self.html(canonical=url, date=None)), row, self.blog, self.cfg, NOW)
+                self.assertIsNone(result)
+                self.assertEqual(reason, "publication_date_not_confirmed")
+                result, reason = publications.verify_publication(
+                    Client(self.html(canonical=url)), row, self.blog, self.cfg, NOW)
+                self.assertIsNone(reason)
+                self.assertEqual(result["date_source"], "page_publication_metadata")
+
+    def test_page_date_offset_validation_precedes_normalization(self):
+        url = "https://blog.ox0.uk/real-english/"
+        row = dict(self.row, source=self.blog["name"], url=url)
+        prefix = "2026-12-09T10:00:00"
+        for zone, expected in (("+00:60", None), ("-00:60", None), ("+0060", None),
+                               ("+24:00", None), ("+01:00:00", None),
+                               ("+01:00.5", None), ("+01", None), ("", None),
+                               ("Z", "10:00:00"), ("+01:00", "09:00:00"),
+                               ("+0100", "09:00:00"), ("-01:30", "11:30:00")):
+            for field in ("meta", "time"):
+                with self.subTest(zone=zone, field=field):
+                    html = self.html(canonical=url, date=prefix + zone)
+                    if field == "time":
+                        html = self.html(canonical=url, date=None).replace(
+                            "</html>", f'<body><time itemprop="datePublished" datetime="{prefix + zone}"></time></body></html>')
+                    result, reason = publications.verify_publication(
+                        Client(html), row, self.blog, self.cfg, NOW)
+                    if expected is None:
+                        self.assertIsNone(result)
+                        self.assertEqual(reason, "invalid_publication_date")
+                    else:
+                        self.assertIsNone(reason)
+                        self.assertEqual(result["published"], "2026-12-09T" + expected + "+00:00")
+
     def test_feed_deduplicates_identical_rows_but_rejects_conflicts(self):
         item = f"<item><title>Concurrency</title><link>{self.url}</link></item>"
         xml = f"<rss><channel>{item}{item}</channel></rss>".encode()

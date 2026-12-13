@@ -143,19 +143,25 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
             expected_type = {vs.CANONICAL: "text/html",
                              vs.CANONICAL + "styles.css": "text/css",
                              vs.CANONICAL + "robots.txt": "text/plain"}.get(url) if live else None
+            # Accept is a request preference, not proof of the representation.
+            # HTML evidence must be a document; feed/XML/JSON remain body-validated.
+            if not live and accept == "text/html":
+                expected_type = "text/html"
             if expected_type is not None:
                 media_types = response.headers.get_all("Content-Type") or []
                 core.need(len(media_types) == 1 and
                           media_types[0].split(";", 1)[0].strip(" \t").lower() == expected_type,
-                          "live artifact requires " + expected_type + " content type")
+                          ("live artifact" if live else "public article") +
+                          " requires " + expected_type + " content type")
                 # Do not accept bytes which browsers would decode using a
                 # conflicting HTTP charset. The staged text is UTF-8.
                 live_text_charset(media_types[0])
-                if url == vs.CANONICAL:
+                if expected_type == "text/html":
                     dispositions = response.headers.get_all("Content-Disposition") or []
                     core.need(not dispositions or (len(dispositions) == 1 and
                               dispositions[0].split(";", 1)[0].strip().lower() == "inline"),
-                              "live homepage requires inline content disposition")
+                              ("live homepage" if live else "public article") +
+                              " requires inline content disposition")
             return transport.read_bounded(response, limit)
     except HTTPError as exc:
         code = exc.code

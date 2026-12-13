@@ -212,7 +212,12 @@ def parse_feed(data, source, cfg, now):
         if not title or not link:
             continue
         try:
-            raw_date = item.findtext("pubDate") or ""
+            dates = item.findall("pubDate")
+            # An RSS item has at most one scalar publisher date. Never
+            # choose one of several claims or parse a nested fragment.
+            core.need(len(dates) == 1 and len(dates[0]) == 0,
+                      "ambiguous RSS date")
+            raw_date = dates[0].text or ""
             # Bind clock and timezone to the same RFC-style date prefix.
             # A trailing comment cannot supply a different clock or timezone.
             match = re.fullmatch(
@@ -277,6 +282,24 @@ def date_authority_allowed(source):
             (source["host"] == "blog.ox0.uk" and authority == "feed"))
 
 
+# HTML global date/time syntax: explicit calendar date, clock and zone.
+# Check components before fromisoformat can normalize an invalid offset.
+PAGE_DATE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}"
+    r"(?::[0-9]{2}(?:\.[0-9]+)?)?"
+    r"(?:Z|[+-](?P<hours>[0-9]{2}):?(?P<minutes>[0-9]{2}))"
+)
+
+
+def page_date(value):
+    match = PAGE_DATE.fullmatch(value) if isinstance(value, str) else None
+    core.need(match is not None, "invalid page publication date")
+    if match["hours"] is not None:
+        core.need(int(match["hours"]) < 24 and int(match["minutes"]) < 60,
+                  "invalid page publication timezone")
+    return core.utc(value)
+
+
 def verify_publication(client, row, source, cfg, now, sitemap=None):
     core.need(date_authority_allowed(source), "invalid publication date authority")
     meta = PageMeta()
@@ -311,7 +334,7 @@ def verify_publication(client, row, source, cfg, now, sitemap=None):
     else:
         return None, "canonical_not_confirmed"
     try:
-        dates = {core.utc(value) for value in meta.published}
+        dates = {page_date(value) for value in meta.published}
     except core.CollectionError:
         return None, "invalid_publication_date"
     if len(dates) > 1:
