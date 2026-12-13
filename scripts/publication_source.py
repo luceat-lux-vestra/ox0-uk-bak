@@ -174,6 +174,39 @@ def ambiguous_attribute_reference(raw):
     return False
 
 
+# Attribute tokenization is deliberately restricted to the same ordinary
+# quoted/unquoted syntax accepted for publication evidence. Ambiguous
+# tokenizer recovery is not a basis for establishing public metadata.
+RAW_ATTR = re.compile(
+    r"""[ \t\r\n\f/]*([^ \t\r\n\f/=<>]+)(?:[ \t\r\n\f]*=[ \t\r\n\f]*(?:"([^"]*)"|'([^']*)'|([^ \t\r\n\f>]+)))?""")
+RAW_ATTR_END = re.compile(r"[ \t\r\n\f/]*>\Z")
+
+
+def raw_evidence_attributes(raw, tag, attrs):
+    """Return raw values aligned to parser callbacks, or None on disagreement."""
+    start = re.match(r"<" + re.escape(tag) + r"(?=[ \t\r\n\f/>])", raw, re.I | re.ASCII)
+    if start is None:
+        return None
+    pos = start.end()
+    values = []
+    while pos < len(raw):
+        if RAW_ATTR_END.match(raw, pos):
+            break
+        match = RAW_ATTR.match(raw, pos)
+        if match is None:
+            return None
+        key = match[1].lower()
+        value = next((v for v in match.groups()[1:] if v is not None), None)
+        values.append((key, value))
+        pos = match.end()
+    else:
+        return None
+    # Never assume this subset can repair HTMLParser's recovery semantics.
+    if [(k, unescape(v) if v is not None else None) for k, v in values] != attrs:
+        return None
+    return values
+
+
 class PageMeta(HTMLParser):
     # Treat scripting-enabled noscript and other text-only elements as
     # opaque, including fake nested tags in their literal text.
@@ -323,11 +356,30 @@ class PageMeta(HTMLParser):
             return
         relevant = {"html": {"lang"}, "link": {"rel", "href"},
                     "meta": {"property", "itemprop", "content"}, "time": {"itemprop", "datetime"}}
-        # Reject ambiguous legacy references in an evidence-bearing start tag
-        # before trusting callback values. Fully terminated references remain valid.
-        if tag in relevant and ambiguous_attribute_reference(self.get_starttag_text() or ""):
-            self.ambiguous = True
-            return
+        # Check evidence selectors before using their decoded values, and
+        # then only the fields actually supplying publication evidence.
+        raw = self.get_starttag_text() or ""
+        if tag in relevant and ambiguous_attribute_reference(raw):
+            raw_attrs = raw_evidence_attributes(raw, tag, attrs)
+            if raw_attrs is None:
+                self.ambiguous = True
+                return
+            selectors = {"html": {"lang"}, "link": {"rel"},
+                         "meta": {"property", "itemprop"}, "time": {"itemprop"}}[tag]
+            selected = dict(attrs)
+            fields = set(selectors)
+            if tag == "link" and "canonical" in re.split(r"[ \t\r\n\f]+", (selected.get("rel") or "").lower()):
+                fields.add("href")
+            properties = re.split(r"[ \t\r\n\f]+", selected.get("itemprop") or "")
+            if tag == "meta" and (selected.get("property") in {"og:url", "article:published_time", "datePublished"}
+                                  or any(prop in {"article:published_time", "datePublished"} for prop in properties)):
+                fields.add("content")
+            if tag == "time" and "datePublished" in properties:
+                fields.add("datetime")
+            if any(key in fields and value is not None and ambiguous_attribute_reference(value)
+                   for key, value in raw_attrs):
+                self.ambiguous = True
+                return
         names = [key for key, _ in attrs if key in relevant.get(tag, set())]
         if len(names) != len(set(names)):
             self.ambiguous = True
@@ -370,7 +422,7 @@ def parse_public_xml(data, limit):
     # differently declared document through the UTF-8 text decoder.
     declaration = re.match(r"<\?xml[ \t\r\n]+[^?]*\?>", text)
     if declaration:
-        encoding = re.search(r"""[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')""",
+        encoding = re.search(r"""[ \t\r\n]encoding[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')""",
                              declaration[0])
         if encoding:
             core.need(next(value for value in encoding.groups() if value is not None).lower() == "utf-8",

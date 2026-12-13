@@ -591,6 +591,26 @@ class PublicationTest(unittest.TestCase):
                     self.assertEqual(result is not None, accepted)
                     self.assertEqual(reason, None if accepted else "ambiguous_page_metadata")
 
+    def test_ambiguous_references_in_unrelated_fields_do_not_hide_article(self):
+        for fragment in (
+                '<link rel="stylesheet" href="/style.css?x=1&copy=1">',
+                '<meta name="description" content="&copy=1">',
+                '<time datetime="&copy=1"></time>',
+                '<meta property="og:image" content="/image?x=1&copy=1">',
+                '<link rel="canonical" href="' + self.url + '" data-example="&copy=1">'):
+            with self.subTest(fragment=fragment):
+                html = self.html().replace("<head>", "<head>" + fragment)
+                if 'rel="canonical"' in fragment:
+                    html = html.replace('<link rel="canonical" href="' + self.url + '">', "")
+                result, reason = publications.verify_publication(
+                    Client(html), self.row, self.source, self.cfg, NOW)
+                self.assertIsNotNone(result)
+                self.assertIsNone(reason)
+
+    def test_xml_declaration_with_long_whitespace_without_encoding(self):
+        xml = b'<?xml version="1.0"' + b' ' * 200000 + b'?><rss/>'
+        self.assertEqual(publications.parse_public_xml(xml, len(xml)).tag, "rss")
+
     def test_literal_xml_declaration_text_is_not_a_dtd(self):
         feed = (f"<rss><channel><item><title>Concurrency</title><link>{self.url}</link>"
                 "<description><![CDATA[Example: <!DOCTYPE html> <!ENTITY x>]]></description>"

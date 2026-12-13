@@ -307,8 +307,8 @@ invalidate origin completeness. Page timestamps must be exactly representable at
 microsecond precision; metadata allows ISO 8601 hour-only offsets, whereas HTML
 time elements require offset minutes and at most three fractional digits.
 Unsupported HTML comment delimiters and ambiguous legacy named attribute
-references in evidence-bearing tags are rejected conservatively rather than
-inferring canonical absence. XML declarations must agree with the UTF-8 decoder;
+references in evidence selectors and values are rejected conservatively rather
+than inferring canonical absence; unrelated attributes do not supply evidence. XML declarations must agree with the UTF-8 decoder;
 live sitemap HTTP charset, if declared, must also be compatible. Ghost
 publisher RSS pubDate is allowed for verified English Blog pages. Blog's public
 Article manifest locale/slug map is collected at a pinned public revision,
