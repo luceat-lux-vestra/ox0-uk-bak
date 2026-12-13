@@ -126,13 +126,14 @@ def require_representation(condition, message, *, live):
 
 
 def live_text_charset(content_type, *, live=True, context=None):
+    parameter_context = context or ("live" if live else "public article")
     context = context or ("live artifact" if live else "public article")
     _, separator, suffix = content_type.partition(";")
     remaining = separator + suffix
     offset, charsets = 0, []
     while offset < len(remaining):
         match = HTTP_PARAMETER.match(remaining, offset)
-        require_representation(match is not None, "invalid " + context + " Content-Type parameters", live=live)
+        require_representation(match is not None, "invalid " + parameter_context + " Content-Type parameters", live=live)
         name, token, quoted = match.groups()
         if name.lower() == "charset":
             value = token if token is not None else re.sub(r"\\(.)", r"\1", quoted)
