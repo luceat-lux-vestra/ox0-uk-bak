@@ -14,6 +14,9 @@ from publication_source import collect_latest, date_authority_allowed
 from contribution_source import collect_impact
 
 
+REFRESH_JOB_SECONDS = 30 * 60  # Must agree with the Pages refresh workflow.
+
+
 def load():
     p = core.policy_load()
     a = p["advanced"]
@@ -21,15 +24,13 @@ def load():
         ("portfolio", ("slots", "min_score", "max_adoption_band", "max_name_chars", "max_description_chars")),
         ("publications", ("max_items", "max_feed_bytes", "max_page_bytes",
                           "max_items_per_feed", "max_title_chars", "max_sitemap_urls",
-                          "max_origin_seconds")),
+                          "max_origin_seconds", "refresh_pre_origin_reserve_seconds",
+                          "refresh_post_origin_reserve_seconds")),
         ("impact", ("report_slots", "outcome_slots", "recent_fix_days",
                     "min_body_chars", "min_score", "max_title_chars")),
     ):
         core.need(all(core.positive(a[section][key]) for key in keys),
                 "invalid advanced policy")
-    # A single origin cannot consume more than the 30-minute refresh job.
-    core.need(a["publications"]["max_origin_seconds"] <= 1800,
-              "invalid publication origin budget")
     v = a["portfolio"]
     core.need(set(v["weights"]) == {"documented", "stable_release", "adoption"} and
             all(core.positive(x) for x in v["weights"].values()) and
@@ -52,6 +53,11 @@ def load():
             len({x["host"] for x in sources}) == len(sources), "duplicate feed source")
     core.need({x["host"] for x in sources} == {"ek.ox0.uk", "r2a.ox0.uk", "blog.ox0.uk"},
               "incomplete publication sources")
+    publications = a["publications"]
+    core.need(len(sources) * publications["max_origin_seconds"] +
+              publications["refresh_pre_origin_reserve_seconds"] +
+              publications["refresh_post_origin_reserve_seconds"] <= REFRESH_JOB_SECONDS,
+              "invalid publication origin budget")
     for source in sources:
         host = source["host"]
         core.need(host in {"ek.ox0.uk", "r2a.ox0.uk", "blog.ox0.uk"} and

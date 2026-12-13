@@ -138,9 +138,16 @@ def featured_rank(p, candidates, focus=()):
                                            row["id"]))[:cfg["slots"]]
 
 
+def reverse_time_key(value):
+    stamp = utc(value)
+    # UTC date ordinal and sub-day microseconds are exact throughout datetime range.
+    return -(((stamp.toordinal() * 24 + stamp.hour) * 60 + stamp.minute) * 60
+             + stamp.second) * 1_000_000 - stamp.microsecond
+
+
 def latest_rank(rows, limit):
     selected, sources, urls = [], set(), set()
-    for row in sorted(rows, key=lambda x: (-utc(x.get("sort_at") or x["published"]).timestamp(),
+    for row in sorted(rows, key=lambda x: (reverse_time_key(x.get("sort_at") or x["published"]),
                                           x["source"], x["url"])):
         if row["source"] in sources or row["url"] in urls:
             continue
@@ -169,7 +176,7 @@ def recent_outcome(at, now, cfg):
 
 def impact_rank(rows, cfg):
     outcomes = sorted((row for row in rows if row.get("fix") or row["kind"] == "merged_pr"),
-                      key=lambda x: (-utc(x["outcome_at"]).timestamp(), -x["score"], x["url"]))
+                      key=lambda x: (reverse_time_key(x["outcome_at"]), -x["score"], x["url"]))
     selected, repos, urls = [], set(), set()
     for row in outcomes:
         if row["repo"].casefold() in repos:
@@ -181,7 +188,7 @@ def impact_rank(rows, cfg):
             break
     reports = sorted((row for row in rows if row["score"] >= cfg["min_score"] and
                       row["kind"] == "report" and not row.get("fix")),
-                     key=lambda x: (-x["score"], -utc(x["created"]).timestamp(), x["url"]))
+                     key=lambda x: (-x["score"], reverse_time_key(x["created"]), x["url"]))
     count = 0
     for row in reports:
         if row["url"] in urls or row["repo"].casefold() in repos:

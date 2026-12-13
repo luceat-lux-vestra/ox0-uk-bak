@@ -3,6 +3,7 @@ import argparse
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -88,7 +89,7 @@ def load_state(p, state_path, now):
         return None
 
 
-def revalidate_prior(p, api, client, state, now, *, started=None):
+def revalidate_prior(p, api, client, state, now, *, started=None, publication_deadline=None):
     """Conservative retention gate: no previous data is rendered or republished."""
     started = time.monotonic() if started is None else started
     snapshot = state["snapshot"]
@@ -123,7 +124,10 @@ def revalidate_prior(p, api, client, state, now, *, started=None):
         if any(row not in current for row in sections["featured"]):
             return False
     # Empty prior Latest is not evidence that origins are healthy.
-    rows, _ = publications.collect_latest(client, p, now, api)
+    if publication_deadline is None:
+        rows, _ = publications.collect_latest(client, p, now, api)
+    else:
+        rows, _ = publications.collect_latest(client, p, now, api, deadline=publication_deadline)
     current = cp.latest_cards(p, rows)
     if any(row not in current for row in sections["latest"]):
         return False
@@ -195,12 +199,14 @@ def publication_decision(p, mode, files):
             "fresh": mode == "fresh", "files": files}
 
 
-def recover_after_collection_failure(p, api, client, now, target, state, exc, *, started=None):
+def recover_after_collection_failure(p, api, client, now, target, state, exc, *, started=None,
+                                     publication_deadline=None):
     print("CURATION_REFRESH_ERROR=" + type(exc).__name__)
     retained = False
     if state is not None and not isinstance(exc, core.VisibilityError):
         try:
-            retained = revalidate_prior(p, api, client, state, now, started=started)
+            retained = revalidate_prior(p, api, client, state, now, started=started,
+                                        publication_deadline=publication_deadline)
         except (core.CollectionError, OSError, ET.ParseError, SystemExit) + core.DATA_ERRORS:
             retained = False
     if retained:
@@ -248,10 +254,29 @@ def prepare_observation(state_path, data):
     return path
 
 
-def refresh(p, api, client, now, target, state_path):
+def observation_bytes(snapshot, files):
+    return (json.dumps({"snapshot": snapshot, "files": files}, sort_keys=True,
+                       ensure_ascii=True, allow_nan=False) + "\n").encode("utf-8")
+
+
+def require_observation_capacity(p, now):
+    # Manifest values always contain exactly 64 ASCII hex digits per file.
+    minimum = observation_bytes(cp.empty_snapshot(p, now), {name: "0" * 64 for name in vs.PUBLIC})
+    if len(minimum) > settings(p)["max_state_bytes"]:
+        raise cp.PreviewCommitError("state size exceeded: empty production observation cannot fit")
+
+
+def refresh(p, api, client, now, target, state_path, *, job_started=None):
     started = time.monotonic()
+    if job_started is None:
+        job_started = started
+    core.need(math.isfinite(job_started) and 0 <= job_started <= started,
+              "invalid refresh job start")
+    publication_deadline = (job_started + ac.REFRESH_JOB_SECONDS -
+                            p["advanced"]["publications"]["refresh_post_origin_reserve_seconds"])
     settings(p)
     cp.snapshot_policy(p)
+    require_observation_capacity(p, now)
     cp.require_new_destination(target)
     require_separate_state(target, state_path)
     state = load_state(p, state_path, now)
@@ -264,11 +289,10 @@ def refresh(p, api, client, now, target, state_path):
             prepared["files"] = files
             if not cp.incomplete(snapshot):
                 require_separate_state(target, state_path)
-                data = json.dumps({"snapshot": snapshot, "files": files}, sort_keys=True,
-                                  ensure_ascii=True, allow_nan=False) + "\n"
-                if len(data.encode("utf-8")) > settings(p)["max_state_bytes"]:
+                data = observation_bytes(snapshot, files)
+                if len(data) > settings(p)["max_state_bytes"]:
                     raise cp.PreviewCommitError("state size exceeded")
-                prepared["state_file"] = prepare_observation(state_path, data)
+                prepared["state_file"] = prepare_observation(state_path, data.decode("utf-8"))
         except cp.PreviewCommitError:
             raise
         except (core.CollectionError, OSError, SystemExit) + core.DATA_ERRORS as exc:
@@ -277,13 +301,15 @@ def refresh(p, api, client, now, target, state_path):
     try:
         try:
             snapshot = cp.build(p, api, client, now, target, state["snapshot"] if state else None,
-                                isolate=True, before_commit=prepare)
+                                isolate=True, before_commit=prepare,
+                                publication_deadline=publication_deadline)
         except cp.PreviewCommitError:
             # Local output failures never enter source-outage fallback.
             raise
         except (core.CollectionError, OSError, ET.ParseError, SystemExit) + core.DATA_ERRORS as exc:
             return recover_after_collection_failure(p, api, client, now, target, state, exc,
-                                                    started=started)
+                                                    started=started,
+                                                    publication_deadline=publication_deadline)
 
         public = target / "public"
         validate_public(public)
@@ -327,6 +353,7 @@ def main():
     build = sub.add_parser("refresh")
     build.add_argument("--output", type=Path, required=True)
     build.add_argument("--state", type=Path, required=True)
+    build.add_argument("--job-started", type=float)
     verification = sub.add_parser("verify")
     verification.add_argument("--budget-seconds", type=int, required=True)
     args = parser.parse_args()
@@ -337,7 +364,7 @@ def main():
         return
     now = datetime.now(timezone.utc)
     decision = refresh(p, gh.GitHub(p, os.getenv("GITHUB_TOKEN")), publics.FeedClient(p),
-                       now, args.output, args.state)
+                       now, args.output, args.state, job_started=args.job_started)
     print("CURATION_PUBLICATION=" + json.dumps(decision, sort_keys=True))
     if os.getenv("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:

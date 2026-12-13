@@ -629,9 +629,11 @@ def verify_publication(client, row, source, cfg, now, sitemap=None):
 
 class OriginBudget:
     """One monotonic deadline, shared by all requests for a single origin."""
-    def __init__(self, client, seconds):
+    def __init__(self, client, seconds, *, deadline=None):
         self.client = client
         self.deadline = time.monotonic() + seconds
+        if deadline is not None:
+            self.deadline = min(self.deadline, deadline)
 
     def remaining(self):
         remaining = self.deadline - time.monotonic()
@@ -698,14 +700,16 @@ def collect_publication_source(client, source, cfg, now, api, p):
                       "verified": admitted, "rejections": reasons}
 
 
-def collect_latest(client, p, now, api=None, isolate=False, validate=None):
+def collect_latest(client, p, now, api=None, isolate=False, validate=None, *, deadline=None):
     """Strict by default; production can isolate a failed publication origin."""
     cfg = p["advanced"]["publications"]
     verified, coverage, failures = [], {}, []
     for source in cfg["sources"]:
         name = source["name"]
         try:
-            budget = OriginBudget(client, cfg["max_origin_seconds"])
+            budget = OriginBudget(client, cfg["max_origin_seconds"], deadline=deadline)
+            if deadline is not None:
+                budget.remaining()
             rows, report = collect_publication_source(budget, source, cfg, now, api, p)
             # Validate the origin's potential card before it participates in
             # cross-origin selection. A later source failure cannot leak an

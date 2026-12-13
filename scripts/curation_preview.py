@@ -165,7 +165,7 @@ def section_error_diagnostic(error):
     return label
 
 
-def collect(p, api, client, now, previous=None, *, isolate=False):
+def collect(p, api, client, now, previous=None, *, isolate=False, publication_deadline=None):
     # Preview is strict; production can emit only fully collected fresh sections.
     sections = {name: [] for name in SECTIONS}
     coverage, errors = {}, {}
@@ -207,7 +207,8 @@ def collect(p, api, client, now, previous=None, *, isolate=False):
         def validate_origin(rows):
             validate_section(p, "latest", latest_cards(p, rows), now, selection)
 
-        rows, report = publications.collect_latest(client, p, now, api, isolate, validate_origin)
+        rows, report = publications.collect_latest(client, p, now, api, isolate, validate_origin,
+                                                   deadline=publication_deadline)
         sections["latest"], coverage["latest"] = latest_cards(p, rows), report
 
     def notable():
@@ -599,21 +600,26 @@ def snapshot_bytes(snapshot):
                        ensure_ascii=True, allow_nan=False) + "\n").encode("utf-8")
 
 
-def require_snapshot_capacity(p, now):
+def empty_snapshot(p, now):
     sections = {name: [] for name in SECTIONS}
-    empty_snapshot = {"schema": SCHEMA, "policy_sha256": digest(p), "as_of": now.isoformat(),
+    return {"schema": SCHEMA, "policy_sha256": digest(p), "as_of": now.isoformat(),
                       "selection": {"selected": [], "challenge": None, "date": now.date().isoformat()},
                       "sections": sections, "content_sha256": content_digest(sections)}
-    if len(snapshot_bytes(empty_snapshot)) > p["publication"]["max_state_bytes"]:
+
+
+def require_snapshot_capacity(p, now):
+    if len(snapshot_bytes(empty_snapshot(p, now))) > p["publication"]["max_state_bytes"]:
         raise PreviewCommitError("snapshot state size exceeded: empty snapshot cannot fit")
 
 
-def build(p, api, client, now, target, previous=None, *, isolate=False, before_commit=None):
+def build(p, api, client, now, target, previous=None, *, isolate=False, before_commit=None,
+          publication_deadline=None):
     require_new_destination(target)
     snapshot_policy(p)
     require_snapshot_capacity(p, now)
     state = previous_selection(p, previous, now)
-    snapshot, coverage = collect(p, api, client, now, state, isolate=isolate)
+    snapshot, coverage = collect(p, api, client, now, state, isolate=isolate,
+                                 publication_deadline=publication_deadline)
     try:
         html = render(p, snapshot, now, TEMPLATE.read_text(encoding="utf-8"))
     except (SystemExit, OSError, core.CollectionError, ET.ParseError) + core.DATA_ERRORS as exc:

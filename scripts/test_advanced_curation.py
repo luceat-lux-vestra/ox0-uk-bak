@@ -501,6 +501,29 @@ class PublicationTest(unittest.TestCase):
                 budget.get(self.url, self.source["host"], 10, "text/html")
             self.assertEqual(get.call_args.kwargs["timeout"], 7)
 
+    def test_shared_publication_deadline_limits_later_origins(self):
+        from unittest.mock import patch
+        self.cfg["sources"] = [self.source, dict(self.source, name="Second")]
+        self.cfg["max_origin_seconds"] = 120
+        clock = [100]
+        seen = []
+        def collect(budget, source, *args):
+            seen.append((source["name"], budget.remaining()))
+            clock[0] = 105
+            return [], {"status": "complete"}
+        with patch.object(publications.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(publications, "collect_publication_source", side_effect=collect):
+            rows, report = publications.collect_latest(None, self.p, NOW, isolate=True, deadline=106)
+        self.assertEqual(rows, [])
+        self.assertEqual(seen, [(self.source["name"], 6), ("Second", 1)])
+        self.assertEqual(report["Second"]["status"], "complete")
+        clock[0] = 106
+        with patch.object(publications.time, "monotonic", return_value=106), \
+             patch.object(publications, "collect_publication_source") as collect, \
+             self.assertRaisesRegex(core.CollectionError, "no publication source completed"):
+            publications.collect_latest(None, self.p, NOW, isolate=True, deadline=106)
+        collect.assert_not_called()
+
     def test_origin_deadline_includes_card_validation(self):
         from unittest.mock import patch
 
@@ -912,6 +935,15 @@ class PublicationTest(unittest.TestCase):
                                                row, source, self.cfg, NOW)
         self.assertIsNone(reason)
         self.assertEqual(result["date_source"], "publisher_rss_pubdate")
+
+    def test_latest_rank_preserves_exact_microseconds_and_ties(self):
+        old = {"source": "Knowledge", "url": "https://ek.ox0.uk/a",
+               "published": "1600-01-01T10:00:00.000001Z"}
+        new = dict(old, url="https://ek.ox0.uk/z", published="1600-01-01T10:00:00.000002Z")
+        for rows in ([old, new], [new, old]):
+            self.assertEqual(ranking.latest_rank(rows, 1), [new])
+        tied = dict(old, published="1600-01-01T11:00:00.000002+01:00")
+        self.assertEqual(ranking.latest_rank([new, tied], 1), [tied])
 
     def test_latest_diversity_and_determinism(self):
         rows = [

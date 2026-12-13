@@ -163,7 +163,10 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
                              vs.CANONICAL + "robots.txt": "text/plain"}.get(url) if live else None
             # Accept is a request preference, not proof of the representation.
             # HTML evidence must be a document; feed/XML/JSON remain body-validated.
-            if not live and accept == "text/html":
+            article = not live and accept == "text/html"
+            if article:
+                # A transport failure is never definitive article ineligibility.
+                body = transport.read_bounded(response, limit)
                 expected_type = "text/html"
             if expected_type is not None:
                 media_types = response.headers.get_all("Content-Type") or []
@@ -190,7 +193,7 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
                                        "ambiguous live sitemap Content-Type", live=True)
                 if media_types:
                     live_text_charset(media_types[0])
-            return transport.read_bounded(response, limit)
+            return body if article else transport.read_bounded(response, limit)
     except HTTPError as exc:
         code = exc.code
         exc.close()

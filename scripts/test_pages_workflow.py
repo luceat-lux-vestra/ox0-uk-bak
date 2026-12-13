@@ -6,11 +6,20 @@ import subprocess
 import textwrap
 import unittest
 
+import advanced_curation as ac
+
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "pages.yml"
 
 
 class PagesWorkflowTest(unittest.TestCase):
+    def test_refresh_budget_matches_workflow_and_is_captured_before_checkout(self):
+        refresh = WORKFLOW.read_text(encoding="utf-8").split("  refresh:\n", 1)[1].split("  deploy:\n", 1)[0]
+        self.assertIn(f"timeout-minutes: {ac.REFRESH_JOB_SECONDS // 60}", refresh)
+        self.assertLess(refresh.index("Record refresh budget start"), refresh.index("uses: actions/checkout"))
+        self.assertIn("REFRESH_JOB_STARTED: ${{ steps.budget.outputs.started }}", refresh)
+        self.assertIn('--job-started "$REFRESH_JOB_STARTED"', refresh)
+
     def test_refresh_attempt_is_captured_and_wired_to_deploy(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         refresh, deploy = workflow.split("  deploy:\n", 1)

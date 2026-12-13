@@ -76,11 +76,17 @@ leave ample headroom for the 30-minute refresh job). Its feed, page and sitemap
 workers use the smaller of the remaining budget and the per-request timeout.
 The complete Blog locale catalogue read also runs within the remaining budget.
 Expiry discards that origin's partial evidence; other origins remain eligible.
-Policy rejects origin budgets above the 30-minute refresh job limit (1800 seconds),
-Focus scoring caps/weights outside the finite float range, and Featured thresholds
-above the documented/stable distribution maturity score. This is an origin budget,
-not a guarantee on the total GitHub collection or
-the operating system's process-creation time. Public URL evidence uses ASCII
+Policy requires the sum of all configured per-origin budgets and explicit pre/post
+origin reserves to fit the 30-minute refresh job. The initial 600-second pre-origin
+and 600-second post-origin reserves leave up to 200 seconds per origin across three
+origins; the shipped 120-second per-origin budget is unchanged. The runner captures
+monotonic time before checkout; production fresh and retention publication requests
+share an absolute cutoff leaving the post-origin reserve, and each origin uses the
+smaller of that remaining time and its own budget. Expired origins fail closed
+before starting another request. Reserves are planning margins, not hard deadlines
+for GitHub collectors, runner initialization, or process creation. Policy also rejects
+Focus scoring caps/weights outside the finite float range and Featured thresholds
+above the documented/stable distribution maturity score. Public URL evidence uses ASCII
 wire URLs (non-ASCII paths must already be percent-encoded); require complete
 HTTP 200 responses without any Content-Range field (including an empty field).
 Public URLs are limited to 8192 ASCII bytes before transport. The bounded
@@ -302,8 +308,8 @@ fields and conversion errors reject only the article. Active parser value errors
 likewise reject ambiguous article metadata without discarding siblings. It is a
 conservative compatibility guard, not a browser encoding sniffer or proof of a
 browser's fallback encoding. Such representation rejections
-exclude only that article; malformed UTF-8 bytes and transport failures still
-invalidate origin completeness. Page timestamps must be exactly representable at
+exclude only that article after bounded response framing is verified; malformed
+UTF-8 bytes and transport failures still invalidate origin completeness. Page timestamps must be exactly representable at
 microsecond precision; metadata allows ISO 8601 hour-only offsets, whereas HTML
 time elements require offset minutes and at most three fractional digits.
 Unsupported HTML comment delimiters and ambiguous legacy named attribute

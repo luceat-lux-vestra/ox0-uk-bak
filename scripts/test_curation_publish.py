@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import advanced_curation as ac
 import contribution_source as contributions
 import portfolio_source as portfolio
 import publication_source as publications
@@ -28,10 +29,11 @@ class PublicationTest(unittest.TestCase):
         self.target = self.root / "output"
         self.state = self.root / "state" / "state.json"
 
-    def build(self, p, api, client, now, target, previous, *, isolate=False, before_commit=None):
+    def build(self, p, api, client, now, target, previous, *, isolate=False, before_commit=None,
+              publication_deadline=None):
         with patch.object(cp, "collect", return_value=(self.s, {})):
             return self.real_build(p, api, client, now, target, previous, isolate=isolate,
-                                   before_commit=before_commit)
+                                   before_commit=before_commit, publication_deadline=publication_deadline)
 
     def fresh(self, matches):
         self.real_build = cp.build
@@ -251,6 +253,31 @@ class PublicationTest(unittest.TestCase):
         self.assertFalse(target.exists())
         self.assertEqual(self.state.read_bytes(), old)
         self.assertEqual(list(self.root.glob(".curation-*")), [])
+
+    def test_production_minimum_state_capacity_precedes_source_collection(self):
+        snapshot = cp.empty_snapshot(self.p, NOW)
+        minimum = len(pub.observation_bytes(snapshot, {name: "0" * 64 for name in vs.PUBLIC}))
+        cap = minimum - 1
+        self.assertGreaterEqual(cap, len(cp.snapshot_bytes(snapshot)))
+        self.p["publication"]["max_state_bytes"] = cap
+        with patch.object(pub, "load_state") as load, patch.object(cp, "build") as build, \
+             self.assertRaisesRegex(cp.PreviewCommitError, "empty production observation cannot fit"):
+            pub.refresh(self.p, None, None, NOW, self.target, self.state)
+        load.assert_not_called()
+        build.assert_not_called()
+        self.assertFalse(self.target.exists())
+        self.assertFalse(self.state.exists())
+        self.p["publication"]["max_state_bytes"] = minimum
+        pub.require_observation_capacity(self.p, NOW)
+
+    def test_refresh_publication_deadline_accounts_for_elapsed_job_time(self):
+        with patch.object(pub.time, "monotonic", return_value=300), \
+             patch.object(cp, "build", side_effect=cp.PreviewCommitError("stop")) as build, \
+             self.assertRaisesRegex(cp.PreviewCommitError, "stop"):
+            pub.refresh(self.p, None, None, NOW, self.target, self.state, job_started=100)
+        self.assertEqual(build.call_args.kwargs["publication_deadline"],
+                         100 + ac.REFRESH_JOB_SECONDS -
+                         self.p["advanced"]["publications"]["refresh_post_origin_reserve_seconds"])
 
     def test_oversize_state_fails_before_output_commit_and_can_retry(self):
         original = self.p["publication"]["max_state_bytes"]

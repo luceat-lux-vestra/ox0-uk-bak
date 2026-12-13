@@ -48,6 +48,9 @@ jobs:
       manifest: ${{ steps.refresh.outputs.manifest }}
       attempt: ${{ steps.attempt.outputs.value }}
     steps:
+      - name: Record refresh budget start
+        id: budget
+        run: python3 -c 'import time; print("started=" + str(time.monotonic()))' >> "$GITHUB_OUTPUT"
       - name: Checkout
         uses: actions/checkout@v7.0.1
         with:
@@ -70,8 +73,10 @@ jobs:
         id: refresh
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          REFRESH_JOB_STARTED: ${{ steps.budget.outputs.started }}
         run: >-
           python3 scripts/curation_publish.py refresh
+          --job-started "$REFRESH_JOB_STARTED"
           --output "$RUNNER_TEMP/ox0-preview"
           --state "$RUNNER_TEMP/ox0-curation-state/state.json"
       - name: Persist successful observation only

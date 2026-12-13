@@ -115,7 +115,7 @@ class TransportTest(unittest.TestCase):
                 opener.open.return_value = res
                 with self.assertRaisesRegex(publics.ArticleRepresentationError, "public article"):
                     publics.request_public(opener, url, "ek.ox0.uk", 10, "text/html", 1)
-                res.read.assert_not_called()
+                res.read.assert_called_once_with(11)
         for media in ("text/html", "Text/HTML; charset=utf-8"):
             res = response(length=2)
             res.headers["Content-Type"] = media
@@ -126,6 +126,26 @@ class TransportTest(unittest.TestCase):
             res.headers["Content-Type"] = "text/plain"
             opener.open.return_value = res
             self.assertEqual(publics.request_public(opener, url, "ek.ox0.uk", 10, accept, 1), b"{}")
+
+    def test_article_representation_rejection_requires_complete_framing(self):
+        opener = MagicMock()
+        for media in ("text/plain", "text/html; charset=windows-1252", "text/html"):
+            for length, expected in ((2, None), (3, core.CollectionError)):
+                res = response(length=length)
+                res.headers["Content-Type"] = media
+                opener.open.return_value = res
+                if expected is not None:
+                    with self.assertRaisesRegex(expected, "incomplete response body") as raised:
+                        publics.request_public(opener, "https://ek.ox0.uk/test", "ek.ox0.uk",
+                                               10, "text/html", 1)
+                    self.assertIs(type(raised.exception), core.CollectionError)
+                elif media != "text/html":
+                    with self.assertRaises(publics.ArticleRepresentationError):
+                        publics.request_public(opener, "https://ek.ox0.uk/test", "ek.ox0.uk",
+                                               10, "text/html", 1)
+                else:
+                    self.assertEqual(publics.request_public(opener, "https://ek.ox0.uk/test",
+                                                           "ek.ox0.uk", 10, "text/html", 1), b"{}")
 
     def test_article_worker_preserves_rejection_type(self):
         import subprocess
@@ -258,15 +278,24 @@ class TransportTest(unittest.TestCase):
         p = ac.load()
         cfg = p["advanced"]["publications"]
         original = cfg["max_origin_seconds"]
-        for budget in (1800, 1801, 10 ** 309):
+        maximum = (ac.REFRESH_JOB_SECONDS - cfg["refresh_pre_origin_reserve_seconds"] -
+                   cfg["refresh_post_origin_reserve_seconds"]) // len(cfg["sources"])
+        for budget in (maximum, maximum + 1, 1800, 10 ** 309):
             cfg["max_origin_seconds"] = budget
             with self.subTest(budget=budget), patch.object(core, "policy_load", return_value=p):
-                if budget == 1800:
+                if budget == maximum:
                     self.assertIs(ac.load(), p)
                 else:
                     with self.assertRaisesRegex(core.CollectionError, "invalid publication origin budget"):
                         ac.load()
         cfg["max_origin_seconds"] = original
+        for key in ("refresh_pre_origin_reserve_seconds", "refresh_post_origin_reserve_seconds"):
+            reserve = cfg[key]
+            cfg[key] = ac.REFRESH_JOB_SECONDS
+            with patch.object(core, "policy_load", return_value=p), self.assertRaisesRegex(
+                    core.CollectionError, "invalid publication origin budget"):
+                ac.load()
+            cfg[key] = reserve
         portfolio = p["advanced"]["portfolio"]
         maturity = portfolio["weights"]["documented"] + portfolio["weights"]["stable_release"]
         for minimum in (maturity, maturity + 1):
