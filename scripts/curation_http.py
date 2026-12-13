@@ -2,7 +2,7 @@
 import re
 from urllib.request import HTTPRedirectHandler
 
-from curation_core import bounded_byte_limit, need
+from curation_core import bounded_byte_limit, need, read_at_most
 
 
 # HTTP framing limits, independent of editorial policy. Match a conservative
@@ -47,7 +47,7 @@ def read_chunked(stream, limit):
                      "invalid chunk trailer")
         framing_bytes += 2
         need(framing_bytes <= MAX_CHUNK_FRAMING_BYTES, "oversized chunk framing budget")
-        part = stream.read(size)
+        part = read_at_most(stream, size)
         need(len(part) == size and stream.read(2) == b"\r\n", "incomplete chunk body")
         raw.extend(part)
 
@@ -74,7 +74,7 @@ def read_bounded(response, limit):
         need(re.fullmatch(r"[0-9]{1,20}", value) is not None, "invalid response framing")
         declared = int(value)
         need(declared <= limit, "response too large")
-    raw = response.read(limit + 1)
+    raw = read_at_most(response, limit + 1)
     need(len(raw) <= limit, "response too large")
     need(declared is None or len(raw) == declared, "incomplete response body")
     return raw

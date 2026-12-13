@@ -611,7 +611,14 @@ def empty_snapshot(p, now):
                       "sections": sections, "content_sha256": content_digest(sections)}
 
 
+def require_publication_byte_limits(p):
+    core.need(all(core.bounded_byte_limit(p["publication"][key])
+                  for key in ("max_live_file_bytes", "max_state_bytes")),
+              "invalid publication byte limit")
+
+
 def require_snapshot_capacity(p, now):
+    require_publication_byte_limits(p)
     if len(snapshot_bytes(empty_snapshot(p, now))) > p["publication"]["max_state_bytes"]:
         raise PreviewCommitError("snapshot state size exceeded: empty snapshot cannot fit")
 
@@ -663,6 +670,7 @@ def main():
     args = parser.parse_args()
     p = ac.load()
     snapshot_policy(p)
+    require_publication_byte_limits(p)
     now = datetime.now(timezone.utc)
     previous = (core.decode_json(
         core.read_bounded_file(args.previous, p["publication"]["max_state_bytes"], "previous snapshot"),

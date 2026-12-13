@@ -58,12 +58,29 @@ def check_json_depth(text):
                 raise ValueError("unmatched JSON container")
 
 
+# Bound each blocking buffered read independently of the configured total cap.
+READ_BLOCK_BYTES = 64 * 1024
+
+
+def read_at_most(stream, size):
+    """Read up to size bytes from a blocking buffered file or HTTP response."""
+    data = bytearray()
+    while len(data) < size:
+        requested = min(READ_BLOCK_BYTES, size - len(data))
+        block = stream.read(requested)
+        data.extend(block)
+        # Buffered blocking read(n) returns fewer than n bytes at EOF.
+        if len(block) < requested:
+            break
+    return bytes(data)
+
+
 def read_bounded_file(path, limit, context):
     """Bound actual bytes read rather than relying only on a prior stat."""
     need(bounded_byte_limit(limit) and path.is_file() and not path.is_symlink(),
          "invalid " + context + " file")
     with path.open("rb") as stream:
-        data = stream.read(limit + 1)
+        data = read_at_most(stream, limit + 1)
     need(len(data) <= limit, context + " size exceeded")
     return data
 

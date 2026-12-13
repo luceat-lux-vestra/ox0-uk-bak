@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -371,6 +372,19 @@ class SnapshotTest(unittest.TestCase):
                   self.template + "<!-- CURATION:FOCUS -->"):
             with self.assertRaisesRegex(core.CollectionError, "template marker"):
                 cp.render(self.p, self.s, NOW, t)
+
+    def test_invalid_publication_byte_limits_fail_before_collection(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(cp, "collect") as collect:
+            target = Path(root) / "preview"
+            for key in ("max_live_file_bytes", "max_state_bytes"):
+                original = self.p["publication"][key]
+                self.p["publication"][key] = sys.maxsize
+                with self.subTest(key=key), self.assertRaisesRegex(
+                        core.CollectionError, "invalid publication byte limit"):
+                    cp.build(self.p, None, None, NOW, target)
+                self.p["publication"][key] = original
+            collect.assert_not_called()
+            self.assertFalse(target.exists())
 
     def test_empty_snapshot_capacity_checked_before_collection(self):
         sections = {name: [] for name in cp.SECTIONS}

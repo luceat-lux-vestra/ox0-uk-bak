@@ -234,6 +234,23 @@ class PolicyTest(unittest.TestCase):
                 read.assert_not_called()
                 collect.assert_not_called()
 
+    def test_large_valid_previous_cap_reads_small_file_without_overflow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = Path(tmp) / "previous.json"
+            previous.write_bytes(b'{"selected":[]}')
+            p = fixture_policy()
+            p["collection"]["max_response_bytes"] = sys.maxsize - 1
+            argv = ["focus_curation.py", "--previous", str(previous)]
+            with patch("sys.argv", argv), patch.object(fc, "policy_load", return_value=p), \
+                 patch.object(fc, "collect", side_effect=core.CollectionError("collection reached")) as collect, \
+                 self.assertRaisesRegex(SystemExit, "collection reached"):
+                fc.main()
+            collect.assert_called_once()
+            with patch.object(core, "READ_BLOCK_BYTES", 4):
+                self.assertEqual(core.read_bounded_file(previous, 15, "previous"), b'{"selected":[]}')
+                with self.assertRaisesRegex(core.CollectionError, "size exceeded"):
+                    core.read_bounded_file(previous, 14, "previous")
+
     def test_previous_cli_bounds_input_before_collection(self):
         with tempfile.TemporaryDirectory() as tmp:
             previous = Path(tmp) / "previous.json"

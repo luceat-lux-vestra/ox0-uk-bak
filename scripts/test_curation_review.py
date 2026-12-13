@@ -52,6 +52,35 @@ class TransportTest(unittest.TestCase):
             with self.assertRaises(core.CollectionError):
                 transport.read_bounded(res, 10)
 
+    def test_large_valid_cap_and_chunk_size_use_bounded_reads(self):
+        class BoundedStream(BytesIO):
+            def read(self, size=-1):
+                if not 0 <= size <= core.READ_BLOCK_BYTES:
+                    raise AssertionError("unbounded individual read")
+                return super().read(size)
+
+        class Socket:
+            def __init__(self, wire):
+                self.wire = wire
+
+            def makefile(self, *args):
+                return BoundedStream(self.wire)
+
+        cap = sys.maxsize - 1
+        for fields, wire in (
+                (b"", b"abcdef"),
+                (b"Content-Length: 6\r\n", b"abcdef"),
+                (b"Transfer-Encoding: chunked\r\n", b"6\r\nabcdef\r\n0\r\n\r\n")):
+            with self.subTest(fields=fields), patch.object(core, "READ_BLOCK_BYTES", 4):
+                for limit in (6, cap):
+                    with HTTPResponse(Socket(b"HTTP/1.1 200 OK\r\n" + fields + b"\r\n" + wire)) as res:
+                        res.begin()
+                        self.assertEqual(transport.read_bounded(res, limit), b"abcdef")
+                with HTTPResponse(Socket(b"HTTP/1.1 200 OK\r\n" + fields + b"\r\n" + wire)) as res:
+                    res.begin()
+                    with self.assertRaisesRegex(core.CollectionError, "response too large"):
+                        transport.read_bounded(res, 5)
+
     def test_feed_incomplete_chunk_and_length_route_to_collection_error(self):
         url = "https://ek.ox0.uk/test"
         for res in (response(error=IncompleteRead(b"{}")), response(length=3)):
