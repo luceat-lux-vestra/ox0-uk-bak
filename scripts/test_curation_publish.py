@@ -327,6 +327,24 @@ class PublicationTest(unittest.TestCase):
                 self.assertEqual(pub.revalidate_prior(self.p, API(), None, state, NOW), expected)
                 self.assertEqual(live.call_count, len(matches))
 
+    def test_retention_expires_during_final_live_check(self):
+        self.p["publication"]["retain_max_age_hours"] = 48
+        for section in cp.SECTIONS:
+            self.s["sections"][section] = []
+        self.s["selection"]["selected"] = []
+        self.s["content_sha256"] = cp.digest(self.s["sections"])
+        self.fresh(False)
+        state = pub.load_state(self.p, self.state, NOW)
+        observation = NOW + timedelta(hours=48, seconds=-1)
+        for elapsed, accepted in ((0.5, True), (2, False)):
+            with self.subTest(elapsed=elapsed), \
+                 patch.object(pub.time, "monotonic", side_effect=[0, elapsed]), \
+                 patch.object(pub, "live_matches", return_value=True) as live, \
+                 patch.object(publications, "collect_latest", return_value=([], {})):
+                self.assertEqual(pub.revalidate_prior(self.p, None, None, state, observation,
+                                                      started=0), accepted)
+                self.assertEqual(live.call_count, 2)
+
     def test_retention_rechecks_origins_even_when_latest_empty(self):
         for section in cp.SECTIONS:
             self.s["sections"][section] = []

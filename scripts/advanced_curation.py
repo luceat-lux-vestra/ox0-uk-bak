@@ -27,12 +27,17 @@ def load():
     ):
         core.need(all(core.positive(a[section][key]) for key in keys),
                 "invalid advanced policy")
+    # A single origin cannot consume more than the 30-minute refresh job.
+    core.need(a["publications"]["max_origin_seconds"] <= 1800,
+              "invalid publication origin budget")
     v = a["portfolio"]
     core.need(set(v["weights"]) == {"documented", "stable_release", "adoption"} and
             all(core.positive(x) for x in v["weights"].values()) and
             all(core.positive(x) for x in v["star_thresholds"]) and
             sorted(set(v["star_thresholds"])) == v["star_thresholds"],
             "invalid portfolio policy")
+    core.need(v["min_score"] <= v["weights"]["documented"] + v["weights"]["stable_release"],
+              "portfolio minimum exceeds guaranteed maturity score")
     market = v["marketplace"]
     core.need(market["host"] == "plugins.jetbrains.com" and core.positive(market["max_bytes"]) and
             core.positive(market["updates_page_size"]) and market["updates_page_size"] <= 20 and

@@ -233,6 +233,51 @@ class TransportTest(unittest.TestCase):
             res.headers.replace_header("Content-Type", media + "; charset=windows-1252")
             self.assertEqual(publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1), b"{}")
 
+    def test_live_sitemap_charset_is_checked_without_changing_external_xml(self):
+        url = vs.CANONICAL + "sitemap.xml"
+        opener = MagicMock()
+        for media, accepted in ((None, True), ("application/xml", True),
+                                ("text/xml; charset=UTF-8", True),
+                                ("application/xml; charset=utf-16le", False)):
+            res = response(length=2, url=url)
+            if media:
+                res.headers["Content-Type"] = media
+            opener.open.return_value = res
+            with self.subTest(media=media):
+                if accepted:
+                    self.assertEqual(publics.request_public(
+                        opener, url, "ox0.uk", 10, "*/*", 1, live=True), b"{}")
+                else:
+                    with self.assertRaisesRegex(core.CollectionError, "UTF-8 charset"):
+                        publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1, live=True)
+                    res.read.assert_not_called()
+                    self.assertEqual(publics.request_public(
+                        opener, url, "ox0.uk", 10, "application/xml", 1), b"{}")
+
+    def test_advanced_policy_rejects_invalid_budget_and_maturity_threshold(self):
+        p = ac.load()
+        cfg = p["advanced"]["publications"]
+        original = cfg["max_origin_seconds"]
+        for budget in (1800, 1801, 10 ** 309):
+            cfg["max_origin_seconds"] = budget
+            with self.subTest(budget=budget), patch.object(core, "policy_load", return_value=p):
+                if budget == 1800:
+                    self.assertIs(ac.load(), p)
+                else:
+                    with self.assertRaisesRegex(core.CollectionError, "invalid publication origin budget"):
+                        ac.load()
+        cfg["max_origin_seconds"] = original
+        portfolio = p["advanced"]["portfolio"]
+        maturity = portfolio["weights"]["documented"] + portfolio["weights"]["stable_release"]
+        for minimum in (maturity, maturity + 1):
+            portfolio["min_score"] = minimum
+            with self.subTest(minimum=minimum), patch.object(core, "policy_load", return_value=p):
+                if minimum == maturity:
+                    self.assertIs(ac.load(), p)
+                else:
+                    with self.assertRaisesRegex(core.CollectionError, "portfolio minimum exceeds"):
+                        ac.load()
+
     def test_live_stylesheet_requires_css_media_type(self):
         url = vs.CANONICAL + "styles.css"
         opener = MagicMock()

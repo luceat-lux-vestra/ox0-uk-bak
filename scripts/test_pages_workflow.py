@@ -40,3 +40,21 @@ class PagesWorkflowTest(unittest.TestCase):
                                          'gh() { printf "%s\\n" "$TEST_MAIN_SHA"; }\n' + script],
                                         env=env, capture_output=True, timeout=5, check=False)
                 self.assertEqual(result.returncode == 0, expected, result.stderr)
+
+    @unittest.skipUnless(shutil.which("sh"), "POSIX shell required for runner guard")
+    def test_verify_rejects_stale_refresh_even_if_deploy_skipped(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        verify = workflow.split("  verify:\n", 1)[1]
+        self.assertIn("REFRESH_ATTEMPT: ${{ needs.refresh.outputs.attempt }}", verify)
+        step = verify.split("      - name: Check publication gate\n", 1)[1]
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1].split("      - name:", 1)[0])
+        for attempt, required, result, expected in (
+                ("1", "false", "skipped", False), ("", "false", "skipped", False),
+                ("2", "false", "skipped", True), ("1", "true", "success", False),
+                ("2", "true", "success", True)):
+            with self.subTest(attempt=attempt, required=required):
+                env = dict(os.environ, REFRESH_ATTEMPT=attempt, GITHUB_RUN_ATTEMPT="2",
+                           REFRESH_RESULT="success", DEPLOY_RESULT=result, DEPLOY_REQUIRED=required)
+                run = subprocess.run(["sh", "-e", "-c", script], env=env,
+                                     capture_output=True, timeout=5, check=False)
+                self.assertEqual(run.returncode == 0, expected, run.stderr)

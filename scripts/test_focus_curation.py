@@ -140,6 +140,17 @@ class PolicyTest(unittest.TestCase):
     def test_actual_policy_valid(self):
         self.assertEqual(core.policy_load()["schema"], 1)
 
+    def test_policy_rejects_unrepresentable_focus_scoring_values(self):
+        for key in ("daily_cap", "merged"):
+            p = core.policy_load()
+            target = p["focus"] if key == "daily_cap" else p["focus"]["weights"]
+            target[key] = 10 ** 309
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "policy.json"
+                path.write_text(json.dumps(p), encoding="utf-8")
+                with self.assertRaisesRegex(core.CollectionError, "focus scoring setting out of range"):
+                    core.policy_load(path)
+
     def test_current_catalogue_admits_only_product_activity(self):
         # Re-admission of supporting evidence requires a deliberate policy review.
         p = core.policy_load()

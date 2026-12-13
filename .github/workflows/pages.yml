@@ -132,8 +132,10 @@ jobs:
           REFRESH_RESULT: ${{ needs.refresh.result }}
           DEPLOY_RESULT: ${{ needs.deploy.result }}
           DEPLOY_REQUIRED: ${{ needs.refresh.outputs.deploy }}
+          REFRESH_ATTEMPT: ${{ needs.refresh.outputs.attempt }}
         run: |
           test "$REFRESH_RESULT" = success
+          test "$REFRESH_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
           if [ "$DEPLOY_REQUIRED" = true ]; then
             test "$DEPLOY_RESULT" = success
           else

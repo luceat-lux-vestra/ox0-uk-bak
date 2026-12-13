@@ -2,6 +2,7 @@
 from datetime import timezone
 from email.utils import parsedate_to_datetime
 from html import unescape
+from html.entities import html5
 from html.parser import HTMLParser
 import re
 import time
@@ -153,6 +154,26 @@ def compatible_prescan_encoding(data):
                 return False
 
 
+# Generic HTMLParser unescape differs from the attribute-context rule for
+# legacy named references without a semicolon followed by ASCII alnum or '='.
+NAMED_REFERENCE = re.compile(r"&([A-Za-z][A-Za-z0-9]{0,31})")
+
+
+def ambiguous_attribute_reference(raw):
+    for match in NAMED_REFERENCE.finditer(raw):
+        name = match[1]
+        for length in range(len(name), 0, -1):
+            key = name[:length]
+            following = raw[match.start(1) + length:match.start(1) + length + 1]
+            if following == ";" and key + ";" in html5:
+                break
+            if key in html5:
+                if following and (following == "=" or following.isascii() and following.isalnum()):
+                    return True
+                break
+    return False
+
+
 class PageMeta(HTMLParser):
     # Treat scripting-enabled noscript and other text-only elements as
     # opaque, including fake nested tags in their literal text.
@@ -302,6 +323,11 @@ class PageMeta(HTMLParser):
             return
         relevant = {"html": {"lang"}, "link": {"rel", "href"},
                     "meta": {"property", "itemprop", "content"}, "time": {"itemprop", "datetime"}}
+        # Reject ambiguous legacy references in an evidence-bearing start tag
+        # before trusting callback values. Fully terminated references remain valid.
+        if tag in relevant and ambiguous_attribute_reference(self.get_starttag_text() or ""):
+            self.ambiguous = True
+            return
         names = [key for key, _ in attrs if key in relevant.get(tag, set())]
         if len(names) != len(set(names)):
             self.ambiguous = True
@@ -340,6 +366,15 @@ def parse_public_xml(data, limit):
     core.need(len(data) <= limit and b"\x00" not in data,
               "invalid public XML encoding or size")
     text = decode_public_text(data, "utf-8-sig")
+    # XML has its own encoding declaration; never silently reinterpret a
+    # differently declared document through the UTF-8 text decoder.
+    declaration = re.match(r"<\?xml[ \t\r\n]+[^?]*\?>", text)
+    if declaration:
+        encoding = re.search(r"""[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')""",
+                             declaration[0])
+        if encoding:
+            core.need(next(value for value in encoding.groups() if value is not None).lower() == "utf-8",
+                      "incompatible public XML encoding")
     # Parser-level detection permits literal declaration-like text in comments,
     # CDATA and processing instructions but never processes an actual DTD.
     return ET.fromstring(text, parser=ET.XMLParser(target=NoDTDTreeBuilder()))

@@ -561,6 +561,36 @@ class PublicationTest(unittest.TestCase):
         with self.assertRaisesRegex(core.CollectionError, "unsafe XML"):
             publications.parse_feed(xml, self.source, self.cfg, NOW)
 
+    def test_xml_encoding_declaration_matches_utf8_decoder(self):
+        feed = (f"<rss><channel><item><title>Caf\u00e9</title><link>{self.url}</link>"
+                "</item></channel></rss>").encode()
+        for encoding in (None, "UTF-8", "utf-8", "windows-1252", "UTF-16LE"):
+            for bom in (b"", b"\xef\xbb\xbf"):
+                declaration = (f'<?xml version="1.0" encoding="{encoding}"?>'.encode()
+                               if encoding else b"")
+                with self.subTest(encoding=encoding, bom=bool(bom)):
+                    if encoding in (None, "UTF-8", "utf-8"):
+                        row, = publications.parse_feed(bom + declaration + feed, self.source, self.cfg, NOW)
+                        self.assertEqual(row["title"], "Caf\u00e9")
+                    else:
+                        with self.assertRaisesRegex(core.CollectionError, "incompatible public XML encoding"):
+                            publications.parse_feed(bom + declaration + feed, self.source, self.cfg, NOW)
+
+    def test_attribute_context_rejects_ambiguous_canonical_and_og(self):
+        url = self.url + "/a&b"
+        row = dict(self.row, url=url)
+        for suffix, accepted in (("/a&amp;b", True), ("/a&ampb", False)):
+            for kind in ("canonical", "og"):
+                href = self.url + suffix
+                html = (self.html(canonical=href) if kind == "canonical" else
+                        '<html lang="en"><meta property="og:url" content="' + href + '">' +
+                        '<meta property="article:published_time" content="' + PAST + '"></html>')
+                with self.subTest(suffix=suffix, kind=kind):
+                    result, reason = publications.verify_publication(
+                        Client(html), row, self.source, self.cfg, NOW, {url})
+                    self.assertEqual(result is not None, accepted)
+                    self.assertEqual(reason, None if accepted else "ambiguous_page_metadata")
+
     def test_literal_xml_declaration_text_is_not_a_dtd(self):
         feed = (f"<rss><channel><item><title>Concurrency</title><link>{self.url}</link>"
                 "<description><![CDATA[Example: <!DOCTYPE html> <!ENTITY x>]]></description>"

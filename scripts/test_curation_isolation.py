@@ -446,10 +446,14 @@ class IsolationTest(unittest.TestCase):
             row["title"] = original
 
     def test_invalid_focus_projection_clears_tie_breaker_before_featured(self):
+        self.p["focus"].update(slots=1, confirm_days=2)
+        self.s["selection"]["challenge"] = {"challenger": 102, "incumbent": 101, "count": 1}
+        ranking.validate_previous_selection(self.p, NOW, self.s["selection"])
         self.cards["focus"][0]["completed"] = 0
         result = self.collect()
         self.assertEqual(result["unavailable"], ["focus"])
         self.assertEqual(result["selection"]["selected"], [])
+        self.assertIsNone(result["selection"]["challenge"])
         self.assertEqual(self.featured.call_args.args[3], [])
         self.assertEqual(result["sections"]["featured"], self.cards["featured"])
 

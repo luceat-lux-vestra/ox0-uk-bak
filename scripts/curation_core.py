@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = ROOT / "config" / "curation.json"
@@ -106,6 +107,11 @@ def policy_load(path=POLICY):
          "invalid ranking margin")
     need(set(f["weights"]) == {"merged", "proof", "release", "open"} and
          all(positive(v) for v in f["weights"].values()), "invalid activity weights")
+    # log1p converts capped activity to a finite float; reject unsupported policy
+    # values before collection rather than leaking an OverflowError from scoring.
+    need(f["daily_cap"] <= sys.float_info.max and
+         all(v <= sys.float_info.max for v in f["weights"].values()),
+         "focus scoring setting out of range")
     for key in ("page_size", "max_pages", "max_search_results", "max_pr_files",
                 "timeout_seconds", "max_response_bytes", "max_retries",
                 "max_rate_wait_seconds", "secondary_backoff_seconds", "max_pr_file_pages",

@@ -40,7 +40,9 @@ the observation cache and the following explicit outcomes:
 
 A local output or manifest preparation failure aborts rather than attempting
 source-outage recovery. An ordinary total source failure may retain only a
-revalidated prior observation; visibility failure bypasses retention. Every
+revalidated prior observation; visibility failure bypasses retention. Retention
+age is checked at entry and again after the final live-byte match, using monotonic
+elapsed time from refresh start in addition to the injected UTC observation. Every
 non-fresh outcome remains a failed freshness gate even if safe output is
 published. The publication decision derives deployment and freshness from
 these modes; the observation file is not deployment authority.
@@ -74,7 +76,10 @@ leave ample headroom for the 30-minute refresh job). Its feed, page and sitemap
 workers use the smaller of the remaining budget and the per-request timeout.
 The complete Blog locale catalogue read also runs within the remaining budget.
 Expiry discards that origin's partial evidence; other origins remain eligible.
-This is an origin budget, not a guarantee on the total GitHub collection or
+Policy rejects origin budgets above the 30-minute refresh job limit (1800 seconds),
+Focus scoring caps/weights outside the finite float range, and Featured thresholds
+above the documented/stable distribution maturity score. This is an origin budget,
+not a guarantee on the total GitHub collection or
 the operating system's process-creation time. Public URL evidence uses ASCII
 wire URLs (non-ASCII paths must already be percent-encoded); require complete
 HTTP 200 responses without any Content-Range field (including an empty field).
@@ -301,8 +306,10 @@ exclude only that article; malformed UTF-8 bytes and transport failures still
 invalidate origin completeness. Page timestamps must be exactly representable at
 microsecond precision; metadata allows ISO 8601 hour-only offsets, whereas HTML
 time elements require offset minutes and at most three fractional digits.
-Unsupported HTML comment delimiters are
-rejected conservatively rather than inferring canonical absence. Ghost
+Unsupported HTML comment delimiters and ambiguous legacy named attribute
+references in evidence-bearing tags are rejected conservatively rather than
+inferring canonical absence. XML declarations must agree with the UTF-8 decoder;
+live sitemap HTTP charset, if declared, must also be compatible. Ghost
 publisher RSS pubDate is allowed for verified English Blog pages. Blog's public
 Article manifest locale/slug map is collected at a pinned public revision,
 intersected with actual published RSS URLs, and only explicit en variants are
@@ -439,7 +446,7 @@ pull requests run offline tests only. Main executions share a concurrency
 group and do not cancel in-flight deployments. Before collecting and again
 before deploying, the workflow checks the current main ref; a superseded
 run cannot intentionally deploy. Refresh also emits its actual run attempt;
-Deploy rejects outputs from a different attempt even when the main SHA is
+Deploy and Verify reject outputs from a different attempt even when the main SHA is
 unchanged. A deploy-only or failed-jobs rerun that reuses an earlier successful
 Refresh is therefore rejected. Dispatch a new Pages run or rerun all jobs to
 collect current evidence instead. Each attempt uses its own Pages artifact

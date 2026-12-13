@@ -88,14 +88,22 @@ def load_state(p, state_path, now):
         return None
 
 
-def revalidate_prior(p, api, client, state, now):
+def revalidate_prior(p, api, client, state, now, *, started=None):
     """Conservative retention gate: no previous data is rendered or republished."""
+    started = time.monotonic() if started is None else started
     snapshot = state["snapshot"]
-    if now - core.utc(snapshot["as_of"]) > timedelta(hours=settings(p)["retain_max_age_hours"]):
+    stamp = core.utc(snapshot["as_of"])
+    limit = timedelta(hours=settings(p)["retain_max_age_hours"])
+
+    def within_age():
+        # Use elapsed monotonic time from refresh start, preserving injected UTC
+        # observation time while accounting for collection and verification work.
+        return now - stamp + timedelta(seconds=time.monotonic() - started) <= limit
+
+    if not within_age():
         return False
     # Bind the cached manifest to the validated snapshot and current template.
     # Rendering at its original timestamp is only a hash check, never a publish.
-    stamp = core.utc(snapshot["as_of"])
     html = cp.render(p, snapshot, stamp, cp.TEMPLATE.read_text(encoding="utf-8"))
     expected = {"index.html": sha256(html.encode("utf-8")).hexdigest()}
     expected.update({name: sha256((cp.ROOT / name).read_bytes()).hexdigest()
@@ -158,7 +166,7 @@ def revalidate_prior(p, api, client, state, now):
         cp.recheck_projects(api, p, families, sections["featured"])
     except cp.SECTION_ERRORS:
         return False
-    return live_matches(p, state["files"])
+    return live_matches(p, state["files"]) and within_age()
 
 
 def safe_shell(p, now, public):
@@ -187,12 +195,12 @@ def publication_decision(p, mode, files):
             "fresh": mode == "fresh", "files": files}
 
 
-def recover_after_collection_failure(p, api, client, now, target, state, exc):
+def recover_after_collection_failure(p, api, client, now, target, state, exc, *, started=None):
     print("CURATION_REFRESH_ERROR=" + type(exc).__name__)
     retained = False
     if state is not None and not isinstance(exc, core.VisibilityError):
         try:
-            retained = revalidate_prior(p, api, client, state, now)
+            retained = revalidate_prior(p, api, client, state, now, started=started)
         except (core.CollectionError, OSError, ET.ParseError, SystemExit) + core.DATA_ERRORS:
             retained = False
     if retained:
@@ -241,6 +249,7 @@ def prepare_observation(state_path, data):
 
 
 def refresh(p, api, client, now, target, state_path):
+    started = time.monotonic()
     settings(p)
     cp.snapshot_policy(p)
     cp.require_new_destination(target)
@@ -273,7 +282,8 @@ def refresh(p, api, client, now, target, state_path):
             # Local output failures never enter source-outage fallback.
             raise
         except (core.CollectionError, OSError, ET.ParseError, SystemExit) + core.DATA_ERRORS as exc:
-            return recover_after_collection_failure(p, api, client, now, target, state, exc)
+            return recover_after_collection_failure(p, api, client, now, target, state, exc,
+                                                    started=started)
 
         public = target / "public"
         validate_public(public)

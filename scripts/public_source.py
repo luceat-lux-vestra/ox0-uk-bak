@@ -182,6 +182,14 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
                         dispositions[0].split(";", 1)[0].strip().lower() == "inline"),
                         ("live homepage" if live else "public article") +
                         " requires inline content disposition", live=live)
+            if live and url == vs.CANONICAL + "sitemap.xml":
+                # XML media types are not restricted here, but a declared HTTP
+                # charset must agree with the staged UTF-8 XML representation.
+                media_types = response.headers.get_all("Content-Type") or []
+                require_representation(len(media_types) <= 1,
+                                       "ambiguous live sitemap Content-Type", live=True)
+                if media_types:
+                    live_text_charset(media_types[0])
             return transport.read_bounded(response, limit)
     except HTTPError as exc:
         code = exc.code
