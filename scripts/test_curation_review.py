@@ -126,7 +126,8 @@ class TransportTest(unittest.TestCase):
         for url, media in ((vs.CANONICAL, "text/html"),
                            (vs.CANONICAL + "styles.css", "text/css")):
             for suffix in ("; charset=windows-1252", "; charset=iso-8859-1",
-                           "; charset=", "; charset=utf-8; charset=windows-1252"):
+                           "; charset=utf-8; charset=windows-1252",
+                           r'; x="foo\\"; charset=windows-1252'):
                 res = response(length=2, url=url)
                 res.headers["Content-Type"] = media + suffix
                 opener.open.return_value = res
@@ -134,12 +135,25 @@ class TransportTest(unittest.TestCase):
                         core.CollectionError, "UTF-8 charset"):
                     publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1, live=True)
                 res.read.assert_not_called()
-            for suffix in ("", "; charset=UTF-8", '; charset="utf-8"', "; charset=utf8"):
+            for suffix in ("", "; charset=UTF-8", '; charset="utf-8"', "; charset=utf8",
+                           r'; x="foo\\"; charset=utf-8', '; x="a;b"; charset=utf-8',
+                           r'; charset="utf\-8"'):
+
                 res = response(length=2, url=url)
                 res.headers["Content-Type"] = media + suffix
                 opener.open.return_value = res
                 self.assertEqual(publics.request_public(
                     opener, url, "ox0.uk", 10, "*/*", 1, live=True), b"{}")
+            for suffix in ("; charset=", "; charset", "; x=\"unterminated",
+                           "; charset =utf-8", "; x=abc, text/html; charset=utf-8"):
+                malformed = response(length=2, url=url)
+                malformed.headers["Content-Type"] = media + suffix
+                opener.open.return_value = malformed
+                with self.subTest(suffix=suffix), self.assertRaisesRegex(
+                        core.CollectionError, "invalid live Content-Type parameters"):
+                    publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1, live=True)
+                malformed.read.assert_not_called()
+            opener.open.return_value = res
             res.headers.replace_header("Content-Type", media + "; charset=windows-1252")
             self.assertEqual(publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1), b"{}")
 

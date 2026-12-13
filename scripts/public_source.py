@@ -98,6 +98,33 @@ def public_url(value, host, *, root=False):
         return None
 
 
+# Strict HTTP parameter subset: ASCII tokens and quoted strings with HTTP
+# quoted-pair escapes. Reject ambiguous/malformed syntax rather than allowing
+# an email MIME parser to hide a later browser-visible charset.
+HTTP_PARAMETER = re.compile(
+    r"""[ \t]*;[ \t]*([!#$%&'*+\-.^_\x60|~0-9A-Za-z]+)="""
+    r"""(?:([!#$%&'*+\-.^_\x60|~0-9A-Za-z]+)|"((?:[\t\x20-\x21\x23-\x5b\x5d-\x7e]|\\[\t\x20-\x7e])*)")[ \t]*"""
+)
+
+
+def live_text_charset(content_type):
+    _, separator, suffix = content_type.partition(";")
+    remaining = separator + suffix
+    offset, charsets = 0, []
+    while offset < len(remaining):
+        match = HTTP_PARAMETER.match(remaining, offset)
+        core.need(match is not None, "invalid live Content-Type parameters")
+        name, token, quoted = match.groups()
+        if name.lower() == "charset":
+            value = token if token is not None else re.sub(r"\\(.)", r"\1", quoted)
+            charsets.append(value.strip(" \t").lower())
+        offset = match.end()
+    core.need(not charsets or (len(charsets) == 1 and charsets[0] in
+              {"utf-8", "utf8", "unicode-1-1-utf-8", "unicode11utf8",
+               "unicode20utf8", "x-unicode20utf8"}),
+              "live artifact requires UTF-8 charset")
+
+
 def request_public(opener, url, host, limit, accept, timeout, *, live=False):
     """Worker-side bounded HTTP request; no redirects or credentials."""
     headers = {"User-Agent": "ox0-public-curation", "Accept": accept, "Accept-Encoding": "identity"}
@@ -118,17 +145,11 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
             if expected_type is not None:
                 media_types = response.headers.get_all("Content-Type") or []
                 core.need(len(media_types) == 1 and
-                          media_types[0].split(";", 1)[0].strip().lower() == expected_type,
+                          media_types[0].split(";", 1)[0].strip(" \t").lower() == expected_type,
                           "live artifact requires " + expected_type + " content type")
                 # Do not accept bytes which browsers would decode using a
                 # conflicting HTTP charset. The staged text is UTF-8.
-                params = response.headers.get_params(header="Content-Type", failobj=[])
-                charsets = [value for key, value in params[1:] if key.lower() == "charset"]
-                core.need(not charsets or (len(charsets) == 1 and
-                          isinstance(charsets[0], str) and charsets[0].strip().lower() in
-                          {"utf-8", "utf8", "unicode-1-1-utf-8", "unicode11utf8",
-                           "unicode20utf8", "x-unicode20utf8"}),
-                          "live artifact requires UTF-8 charset")
+                live_text_charset(media_types[0])
             return transport.read_bounded(response, limit)
     except HTTPError as exc:
         code = exc.code
