@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 
 import curation_core as core
 import curation_rank as ranking
-from public_source import FeedClient, english_title, publication_language, public_url
+from public_source import ArticleRepresentationError, FeedClient, english_title, publication_language, public_url
 from repository_source import repo_meta
 from blog_locale import collect_locales, collect_locales_bounded
 import github_source as gh
@@ -71,7 +71,7 @@ class PageMeta(HTMLParser):
             index, chunks = self.time_text
             self.time_text = None
             if tag == "time":
-                self.published[index] = "".join(chunks).strip(" \t\r\n\f")
+                self.published[index] = ("time", "".join(chunks).strip(" \t\r\n\f"))
         if self.foreign_contexts:
             if tag in {"p", "br"} or (tag in self.html_positions and
                                       tag not in self.foreign_counts):
@@ -170,11 +170,11 @@ class PageMeta(HTMLParser):
         properties = re.split(r"[ \t\r\n\f]+", data.get("itemprop") or "")
         if tag == "meta" and (data.get("property") in {"article:published_time", "datePublished"} or
                               any(prop in {"article:published_time", "datePublished"} for prop in properties)):
-            self.published.append(data.get("content"))
+            self.published.append(("meta", data.get("content")))
         if tag == "time" and "datePublished" in properties:
             if "datetime" not in data:
                 self.time_text = (len(self.published), [])
-            self.published.append(data.get("datetime"))
+            self.published.append(("time", data.get("datetime")))
 
 
 def decode_public_text(data, encoding):
@@ -199,6 +199,11 @@ def parse_public_xml(data, limit):
     return ET.fromstring(text, parser=ET.XMLParser(target=NoDTDTreeBuilder()))
 
 
+def scalar_rss_field(item, name):
+    fields = item.findall(name)
+    return fields[0].text if len(fields) == 1 and len(fields[0]) == 0 else None
+
+
 def parse_feed(data, source, cfg, now):
     root = parse_public_xml(data, cfg["max_feed_bytes"])
     channels = root.findall("channel")
@@ -207,17 +212,13 @@ def parse_feed(data, source, cfg, now):
     core.need(len(items) <= cfg["max_items_per_feed"], "feed item cap")
     result, seen = [], {}
     for item in items:
-        title = english_title(item.findtext("title"), cfg["max_title_chars"])
-        link = public_url((item.findtext("link") or "").strip(), source["host"])
+        title = english_title(scalar_rss_field(item, "title"), cfg["max_title_chars"])
+        link = public_url((scalar_rss_field(item, "link") or "").strip(), source["host"])
         if not title or not link:
             continue
         try:
-            dates = item.findall("pubDate")
-            # An RSS item has at most one scalar publisher date. Never
-            # choose one of several claims or parse a nested fragment.
-            core.need(len(dates) == 1 and len(dates[0]) == 0,
-                      "ambiguous RSS date")
-            raw_date = dates[0].text or ""
+            # A missing or ambiguous date cannot supply publisher evidence.
+            raw_date = scalar_rss_field(item, "pubDate") or ""
             # Bind clock and timezone to the same RFC-style date prefix.
             # A trailing comment cannot supply a different clock or timezone.
             match = re.fullmatch(
@@ -282,29 +283,43 @@ def date_authority_allowed(source):
             (source["host"] == "blog.ox0.uk" and authority == "feed"))
 
 
-# HTML global date/time syntax: explicit calendar date, clock and zone.
-# Check components before fromisoformat can normalize an invalid offset.
+# HTML time requires offset minutes; ISO 8601 metadata may omit them.
+# Only admit instants representable exactly by datetime (microseconds).
 PAGE_DATE = re.compile(
-    r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}"
-    r"(?::[0-9]{2}(?:\.[0-9]+)?)?"
-    r"(?:Z|[+-](?P<hours>[0-9]{2}):?(?P<minutes>[0-9]{2}))"
+    r"(?P<clock>[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}"
+    r"(?::[0-9]{2}(?:\.(?P<fraction>[0-9]+))?)?)"
+    r"(?:Z|(?P<sign>[+-])(?P<hours>[0-9]{2})(?::?(?P<minutes>[0-9]{2}))?)"
 )
 
 
-def page_date(value):
+def page_date(kind, value):
     match = PAGE_DATE.fullmatch(value) if isinstance(value, str) else None
-    core.need(match is not None, "invalid page publication date")
+    core.need(match is not None and kind in {"meta", "time"},
+              "invalid page publication date")
+    fraction = match["fraction"] or ""
+    core.need(not fraction[6:].strip("0"), "unsupported page date precision")
+    zone = "+00:00"
     if match["hours"] is not None:
-        core.need(int(match["hours"]) < 24 and int(match["minutes"]) < 60,
+        minutes = match["minutes"]
+        core.need(minutes is not None or kind == "meta", "invalid page publication timezone")
+        minutes = minutes or "00"
+        core.need(int(match["hours"]) < 24 and int(minutes) < 60,
                   "invalid page publication timezone")
-    return core.utc(value)
+        zone = match["sign"] + match["hours"] + ":" + minutes
+    clock = match["clock"]
+    if len(fraction) > 6:
+        clock = clock[:-(len(fraction) - 6)]
+    return core.utc(clock + zone)
 
 
 def verify_publication(client, row, source, cfg, now, sitemap=None):
     core.need(date_authority_allowed(source), "invalid publication date authority")
     meta = PageMeta()
-    text = decode_public_text(client.get(row["url"], source["host"],
-                                         cfg["max_page_bytes"], "text/html"), "utf-8")
+    try:
+        data = client.get(row["url"], source["host"], cfg["max_page_bytes"], "text/html")
+    except ArticleRepresentationError:
+        return None, "invalid_article_representation"
+    text = decode_public_text(data, "utf-8")
     # Marked sections are context-dependent in HTML5 and not handled
     # consistently by HTMLParser across versions. Reject unsupported syntax
     # before tokenization, even in otherwise inert markup.
@@ -334,7 +349,7 @@ def verify_publication(client, row, source, cfg, now, sitemap=None):
     else:
         return None, "canonical_not_confirmed"
     try:
-        dates = {page_date(value) for value in meta.published}
+        dates = {page_date(kind, value) for kind, value in meta.published}
     except core.CollectionError:
         return None, "invalid_publication_date"
     if len(dates) > 1:

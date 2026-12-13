@@ -107,22 +107,34 @@ HTTP_PARAMETER = re.compile(
 )
 
 
-def live_text_charset(content_type):
+class ArticleRepresentationError(core.CollectionError):
+    """A returned article representation is definitively ineligible."""
+
+
+def require_representation(condition, message, *, live):
+    if not condition:
+        error = core.CollectionError if live else ArticleRepresentationError
+        raise error(message)
+
+
+def live_text_charset(content_type, *, live=True):
     _, separator, suffix = content_type.partition(";")
     remaining = separator + suffix
     offset, charsets = 0, []
     while offset < len(remaining):
         match = HTTP_PARAMETER.match(remaining, offset)
-        core.need(match is not None, "invalid live Content-Type parameters")
+        require_representation(match is not None, "invalid " + ("live" if live else "public article") +
+                               " Content-Type parameters", live=live)
         name, token, quoted = match.groups()
         if name.lower() == "charset":
             value = token if token is not None else re.sub(r"\\(.)", r"\1", quoted)
             charsets.append(value.strip(" \t").lower())
         offset = match.end()
-    core.need(not charsets or (len(charsets) == 1 and charsets[0] in
-              {"utf-8", "utf8", "unicode-1-1-utf-8", "unicode11utf8",
-               "unicode20utf8", "x-unicode20utf8"}),
-              "live artifact requires UTF-8 charset")
+    require_representation(not charsets or (len(charsets) == 1 and charsets[0] in
+                           {"utf-8", "utf8", "unicode-1-1-utf-8", "unicode11utf8",
+                            "unicode20utf8", "x-unicode20utf8"}),
+                           ("live artifact" if live else "public article") +
+                           " requires UTF-8 charset", live=live)
 
 
 def request_public(opener, url, host, limit, accept, timeout, *, live=False):
@@ -149,19 +161,21 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
                 expected_type = "text/html"
             if expected_type is not None:
                 media_types = response.headers.get_all("Content-Type") or []
-                core.need(len(media_types) == 1 and
-                          media_types[0].split(";", 1)[0].strip(" \t").lower() == expected_type,
-                          ("live artifact" if live else "public article") +
-                          " requires " + expected_type + " content type")
+                require_representation(
+                    len(media_types) == 1 and
+                    media_types[0].split(";", 1)[0].strip(" \t").lower() == expected_type,
+                    ("live artifact" if live else "public article") +
+                    " requires " + expected_type + " content type", live=live)
                 # Do not accept bytes which browsers would decode using a
-                # conflicting HTTP charset. The staged text is UTF-8.
-                live_text_charset(media_types[0])
+                # conflicting HTTP charset. Both text contracts require UTF-8.
+                live_text_charset(media_types[0], live=live)
                 if expected_type == "text/html":
                     dispositions = response.headers.get_all("Content-Disposition") or []
-                    core.need(not dispositions or (len(dispositions) == 1 and
-                              dispositions[0].split(";", 1)[0].strip().lower() == "inline"),
-                              ("live homepage" if live else "public article") +
-                              " requires inline content disposition")
+                    require_representation(
+                        not dispositions or (len(dispositions) == 1 and
+                        dispositions[0].split(";", 1)[0].strip().lower() == "inline"),
+                        ("live homepage" if live else "public article") +
+                        " requires inline content disposition", live=live)
             return transport.read_bounded(response, limit)
     except HTTPError as exc:
         code = exc.code
@@ -180,8 +194,9 @@ def run_public_worker(command, timeout, limit):
         raise core.CollectionError("public source deadline exceeded") from None
     except OSError:
         raise core.CollectionError("public source worker unavailable") from None
-    if result.returncode == 2:
-        raise core.CollectionError(result.stderr.decode("utf-8", errors="replace")[:512])
+    if result.returncode in (2, 3):
+        error = ArticleRepresentationError if result.returncode == 3 else core.CollectionError
+        raise error(result.stderr.decode("utf-8", errors="replace")[:512])
     core.need(result.returncode == 0, "public source worker failed")
     core.need(len(result.stdout) <= limit, "response too large")
     return result.stdout
@@ -220,5 +235,5 @@ if __name__ == "__main__":
                               int(limit), accept, float(timeout), live=bool(mode))
     except core.CollectionError as exc:
         sys.stderr.buffer.write(str(exc).encode("utf-8"))
-        raise SystemExit(2) from None
+        raise SystemExit(3 if isinstance(exc, ArticleRepresentationError) else 2) from None
     sys.stdout.buffer.write(data)

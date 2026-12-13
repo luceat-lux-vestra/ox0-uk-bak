@@ -278,7 +278,13 @@ published=null, date_source=feed_order_only and omit display publication date.
 Do not label such a timestamp as a verified modification date either. The feed-only
 publication-date authority is rejected for both Quartz origins. An explicit malformed,
 empty or conflicting page publication date rejects that article, not the entire
-origin, and cannot fall back to RSS. Unsupported HTML comment delimiters are
+origin, and cannot fall back to RSS. RSS title/link must each be a single scalar;
+ambiguous RSS dates cannot supply evidence. Article responses must be inline
+HTML with compatible UTF-8 declarations; a representation rejection excludes
+only that article, while transport failures still invalidate origin completeness.
+Page timestamps must be exactly representable at microsecond precision; metadata
+allows ISO 8601 hour-only offsets, HTML time elements require offset minutes.
+Unsupported HTML comment delimiters are
 rejected conservatively rather than inferring canonical absence. Ghost
 publisher RSS pubDate is allowed for verified English Blog pages. Blog's public
 Article manifest locale/slug map is collected at a pinned public revision,

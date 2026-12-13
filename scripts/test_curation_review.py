@@ -113,7 +113,7 @@ class TransportTest(unittest.TestCase):
                 if disposition:
                     res.headers["Content-Disposition"] = disposition
                 opener.open.return_value = res
-                with self.assertRaises(core.CollectionError):
+                with self.assertRaisesRegex(publics.ArticleRepresentationError, "public article"):
                     publics.request_public(opener, url, "ek.ox0.uk", 10, "text/html", 1)
                 res.read.assert_not_called()
         for media in ("text/html", "Text/HTML; charset=utf-8"):
@@ -126,6 +126,16 @@ class TransportTest(unittest.TestCase):
             res.headers["Content-Type"] = "text/plain"
             opener.open.return_value = res
             self.assertEqual(publics.request_public(opener, url, "ek.ox0.uk", 10, accept, 1), b"{}")
+
+    def test_article_worker_preserves_rejection_type(self):
+        import subprocess
+        for code, error in ((2, core.CollectionError), (3, publics.ArticleRepresentationError)):
+            with self.subTest(code=code), patch.object(
+                    publics.subprocess, "run", return_value=subprocess.CompletedProcess(
+                        [], code, b"", b"public article rejected")):
+                with self.assertRaisesRegex(error, "public article rejected") as raised:
+                    publics.run_public_worker([], 1, 10)
+                self.assertIs(type(raised.exception), error)
 
     def test_live_homepage_requires_html_media_type(self):
         url = vs.CANONICAL

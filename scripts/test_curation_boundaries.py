@@ -161,7 +161,7 @@ class BoundaryTest(unittest.TestCase):
         parser.feed('<meta property="og:type" itemprop="datePublished dateCreated" content="2026-12-09">'
                     '<time itemprop="dateCreated datePublished" datetime="invalid"></time>'
                     '<time itemprop="DatePublished" datetime="ignored"></time>')
-        self.assertEqual(parser.published, ["2026-12-09", "invalid"])
+        self.assertEqual(parser.published, [("meta", "2026-12-09"), ("time", "invalid")])
 
     def test_boolean_ranking_policy_rejected(self):
         with tempfile.TemporaryDirectory() as root:

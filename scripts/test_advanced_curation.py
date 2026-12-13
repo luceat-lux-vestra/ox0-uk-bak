@@ -172,18 +172,85 @@ class PublicationTest(unittest.TestCase):
                                ("+0100", "09:00:00"), ("-01:30", "11:30:00")):
             for field in ("meta", "time"):
                 with self.subTest(zone=zone, field=field):
+                    expected_clock = "09:00:00" if zone == "+01" and field == "meta" else expected
                     html = self.html(canonical=url, date=prefix + zone)
                     if field == "time":
                         html = self.html(canonical=url, date=None).replace(
                             "</html>", f'<body><time itemprop="datePublished" datetime="{prefix + zone}"></time></body></html>')
                     result, reason = publications.verify_publication(
                         Client(html), row, self.blog, self.cfg, NOW)
-                    if expected is None:
+                    if expected_clock is None:
                         self.assertIsNone(result)
                         self.assertEqual(reason, "invalid_publication_date")
                     else:
                         self.assertIsNone(reason)
-                        self.assertEqual(result["published"], "2026-12-09T" + expected + "+00:00")
+                        self.assertEqual(result["published"], "2026-12-09T" + expected_clock + "+00:00")
+
+    def test_page_date_fraction_must_be_exact_and_equivalent_offsets_agree(self):
+        for fraction, expected in ((".1234561", None), (".1234569", None),
+                                   (".1234560", ".123456"), (".123456", ".123456"),
+                                   (".123", ".123000")):
+            with self.subTest(fraction=fraction):
+                html = self.html(date="2026-12-09T10:00:00" + fraction + "Z")
+                result, reason = publications.verify_publication(
+                    Client(html), self.row, self.source, self.cfg, NOW)
+                if expected is None:
+                    self.assertIsNone(result)
+                    self.assertEqual(reason, "invalid_publication_date")
+                else:
+                    self.assertIsNone(reason)
+                    self.assertEqual(result["published"], "2026-12-09T10:00:00" + expected + "+00:00")
+        for second, expected in (("2026-12-09T11:00:00.1234560+01", None),
+                                 ("2026-12-09T11:00:00.1234569+01", "invalid_publication_date"),
+                                 ("2026-12-09T11:00:00.123455+01", "conflicting_publication_date")):
+            html = self.html(date="2026-12-09T10:00:00.123456Z").replace(
+                "</head>", f'<meta property="article:published_time" content="{second}"></head>')
+            result, reason = publications.verify_publication(
+                Client(html), self.row, self.source, self.cfg, NOW)
+            self.assertEqual(reason, expected)
+            self.assertEqual(result is not None, expected is None)
+
+    def test_feed_requires_scalar_title_and_link(self):
+        for title, link in (("<title>A</title><title>B</title>", f"<link>{self.url}</link>"),
+                            ("<title>A<b>B</b></title>", f"<link>{self.url}</link>"),
+                            ("<title>A</title>", f"<link>{self.url}</link><link>{self.url}-two</link>"),
+                            ("<title>A</title>", f"<link>{self.url}<x/></link>"),
+                            ("", f"<link>{self.url}</link>"), ("<title>A</title>", "")):
+            with self.subTest(title=title, link=link):
+                xml = (f"<rss><channel><item>{title}{link}</item>"
+                       f"<item><title>Valid</title><link>{self.url}-ok</link></item>"
+                       "</channel></rss>").encode()
+                row, = publications.parse_feed(xml, self.source, self.cfg, NOW)
+                self.assertEqual(row["url"], self.url + "-ok")
+                self.assertEqual(row["title"], "Valid")
+
+    def test_article_representation_failure_does_not_hide_healthy_feed(self):
+        good, bad = self.url, self.url + "-bad"
+        self.cfg["sources"] = [self.source]
+        feed = ("<rss><channel>" + "".join(
+            f"<item><title>Public article</title><link>{url}</link></item>"
+            for url in (bad, good)) + "</channel></rss>").encode()
+        html = self.html()
+        source = self.source
+
+        class Source:
+            def __init__(self, error):
+                self.error = error
+
+            def get(self, url, host, limit, accept):
+                if url == "https://" + host + source["path"]:
+                    return feed
+                if url == bad:
+                    raise self.error
+                return html.encode()
+
+        rows, report = publications.collect_latest(
+            Source(publics.ArticleRepresentationError("not HTML")), self.p, NOW)
+        self.assertEqual([row["url"] for row in rows], [good])
+        self.assertEqual(report[source["name"]]["status"], "complete")
+        self.assertEqual(report[source["name"]]["rejections"], {"invalid_article_representation": 1})
+        with self.assertRaisesRegex(core.CollectionError, "transport unavailable"):
+            publications.collect_latest(Source(core.CollectionError("transport unavailable")), self.p, NOW)
 
     def test_feed_deduplicates_identical_rows_but_rejects_conflicts(self):
         item = f"<item><title>Concurrency</title><link>{self.url}</link></item>"
