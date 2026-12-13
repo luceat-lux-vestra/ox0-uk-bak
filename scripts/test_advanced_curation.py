@@ -92,6 +92,25 @@ class PublicationTest(unittest.TestCase):
                 row, = publications.parse_feed(xml, self.source, self.cfg, NOW)
                 self.assertEqual(row["feed_date"], "2026-12-09T" + expected + "+00:00" if expected else None)
 
+    def test_rss_year_width_and_century_are_validated(self):
+        for year, expected in (("26", "2026"), ("2026", "2026"),
+                               ("49", "2049"), ("50", "1950"), ("68", "1968"),
+                               ("99", "1999"), ("026", None), ("0026", None),
+                               ("0000", None), ("20260", None)):
+            with self.subTest(year=year):
+                url = "https://blog.ox0.uk/real-english/"
+                xml = (f"<rss><channel><item><title>Concurrency</title><link>{url}</link>"
+                       f"<pubDate>09 Dec {year} 10:00:00 GMT</pubDate></item></channel></rss>").encode()
+                row, = publications.parse_feed(xml, self.blog, self.cfg, NOW)
+                self.assertEqual(row["feed_date"],
+                                 expected + "-12-09T10:00:00+00:00" if expected else None)
+                if year == "26":
+                    result, reason = publications.verify_publication(
+                        Client(self.html(canonical=url, date=None)), row, self.blog, self.cfg, NOW)
+                    self.assertIsNone(reason)
+                    self.assertEqual(result["date_source"], "publisher_rss_pubdate")
+                    self.assertEqual(result["published"], row["feed_date"])
+
     def test_rss_date_comment_cannot_supply_a_different_timezone(self):
         for stamp, expected in (("10.00.00 +0060 (11:00 GMT )", None),
                                 ("10:00:00 +0060 (11:00 GMT)", None),

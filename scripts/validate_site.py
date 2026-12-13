@@ -47,6 +47,10 @@ def public_display_allowed(value):
 DISPLAY_ATTRIBUTES = frozenset({"alt", "title", "aria-label", "aria-description",
                                 "aria-valuetext", "aria-roledescription",
                                 "placeholder", "label", "value", "summary"})
+SOCIAL_DISPLAY_METADATA = frozenset({"og:title", "og:description", "og:site_name",
+                                     "og:image:alt", "twitter:title",
+                                     "twitter:description", "twitter:image:alt"})
+DISPLAY_META_NAMES = SOCIAL_DISPLAY_METADATA | {"description", "author", "keywords", "application-name"}
 
 
 def navigation_allowed(value):
@@ -83,8 +87,8 @@ class Site(HTMLParser):
                 # values share the public character contract, including ARIA.
                 require(public_characters_allowed(value), f"invalid public attribute characters: {key}")
                 display = key in DISPLAY_ATTRIBUTES or (key == "content" and tag == "meta" and
-                    ((attrs.get("name") or "").lower() in {"description", "author", "keywords", "application-name", "twitter:title", "twitter:description", "twitter:image:alt"} or
-                     (attrs.get("property") or "").lower() in {"og:title", "og:description", "og:site_name", "og:image:alt", "twitter:title", "twitter:description"}))
+                    ((attrs.get("name") or "").lower() in DISPLAY_META_NAMES or
+                     (attrs.get("property") or "").lower() in SOCIAL_DISPLAY_METADATA))
                 if display:
                     require(public_display_allowed(value), f"invalid public attribute characters: {key}")
         require(tag not in {"script", "iframe", "object", "embed"},

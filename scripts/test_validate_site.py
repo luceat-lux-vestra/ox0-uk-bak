@@ -110,9 +110,20 @@ class SiteValidationTest(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "invalid public attribute characters"):
                 site.validate()
 
-    def test_twitter_image_alt_latin_allowed(self):
-        self.insert_html('<meta name="twitter:image:alt" content="Team photo">')
-        site.validate()
+    def test_social_display_metadata_is_consistent_across_attributes(self):
+        original = self.html.read_text(encoding="utf-8")
+        for attr in ("name", "property"):
+            for field in ("twitter:image:alt", "Twitter:Image:Alt", "twitter:title",
+                          "twitter:description", "og:image:alt", "og:site_name"):
+                with self.subTest(attr=attr, field=field):
+                    self.html.write_text(original, encoding="utf-8")
+                    self.insert_html(f'<meta {attr}="{field}" content="&#x4E2D;">')
+                    with self.assertRaisesRegex(SystemExit, "invalid public attribute characters"):
+                        site.validate()
+                    self.html.write_text(original, encoding="utf-8")
+                    self.insert_html(f'<meta {attr}="{field}" content="Team photo">')
+                    self.insert_html(f'<meta {attr}="twitter:image" content="https://example.org/&#x4E2D;">')
+                    site.validate()
 
     def test_open_graph_display_metadata_not_structural_urls(self):
         original = self.html.read_text(encoding="utf-8")

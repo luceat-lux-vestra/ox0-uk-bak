@@ -216,13 +216,13 @@ def parse_feed(data, source, cfg, now):
             # Bind clock and timezone to the same RFC-style date prefix.
             # A trailing comment cannot supply a different clock or timezone.
             match = re.fullmatch(
-                r"[ \t\r\n]*((?:[A-Za-z]{3},[ \t]+)?[0-9]{1,2}[ \t]+"
-                r"[A-Za-z]{3}[ \t]+[0-9]{4}[ \t]+"
-                r"[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?[ \t]+)"
-                r"([+-][0-9]{4}|[A-Za-z]+)(?:[ \t]+\([^()\r\n]*\))?[ \t\r\n]*",
+                r"[ \t\r\n]*(?P<prefix>(?:[A-Za-z]{3},[ \t]+)?[0-9]{1,2}[ \t]+"
+                r"[A-Za-z]{3}[ \t]+)(?P<year>[0-9]{4}|[0-9]{2})"
+                r"(?P<clock>[ \t]+[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?[ \t]+)"
+                r"(?P<zone>[+-][0-9]{4}|[A-Za-z]+)(?:[ \t]+\([^()\r\n]*\))?[ \t\r\n]*",
                 raw_date)
             core.need(match is not None, "invalid RSS date or timezone")
-            offset = match.group(2)
+            offset = match["zone"]
             if offset[0] in "+-0123456789":
                 core.need(re.fullmatch(r"[+-][0-9]{4}", offset) is not None and
                           int(offset[1:3]) < 24 and int(offset[3:]) < 60,
@@ -230,7 +230,16 @@ def parse_feed(data, source, cfg, now):
             else:
                 core.need(re.fullmatch(r"[A-Za-z]+", offset) is not None,
                           "invalid RSS timezone")
-            date = parsedate_to_datetime(match.group(1) + offset)
+            # RSS 2.0 permits two-digit years. Interpret them explicitly
+            # per RFC 5322 §4.3, not email.utils' different century pivot.
+            year = match["year"]
+            if len(year) == 2:
+                number = int(year)
+                year = str(number + (2000 if number < 50 else 1900))
+            date = parsedate_to_datetime(match["prefix"] + year + match["clock"] + offset)
+            # Do not let email.utils reinterpret a literal four-digit
+            # year such as 0026 as a modern publication date.
+            core.need(date.year == int(year), "invalid RSS year")
             if date.tzinfo is None and offset == "-0000":
                 date = date.replace(tzinfo=timezone.utc)
             core.need(date.tzinfo is not None, "timezone required in RSS item date")
