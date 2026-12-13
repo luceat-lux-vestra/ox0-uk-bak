@@ -251,14 +251,12 @@ class PublicationTest(unittest.TestCase):
                     self.assertEqual(result is not None, accepted)
                     self.assertEqual(reason, None if accepted else "invalid_article_representation")
 
-    def test_invalid_article_utf8_is_local_representation_rejection(self):
+    def test_invalid_article_utf8_preserves_collection_failure(self):
         class InvalidBytes:
             def get(self, *args):
                 return b"\xff"
-        result, reason = publications.verify_publication(
-            InvalidBytes(), self.row, self.source, self.cfg, NOW)
-        self.assertIsNone(result)
-        self.assertEqual(reason, "invalid_article_representation")
+        with self.assertRaisesRegex(core.CollectionError, "invalid public source encoding"):
+            publications.verify_publication(InvalidBytes(), self.row, self.source, self.cfg, NOW)
 
     def test_feed_requires_scalar_title_and_link(self):
         for title, link in (("<title>A</title><title>B</title>", f"<link>{self.url}</link>"),

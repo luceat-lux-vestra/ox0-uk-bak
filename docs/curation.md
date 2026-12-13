@@ -282,8 +282,8 @@ origin, and cannot fall back to RSS. RSS title/link must each be a single scalar
 ambiguous RSS dates cannot supply evidence. Article responses must be inline
 HTML with compatible UTF-8 declarations; explicitly incompatible parsed HTML
 charset or legacy Content-Type declarations are rejected conservatively even if
-a browser might override them via HTTP or BOM. Invalid UTF-8 bytes and other
-representation rejections exclude only that article; transport failures still
+a browser might override them via HTTP or BOM. Such representation rejections
+exclude only that article; malformed UTF-8 bytes and transport failures still
 invalidate origin completeness. Page timestamps must be exactly representable at
 microsecond precision; metadata allows ISO 8601 hour-only offsets, whereas HTML
 time elements require offset minutes and at most three fractional digits.

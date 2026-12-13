@@ -350,10 +350,7 @@ def verify_publication(client, row, source, cfg, now, sitemap=None):
         data = client.get(row["url"], source["host"], cfg["max_page_bytes"], "text/html")
     except ArticleRepresentationError:
         return None, "invalid_article_representation"
-    try:
-        text = data.decode("utf-8-sig")
-    except UnicodeError:
-        return None, "invalid_article_representation"
+    text = decode_public_text(data, "utf-8-sig")
     # Marked sections are context-dependent in HTML5 and not handled
     # consistently by HTMLParser across versions. Reject unsupported syntax
     # before tokenization, even in otherwise inert markup.
