@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 from curation_test_fixtures import publication_sources
 import advanced_curation as ac
