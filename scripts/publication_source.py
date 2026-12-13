@@ -359,7 +359,7 @@ class PageMeta(HTMLParser):
         # Check evidence selectors before using their decoded values, and
         # then only the fields actually supplying publication evidence.
         raw = self.get_starttag_text() or ""
-        if tag in relevant and ambiguous_attribute_reference(raw):
+        if tag in relevant:
             raw_attrs = raw_evidence_attributes(raw, tag, attrs)
             if raw_attrs is None:
                 self.ambiguous = True

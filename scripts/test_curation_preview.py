@@ -306,6 +306,12 @@ class SnapshotTest(unittest.TestCase):
                         cp.main()
                     build.assert_not_called()
                     self.assertFalse(output.exists())
+                for value in ("null", "[]", "42", '"text"'):
+                    previous.write_text(value, encoding="utf-8")
+                    with self.subTest(value=value), patch.object(cp, "build") as build, \
+                         self.assertRaisesRegex(core.CollectionError, "invalid previous snapshot"):
+                        cp.main()
+                    build.assert_not_called()
                 for value in ('{"schema":true}', '{"schema":1.0}'):
                     previous.write_text(value, encoding="utf-8")
                     with self.subTest(value=value), patch.object(cp, "collect") as collect, \

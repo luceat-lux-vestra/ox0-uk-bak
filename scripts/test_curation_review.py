@@ -451,14 +451,19 @@ class TransportTest(unittest.TestCase):
             self.assertFalse(pub.live_matches(self.p, files))
             opener.open.side_effect = lambda req, **kw: live_response(req, length=2)
             run.reset_mock()
+            opener.open.reset_mock()
             self.assertTrue(pub.live_matches(self.p, files))
             self.assertEqual(run.call_count, len(vs.PUBLIC))
             self.assertEqual({call.args[0][2] for call in run.call_args_list},
                              {vs.CANONICAL + ("" if name == "index.html" else name) for name in vs.PUBLIC})
-            request = opener.open.call_args.args[0]
-            self.assertEqual(request.get_header("Cache-control"), "no-cache")
-            self.assertEqual(request.get_header("Accept-encoding"), "identity")
-            self.assertEqual(request.get_header("User-agent"), "ox0-public-verification")
+            self.assertEqual(opener.open.call_count, len(vs.PUBLIC))
+            self.assertEqual({call.args[0].full_url for call in opener.open.call_args_list},
+                             {vs.CANONICAL + ("" if name == "index.html" else name) for name in vs.PUBLIC})
+            for call in opener.open.call_args_list:
+                request = call.args[0]
+                self.assertEqual(request.get_header("Cache-control"), "no-cache")
+                self.assertEqual(request.get_header("Accept-encoding"), "identity")
+                self.assertEqual(request.get_header("User-agent"), "ox0-public-verification")
 
     def test_live_matches_hard_deadline(self):
         self.p["collection"]["timeout_seconds"] = 1

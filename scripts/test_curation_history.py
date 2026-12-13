@@ -53,9 +53,12 @@ class HistoryTest(unittest.TestCase):
         api = FakeSearch({QUERY: gh.SearchCapacityError(3),
                           self.left: gh.SearchCapacityError(2),
                           QUERY + " created:<2008-01-02": rows[:1],
-                          QUERY + " created:>=2008-01-02 created:<2008-01-03": rows[1:2],
+                          QUERY + " created:2008-01-02..2008-01-02": rows[1:2],
                           self.right: rows[2:]})
         self.assertEqual(gh.search_history(api, QUERY, NOW, self.p), rows)
+        self.assertEqual(api.calls, [QUERY, self.left, QUERY + " created:<2008-01-02",
+                                     QUERY + " created:2008-01-02..2008-01-02", self.right])
+        self.assertTrue(all(call.count(" created:") <= 1 for call in api.calls))
 
     def test_parent_child_count_mismatch_fails(self):
         api = FakeSearch({QUERY: gh.SearchCapacityError(3),

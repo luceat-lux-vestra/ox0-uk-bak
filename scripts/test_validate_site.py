@@ -55,7 +55,7 @@ class SiteValidationTest(unittest.TestCase):
             site.validate()
 
     def test_decoded_display_attributes(self):
-        for fragment in ('<input type="button" value="&#44032;">',
+        for fragment in ('<input type="button" value="&#x4E2D;">',
                          '<span aria-label="&#44032;">English</span>'):
             with self.subTest(fragment=fragment):
                 original = self.html.read_text(encoding="utf-8")
@@ -63,6 +63,27 @@ class SiteValidationTest(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "invalid public attribute characters"):
                     site.validate()
                 self.html.write_text(original, encoding="utf-8")
+
+    def test_display_value_depends_on_input_type(self):
+        original = self.html.read_text(encoding="utf-8")
+        for fragment in ('<button type="submit" name="topic" value="&#x4E2D;">Choose topic</button>',
+                         '<input type="hidden" value="&#x4E2D;">',
+                         '<input type="checkbox" value="&#x4E2D;">',
+                         '<option value="&#x4E2D;">English</option>'):
+            with self.subTest(fragment=fragment):
+                self.html.write_text(original, encoding="utf-8")
+                self.insert_html(fragment)
+                site.validate()
+        for kind in ("submit", "reset", "text", "search", "unknown"):
+            with self.subTest(kind=kind):
+                self.html.write_text(original, encoding="utf-8")
+                self.insert_html('<input type="' + kind + '" value="&#x4E2D;">')
+                with self.assertRaisesRegex(SystemExit, "invalid public attribute characters"):
+                    site.validate()
+        self.html.write_text(original, encoding="utf-8")
+        self.insert_html('<button value="&#44032;">English</button>')
+        with self.assertRaisesRegex(SystemExit, "invalid public attribute characters"):
+            site.validate()
 
     def test_human_readable_aria_attributes(self):
         original = self.html.read_text(encoding="utf-8")
@@ -155,7 +176,8 @@ class SiteValidationTest(unittest.TestCase):
     def test_sitemap_requires_one_entry(self):
         path = self.root / "sitemap.xml"
         original = path.read_text(encoding="utf-8")
-        for extra in ("<url/>", "<url><lastmod>2026-12-10</lastmod></url>"):
+        for extra in ("<url/>", "<url><lastmod>2026-12-10</lastmod></url>",
+                      "<loc>https://other.example/</loc>"):
             with self.subTest(extra=extra):
                 path.write_text(original.replace("</urlset>", extra + "</urlset>"), encoding="utf-8")
                 with self.assertRaisesRegex(SystemExit, "sitemap mismatch"):

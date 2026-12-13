@@ -266,8 +266,14 @@ def search_history(api, query, now, policy):
         nonlocal remaining
         need(remaining > 0, "historical search partition budget exhausted")
         remaining -= 1
-        filters = (" created:>=" + lower.isoformat() if lower else "")
-        filters += (" created:<" + upper.isoformat() if upper else "")
+        if lower is not None and upper is not None:
+            filters = " created:" + lower.isoformat() + ".." + (upper - timedelta(days=1)).isoformat()
+        elif lower is not None:
+            filters = " created:>=" + lower.isoformat()
+        elif upper is not None:
+            filters = " created:<" + upper.isoformat()
+        else:
+            filters = ""
         try:
             rows = api.search(query + filters)
         except SearchCapacityError as exc:

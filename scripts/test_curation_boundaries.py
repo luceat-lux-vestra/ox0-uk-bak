@@ -17,9 +17,8 @@ import public_source as publics
 import curation_preview as cp
 import curation_core as core
 import github_source as gh
-import curation_rank as ranking
 import focus_curation as fc
-import marketplace as mp
+import portfolio_source as portfolio
 from test_advanced_curation import FixAPI, NOW, PAST
 from test_curation_preview import fixture, snapshot_test_policy
 import test_curation_remediation as fixtures
@@ -120,11 +119,12 @@ class BoundaryTest(unittest.TestCase):
 
     def test_inert_text_metadata_not_document_evidence(self):
         link = '<link rel="canonical" href="https://blog.ox0.uk/test/">'
+        inert = '<link rel="canonical" href="https://blog.ox0.uk/inert/">'
         for tag in ("noscript", "title", "textarea", "xmp", "iframe", "noembed", "noframes"):
             for suffix in ("", "/"):
                 with self.subTest(tag=tag, suffix=suffix):
                     parser = publications.PageMeta()
-                    parser.feed('<html lang="en"><head><' + tag + suffix + '>' + link +
+                    parser.feed('<html lang="en"><head><' + tag + suffix + '>' + inert +
                                 '</' + tag + '>' + link + '</head></html>')
                     parser.close()
                     self.assertEqual(parser.canonicals, ["https://blog.ox0.uk/test/"])
@@ -213,21 +213,41 @@ class BoundaryTest(unittest.TestCase):
             self.assertEqual(result is not None, accepted)
 
     def test_marketplace_absence_preserves_other_evidence(self):
-        self.p["advanced"]["portfolio"]["marketplace"]["max_bytes"] = 4096
         calls = []
         class Client:
             def get(self, url, host, limit, accept):
                 calls.append(url)
                 data = [dict(fixtures.MarketplaceTest.UPDATE, channel="eap")] if "/updates?" in url else fixtures.MarketplaceTest.META
                 return json.dumps(data).encode()
-        self.assertIsNone(mp.collect_marketplace(Client(), self.p, fixtures.MarketplaceTest.ID, 123, NOW))
+        p = snapshot_test_policy()
+        p["advanced"]["portfolio"].update(slots=1, min_score=6,
+                                          weights={"documented": 2, "stable_release": 4, "adoption": 1})
+        p["advanced"]["portfolio"]["marketplace"]["max_bytes"] = 4096
+        row = p["projects"][0]
+        row.update(marketplace_xml_id=fixtures.MarketplaceTest.ID, marketplace_id=123)
+        p["projects"][1]["featured"] = False
+        repo = p["owner"] + "/" + row["name"]
+        class API:
+            def get(self, path):
+                if path == "/repos/" + repo + "/readme":
+                    return {"size": 1}
+                if path == "/repos/" + repo:
+                    return {"id": row["id"], "full_name": repo, "private": False,
+                            "visibility": "public", "fork": False, "archived": False,
+                            "stargazers_count": 0}
+                raise AssertionError(path)
+
+            def pages(self, path):
+                if path == "/repos/" + repo + "/releases":
+                    return [{"id": 1, "draft": False, "prerelease": False,
+                             "published_at": PAST, "tag_name": "v1"}]
+                raise AssertionError(path)
+        selected = portfolio.collect_featured(API(), p, NOW, marketplace_client=Client())
+        self.assertEqual([x["id"] for x in selected], [row["id"]])
+        self.assertEqual(cp.featured_cards(p, selected)[0]["channels"], ["GitHub Release"])
+        self.assertIsNone(selected[0]["marketplace"])
         self.assertEqual(len(calls), 3)
         self.assertEqual(calls[0], calls[-1])
-        self.p["advanced"]["portfolio"].update(slots=2, min_score=6,
-                                               weights={"documented": 2, "stable_release": 4, "adoption": 1})
-        rows = [{"id": 1, "documented": True, "stable_release": True, "stars": 0, "marketplace": None},
-                {"id": 2, "documented": True, "stable_release": True, "stars": 0, "marketplace": None}]
-        self.assertEqual([x["id"] for x in ranking.featured_rank(self.p, rows)], [1, 2])
 
     def test_preview_validates_staged_robots_and_sitemap_before_rename(self):
         self.p = snapshot_test_policy()

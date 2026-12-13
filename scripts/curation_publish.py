@@ -124,10 +124,11 @@ def revalidate_prior(p, api, client, state, now, *, started=None, publication_de
         if any(row not in current for row in sections["featured"]):
             return False
     # Empty prior Latest is not evidence that origins are healthy.
-    if publication_deadline is None:
-        rows, _ = publications.collect_latest(client, p, now, api)
-    else:
-        rows, _ = publications.collect_latest(client, p, now, api, deadline=publication_deadline)
+    def validate_origin(rows):
+        cp.validate_latest_origin(p, rows, now)
+
+    rows, _ = publications.collect_latest(client, p, now, api, validate=validate_origin,
+                                          deadline=publication_deadline)
     current = cp.latest_cards(p, rows)
     if any(row not in current for row in sections["latest"]):
         return False

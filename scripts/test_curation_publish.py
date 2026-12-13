@@ -382,7 +382,10 @@ class PublicationTest(unittest.TestCase):
         with patch.object(pub, "live_matches", return_value=True), \
              patch.object(publications, "collect_latest", return_value=([], {})) as collect:
             self.assertTrue(pub.revalidate_prior(self.p, None, None, state, NOW))
-            collect.assert_called_once_with(None, self.p, NOW, None)
+            collect.assert_called_once()
+            self.assertEqual(collect.call_args.args, (None, self.p, NOW, None))
+            self.assertIsNone(collect.call_args.kwargs["deadline"])
+            self.assertTrue(callable(collect.call_args.kwargs["validate"]))
         with patch.object(pub, "live_matches", return_value=False), \
              patch.object(cp, "build", side_effect=core.CollectionError("outage")), \
              patch.object(publications, "collect_latest", side_effect=core.CollectionError("origin outage")) as collect:
@@ -391,6 +394,36 @@ class PublicationTest(unittest.TestCase):
                 result = pub.refresh(self.p, None, None, NOW, self.root / "retry-empty", self.state)
             self.assertEqual(result["mode"], "safe_shell")
             collect.assert_called_once()
+
+    def test_retention_checks_origin_projection_within_shared_deadline(self):
+        for section in cp.SECTIONS:
+            self.s["sections"][section] = []
+        self.s["selection"]["selected"] = []
+        self.s["content_sha256"] = cp.digest(self.s["sections"])
+        self.fresh(False)
+        state = pub.load_state(self.p, self.state, NOW)
+        for mode in ("valid", "invalid", "late"):
+            clock = [100.0]
+            def collect(budget, source, *args):
+                return [], {"status": "complete"}
+            def validate(p, rows, now):
+                if mode == "invalid":
+                    raise core.CollectionError("invalid origin projection")
+                if mode == "late":
+                    clock[0] = 105.0
+            with self.subTest(mode=mode), patch.object(pub.time, "monotonic", side_effect=lambda: clock[0]), \
+                 patch.object(pub, "live_matches", return_value=True), \
+                 patch.object(publications, "collect_publication_source", side_effect=collect), \
+                 patch.object(cp, "validate_latest_origin", side_effect=validate) as check:
+                if mode == "valid":
+                    self.assertTrue(pub.revalidate_prior(self.p, None, None, state, NOW,
+                                                         started=100, publication_deadline=105))
+                    self.assertEqual(check.call_count, len(self.p["advanced"]["publications"]["sources"]))
+                else:
+                    with self.assertRaises(core.CollectionError):
+                        pub.revalidate_prior(self.p, None, None, state, NOW,
+                                             started=100, publication_deadline=105)
+                    check.assert_called_once()
 
     def test_retention_rechecks_focus_and_featured_after_other_collectors(self):
         sections = self.s["sections"]
@@ -412,7 +445,8 @@ class PublicationTest(unittest.TestCase):
                 def metadata(api, p, row):
                     phase.append(("metadata", row["id"]))
                     return (not ("latest" in phase and row["id"] == revoked), "main")
-                def latest(*args, deadline=None):
+                def latest(*args, deadline=None, validate=None):
+                    self.assertTrue(callable(validate))
                     deadlines.append(deadline)
                     phase.append("latest")
                     return [], {}

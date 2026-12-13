@@ -317,7 +317,8 @@ class CollectorFixture:
                     "archived": self.archived, "fork": False, "default_branch": "main"}
         if path == "/repos/example/alpha/pulls/7":
             return {"id": 999, "number": 7, "user": {"login": "bot" if self.wrong_pr else "example"},
-                    "base": {"repo": {"id": 101}, "ref": "main"},
+                    "base": {"repo": {"id": 101}, "ref": "main", "sha": "a" * 40},
+                    "head": {"ref": "feature", "sha": "b" * 40},
                     "state": "open" if self.open_only else "closed",
                     "draft": self.draft, "merged": not self.open_only,
                     "created_at": NOW.isoformat(),
@@ -446,6 +447,29 @@ class CollectorTest(unittest.TestCase):
         self.api.draft = True
         _, events, _ = fc.collect(self.api, self.p, NOW)
         self.assertEqual(events, [])
+
+    def test_file_collection_rejects_changed_pr_revision_or_classification(self):
+        self.api.open_only = True
+        original = self.api.get
+        for field, replacement in (
+                ("head", {"ref": "feature", "sha": "c" * 40}),
+                ("base", {"repo": {"id": 101}, "ref": "other", "sha": "a" * 40}),
+                ("base", {"repo": {"id": 101}, "ref": "main", "sha": "c" * 40}),
+                ("title", "docs: changed"), ("draft", True),
+                ("state", "closed"), ("changed_files", 2)):
+            reads = []
+            def get(path, **query):
+                value = original(path, **query)
+                if path.endswith("/pulls/7"):
+                    reads.append(path)
+                    if len(reads) == 2:
+                        value[field] = replacement
+                return value
+            with self.subTest(field=field), patch.object(self.api, "get", side_effect=get), \
+                 self.assertRaisesRegex(core.CollectionError, "PR revision changed"):
+                fc.collect(self.api, self.p, NOW)
+            self.assertEqual(len(reads), 2)
+        self.assertEqual([e.kind for e in fc.collect(self.api, self.p, NOW)[1]], ["open"])
 
     def test_genuine_empty_distinct_from_failure(self):
         self.api.empty = True

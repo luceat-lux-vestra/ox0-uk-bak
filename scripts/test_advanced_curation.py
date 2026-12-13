@@ -614,6 +614,22 @@ class PublicationTest(unittest.TestCase):
                     self.assertEqual(result is not None, accepted)
                     self.assertEqual(reason, None if accepted else "ambiguous_page_metadata")
 
+    def test_raw_selectors_reject_parser_recovery_without_references(self):
+        for fragment in (
+                '<link rel==canonical href="' + self.url + '">',
+                '<link rel==alternate href="' + self.url + '">',
+                '<meta property==og:url content="' + self.url + '">',
+                '<time itemprop==datePublished datetime="' + PAST + '"></time>'):
+            with self.subTest(fragment=fragment):
+                parser = publications.PageMeta()
+                parser.feed('<html lang="en"><head>' + fragment + '</head></html>')
+                parser.close()
+                self.assertTrue(parser.ambiguous)
+        result, reason = publications.verify_publication(
+            Client(self.html()), self.row, self.source, self.cfg, NOW)
+        self.assertIsNotNone(result)
+        self.assertIsNone(reason)
+
     def test_ambiguous_references_in_unrelated_fields_do_not_hide_article(self):
         for fragment in (
                 '<link rel="stylesheet" href="/style.css?x=1&copy=1">',

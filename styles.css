@@ -130,5 +130,5 @@ h1 mark{color:inherit;background:linear-gradient(transparent 73%,var(--accent-so
 .update-item>div,.update-item>span,.feature-card>div,.project-card{min-width:0;overflow-wrap:anywhere}
 .update-item article,.update-item a{max-width:100%}
 .update-item .text-link{display:inline-block;white-space:normal;margin-top:8px}
-.update-item a:hover strong{text-decoration:underline;text-underline-offset:3px}
+.update-item a:hover strong,a.update-item:hover strong{text-decoration:underline;text-underline-offset:3px}
 .curation-empty{grid-column:1/-1;margin:0;padding:18px;color:var(--muted);font-size:.92rem}

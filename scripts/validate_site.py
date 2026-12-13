@@ -46,7 +46,8 @@ def public_display_allowed(value):
 
 DISPLAY_ATTRIBUTES = frozenset({"alt", "title", "aria-label", "aria-description",
                                 "aria-valuetext", "aria-roledescription",
-                                "placeholder", "label", "value", "summary"})
+                                "placeholder", "label", "summary"})
+NON_DISPLAY_INPUT_TYPES = frozenset({"hidden", "checkbox", "radio", "file", "image", "range", "color"})
 SOCIAL_DISPLAY_METADATA = frozenset({"og:title", "og:description", "og:site_name",
                                      "og:image:alt", "twitter:title",
                                      "twitter:description", "twitter:image:alt"})
@@ -86,7 +87,9 @@ class Site(HTMLParser):
                 # HTMLParser has decoded character references. All attribute
                 # values share the public character contract, including ARIA.
                 require(public_characters_allowed(value), f"invalid public attribute characters: {key}")
-                display = key in DISPLAY_ATTRIBUTES or (key == "content" and tag == "meta" and
+                display = key in DISPLAY_ATTRIBUTES or (key == "value" and tag == "input" and
+                    (attrs.get("type") or "text").lower() not in NON_DISPLAY_INPUT_TYPES) or (
+                    key == "content" and tag == "meta" and
                     ((attrs.get("name") or "").lower() in DISPLAY_META_NAMES or
                      (attrs.get("property") or "").lower() in SOCIAL_DISPLAY_METADATA))
                 if display:
@@ -144,7 +147,7 @@ def validate(root=None):
     sitemap = ET.fromstring(xml)
     require(sitemap.tag == "{" + ns["s"] + "}urlset", "invalid sitemap root")
     entries = sitemap.findall("s:url", ns)
-    require(len(entries) == 1, "sitemap mismatch")
+    require(len(entries) == 1 and len(sitemap) == 1, "sitemap mismatch")
     locs = entries[0].findall("s:loc", ns)
     require(len(locs) == 1 and not len(locs[0]) and locs[0].text == CANONICAL,
             "sitemap mismatch")

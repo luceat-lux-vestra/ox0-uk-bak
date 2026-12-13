@@ -57,6 +57,23 @@ def metadata(api, policy, row):
 
 
 
+def pr_revision(pr):
+    # The files endpoint has no revision selector. Bracket it with observations
+    # of the head/base revisions and every field used for classification.
+    revisions = []
+    for side in ("head", "base"):
+        ref = pr.get(side)
+        need(isinstance(ref, dict) and isinstance(ref.get("sha"), str) and
+             re.fullmatch(r"[0-9a-f]{40}", ref["sha"]) is not None and
+             isinstance(ref.get("ref"), str) and ref["ref"], "invalid PR revision")
+        revisions.append((ref["sha"], ref["ref"]))
+    return (tuple(revisions), pr.get("id"), pr.get("number"),
+            pr.get("base", {}).get("repo", {}).get("id"),
+            pr.get("user", {}).get("login"), pr.get("state"), pr.get("merged"),
+            pr.get("draft"), pr.get("created_at"), pr.get("merged_at"),
+            pr.get("title"), pr.get("changed_files"), pr.get("updated_at"))
+
+
 def collect(api, policy, as_of, releases=None):
     if releases is None:
         releases = ReleaseEvidence(api)
@@ -111,7 +128,10 @@ def collect(api, policy, as_of, releases=None):
                 count = pr.get("changed_files")
                 need(type(count) is int and 0 <= count <= policy["collection"]["max_pr_files"],
                      "PR file count outside supported bounds")
+                revision = pr_revision(pr)
                 files = api.pages(root + "/pulls/" + str(number) + "/files", expected=count)
+                final = get_object(api, root + "/pulls/" + str(number))
+                need(pr_revision(final) == revision, "PR revision changed during file collection")
                 paths = [file.get("filename") for file in files]
                 need(all(isinstance(path, str) and path for path in paths) and
                      len(set(paths)) == len(paths), "invalid PR file list")

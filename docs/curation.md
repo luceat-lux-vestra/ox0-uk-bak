@@ -151,7 +151,9 @@ It consumes all search pages up to the documented 1,000-result limit; changing
 totals, duplicate records, incomplete results and configured bounds fail closed.
 The PR number and repository identity bind search results to PR details: REST
 issue IDs and pull-request IDs are distinct. PR file lists must match the actual
-changed-file count. Archived/forked repositories do not participate. Eligible
+changed-file count. Detail reads bracket the file listing and must agree on head/base
+SHAs, refs and classification fields; a mismatch fails the Focus observation.
+This is a consistency check, not an atomic REST snapshot. Archived/forked repositories do not participate. Eligible
 releases must be published, non-draft and non-prerelease. PRs are restricted to
 the current default branch to avoid counting the same work again as it flows
 between branches.
@@ -314,7 +316,8 @@ microsecond precision; metadata allows ISO 8601 hour-only offsets, whereas HTML
 time elements require offset minutes and at most three fractional digits.
 Unsupported HTML comment delimiters and ambiguous legacy named attribute
 references in evidence selectors and values are rejected conservatively rather
-than inferring canonical absence; unrelated attributes do not supply evidence. XML declarations must agree with the UTF-8 decoder;
+than inferring canonical absence. Raw and parsed selectors must agree even
+without character references; unrelated attribute values do not supply evidence. XML declarations must agree with the UTF-8 decoder;
 live sitemap HTTP charset, if declared, must also be compatible. Ghost
 publisher RSS pubDate is allowed for verified English Blog pages. Blog's public
 Article manifest locale/slug map is collected at a pinned public revision,
@@ -327,6 +330,9 @@ policy and final results still require revalidation after the contract adapter c
 Notable searches owner-authored public external issues and PRs (complete
 API-reported pagination or failure). An over-cap historical query is recursively
 split using disjoint UTC creation-date ranges, including open-ended extremes.
+Bounded partitions use one inclusive `created:lower..upper` qualifier, with the
+exclusive upper date reduced by one day; repeated `created:` qualifiers do not
+reliably intersect in GitHub search.
 Parent totals must agree with complete child totals; duplicate IDs and records
 outside the partition fail closed. The configured 32 logical search-query budget
 per issue/PR kind bounds partition work (each query retains its own page limit).

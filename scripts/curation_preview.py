@@ -116,6 +116,10 @@ def latest_cards(p, rows):
              "url_evidence": row["url_evidence"]} for row in rows]
 
 
+def validate_latest_origin(p, rows, now):
+    validate_section(p, "latest", latest_cards(p, rows), now, None)
+
+
 def notable_cards(rows):
     return [{"repo": row["repo"], "number": row["number"], "kind": row["kind"],
              "title": row["title"], "url": row["url"],
@@ -205,7 +209,7 @@ def collect(p, api, client, now, previous=None, *, isolate=False, publication_de
 
     def latest():
         def validate_origin(rows):
-            validate_section(p, "latest", latest_cards(p, rows), now, selection)
+            validate_latest_origin(p, rows, now)
 
         rows, report = publications.collect_latest(client, p, now, api, isolate, validate_origin,
                                                    deadline=publication_deadline)
@@ -662,7 +666,9 @@ def main():
     now = datetime.now(timezone.utc)
     previous = (core.decode_json(
         core.read_bounded_file(args.previous, p["publication"]["max_state_bytes"], "previous snapshot"),
-        "previous snapshot") if args.previous else None)
+        "previous snapshot") if args.previous is not None else None)
+    if args.previous is not None:
+        core.need(isinstance(previous, dict), "invalid previous snapshot")
     snapshot = build(p, gh.GitHub(p, os.getenv("GITHUB_TOKEN")), publics.FeedClient(p), now,
                      args.output, previous)
     print("CURATION_PREVIEW_SHA256=" + snapshot["content_sha256"])
