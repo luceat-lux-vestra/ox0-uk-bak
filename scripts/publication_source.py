@@ -202,7 +202,7 @@ def raw_evidence_attributes(raw, tag, attrs):
     else:
         return None
     # Never assume this subset can repair HTMLParser's recovery semantics.
-    if [(k, unescape(v) if v is not None else None) for k, v in values] != attrs:
+    if [k for k, _ in values] != [k for k, _ in attrs]:
         return None
     return values
 
@@ -376,8 +376,10 @@ class PageMeta(HTMLParser):
                 fields.add("content")
             if tag == "time" and "datePublished" in properties:
                 fields.add("datetime")
-            if any(key in fields and value is not None and ambiguous_attribute_reference(value)
-                   for key, value in raw_attrs):
+            if any(key in fields and (
+                    (value is not None and ambiguous_attribute_reference(value)) or
+                    (unescape(value) if value is not None else None) != parsed)
+                   for (key, value), (_, parsed) in zip(raw_attrs, attrs)):
                 self.ambiguous = True
                 return
         names = [key for key, _ in attrs if key in relevant.get(tag, set())]

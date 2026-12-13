@@ -604,7 +604,7 @@ class PublicationTest(unittest.TestCase):
                     html = html.replace('<link rel="canonical" href="' + self.url + '">', "")
                 result, reason = publications.verify_publication(
                     Client(html), self.row, self.source, self.cfg, NOW)
-                self.assertIsNotNone(result)
+                self.assertIsNotNone(result, reason)
                 self.assertIsNone(reason)
 
     def test_xml_declaration_with_long_whitespace_without_encoding(self):
