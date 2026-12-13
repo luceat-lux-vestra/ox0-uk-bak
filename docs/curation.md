@@ -290,7 +290,11 @@ subject to the conservative policy even with a BOM. A separate monotonic raw-byt
 scan of the bounded response checks potential encoding declarations outside active
 parser callbacks (including script/style text and a leading XML declaration),
 without treating them as publication metadata. The scan skips comments and quoted
-attributes, and deliberately checks beyond the usual 1024-byte prescan. It is a
+attributes, retains at most one value per encoding-relevant field, and deliberately
+checks beyond the usual 1024-byte prescan. Unrelated attributes and non-pragma
+content are not entity-decoded by the byte guard; duplicate encoding-relevant
+fields and conversion errors reject only the article. Active parser value errors
+likewise reject ambiguous article metadata without discarding siblings. It is a
 conservative compatibility guard, not a browser encoding sniffer or proof of a
 browser's fallback encoding. Such representation rejections
 exclude only that article; malformed UTF-8 bytes and transport failures still

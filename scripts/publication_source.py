@@ -48,6 +48,7 @@ def compatible_meta_encoding(attrs):
 RAW_MARKUP = re.compile(rb"<!--|</?[A-Za-z]|<[!?/]")
 RAW_SPACE = b" \t\r\n\f"
 RAW_UTF8_BOM = b"\xef\xbb\xbf"
+RAW_ENCODING_FIELDS = frozenset((b"charset", b"http-equiv", b"content"))
 
 
 def compatible_prescan_encoding(data):
@@ -94,7 +95,7 @@ def compatible_prescan_encoding(data):
         else:
             while pos < size and data[pos] not in RAW_SPACE + b">":
                 pos += 1
-        attrs = []
+        attrs = {}
         # Byte prescan skips quoted attribute values in ordinary tags, but
         # does not enter script/style/title/template content modes.
         while pos < size:
@@ -129,12 +130,27 @@ def compatible_prescan_encoding(data):
                     while pos < size and data[pos] not in RAW_SPACE + b">":
                         pos += 1
                     value = data[begin:pos]
-            if is_meta:
-                # Use the same conservative compatibility policy as the
-                # active parser, not this scan as a publication evidence source.
-                attrs.append((name.lower().decode("utf-8"), unescape(value.decode("utf-8"))))
-        if is_meta and not compatible_meta_encoding(attrs):
-            return False
+            if is_meta and name.lower() in RAW_ENCODING_FIELDS:
+                key = name.lower()
+                # Retain at most one value per encoding-relevant field.
+                # Duplicate declarations are outside the conservative subset.
+                if key in attrs:
+                    return False
+                attrs[key] = value
+        if is_meta:
+            try:
+                relevant = [(key.decode("ascii"), unescape(attrs[key].decode("utf-8")))
+                            for key in (b"charset", b"http-equiv") if key in attrs]
+                if (b"content" in attrs and any(
+                        key == "http-equiv" and value.strip(" \t\r\n\f").lower() == "content-type"
+                        for key, value in relevant)):
+                    relevant.append(("content", unescape(attrs[b"content"].decode("utf-8"))))
+            except ValueError:
+                # A malformed numeric reference can exceed the interpreter's
+                # integer conversion limit. Reject this article, not its origin.
+                return False
+            if not compatible_meta_encoding(relevant):
+                return False
 
 
 class PageMeta(HTMLParser):
@@ -462,8 +478,13 @@ def verify_publication(client, row, source, cfg, now, sitemap=None):
     # unsupported delimiters conservatively, even in inert text.
     if "<![" in text or re.search(r"<!--(?:>|->)|--!>|--[ \t\r\n\f]+>", text):
         return None, "ambiguous_page_metadata"
-    meta.feed(text)
-    meta.close()
+    try:
+        meta.feed(text)
+        meta.close()
+    except ValueError:
+        # Malformed character references in active markup cannot establish
+        # trustworthy metadata, but must not discard healthy sibling articles.
+        return None, "ambiguous_page_metadata"
     if meta.incompatible_encoding:
         return None, "invalid_article_representation"
     if (meta.ambiguous or meta.foreign_contexts or meta.template_depth or

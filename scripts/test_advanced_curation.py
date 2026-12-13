@@ -301,6 +301,33 @@ class PublicationTest(unittest.TestCase):
                 self.assertIsNotNone(result)
                 self.assertIsNone(reason)
 
+    def test_prescan_ignores_irrelevant_references_and_bounds_attributes(self):
+        reference = "&#" + "9" * 5000 + ";"
+        self.cfg["max_page_bytes"] = 16384
+        for attrs, accepted in (
+            ('data-example="' + reference + '" charset="utf-8"', True),
+            ('name="description" content="' + reference + '"', True),
+            ('charset="' + reference + '"', False),
+            ('http-equiv="content-type" content="' + reference + '"', False),
+            ('charset="utf-8" charset="windows-1252"', False),
+            ('http-equiv="content-type" content="text/html; charset=utf-8"', True),
+        ):
+            with self.subTest(accepted=accepted, field=attrs[:30]):
+                html = self.html().replace("<head>", "<head><script>'<meta " +
+                                           attrs + ">'</script>")
+                result, reason = publications.verify_publication(
+                    Client(html), self.row, self.source, self.cfg, NOW)
+                self.assertEqual(result is not None, accepted)
+                self.assertEqual(reason, None if accepted else "invalid_article_representation")
+
+    def test_parser_value_error_is_article_local(self):
+        from unittest.mock import patch
+        with patch.object(publications.PageMeta, "feed", side_effect=ValueError("invalid reference")):
+            result, reason = publications.verify_publication(
+                Client(self.html()), self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(result)
+        self.assertEqual(reason, "ambiguous_page_metadata")
+
     def test_invalid_article_utf8_preserves_collection_failure(self):
         class InvalidBytes:
             def get(self, *args):
