@@ -176,6 +176,22 @@ class TransportTest(unittest.TestCase):
                     self.assertEqual(publics.request_public(opener, "https://ek.ox0.uk/test",
                                                            "ek.ox0.uk", 10, "text/html", 1), b"{}")
 
+    def test_invalid_article_utf8_is_origin_failure_even_with_rejected_headers(self):
+        opener = MagicMock()
+        for media in ("text/plain", "text/html", "text/html; charset=windows-1252"):
+            res = response(data=b"\xff", length=1)
+            res.headers["Content-Type"] = media
+            opener.open.return_value = res
+            with self.subTest(media=media), self.assertRaisesRegex(
+                    core.CollectionError, "invalid public source encoding") as raised:
+                publics.request_public(opener, "https://ek.ox0.uk/test", "ek.ox0.uk", 10, "text/html", 1)
+            self.assertIs(type(raised.exception), core.CollectionError)
+        res = response(data=b"valid", length=5)
+        res.headers["Content-Type"] = "text/plain"
+        opener.open.return_value = res
+        with self.assertRaises(publics.ArticleRepresentationError):
+            publics.request_public(opener, "https://ek.ox0.uk/test", "ek.ox0.uk", 10, "text/html", 1)
+
     def test_article_worker_preserves_rejection_type(self):
         import subprocess
         for code, error in ((2, core.CollectionError), (3, publics.ArticleRepresentationError)):
@@ -614,6 +630,10 @@ class TransportTest(unittest.TestCase):
             self.assertEqual(payload["variables"],
                              {"owner": "upstream", "name": "product", "number": 12})
             query = " ".join(payload["query"].split())
+            # Bind assertions to the issue selection, not similarly named closer fields.
+            issue_fields = query.split("issue(number: $number) {", 1)[1].split("timelineItems(", 1)[0]
+            self.assertTrue({"number", "url", "createdAt", "closedAt", "state", "stateReason"}
+                            <= set(issue_fields.split()))
             self.assertIn("timelineItems(last: 1, itemTypes: [CLOSED_EVENT, REOPENED_EVENT]) { nodes {", query)
             self.assertIn("... on ClosedEvent { createdAt closer { __typename ... on PullRequest {", query)
             self.assertIn("number url merged mergedAt repository { nameWithOwner isPrivate visibility } mergeCommit { oid }", query)

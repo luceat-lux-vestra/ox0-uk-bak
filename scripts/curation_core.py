@@ -109,6 +109,10 @@ def positive(value):
     return type(value) is int and value > 0
 
 
+# Conservative portable socket timeout ceiling: signed 32-bit milliseconds.
+MAX_SOCKET_TIMEOUT_SECONDS = (2**31 - 1) // 1000
+
+
 def bounded_byte_limit(value):
     """Reserve one representable byte for oversize detection."""
     return positive(value) and value < sys.maxsize
@@ -139,6 +143,7 @@ def policy_load(path=POLICY):
                 "max_rate_wait_seconds", "secondary_backoff_seconds", "max_pr_file_pages",
                 "max_history_queries"):
         need(positive(c[key]), "invalid collection setting: " + key)
+    need(c["timeout_seconds"] <= MAX_SOCKET_TIMEOUT_SECONDS, "invalid collection socket timeout")
     need(bounded_byte_limit(c["max_response_bytes"]), "invalid collection byte limit")
     need(c["page_size"] <= 100 and c["max_search_results"] <= 1000 and
          c["max_pr_files"] <= 3000 and c["max_history_queries"] <= 128,

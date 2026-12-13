@@ -141,6 +141,23 @@ class PolicyTest(unittest.TestCase):
     def test_actual_policy_valid(self):
         self.assertEqual(core.policy_load()["schema"], 1)
 
+    def test_policy_validates_socket_timeout_before_collection(self):
+        p = core.policy_load()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "policy.json"
+            for value in (20, core.MAX_SOCKET_TIMEOUT_SECONDS, core.MAX_SOCKET_TIMEOUT_SECONDS + 1, 10**309):
+                p["collection"]["timeout_seconds"] = value
+                path.write_text(json.dumps(p), encoding="utf-8")
+                with self.subTest(value=value):
+                    if value <= core.MAX_SOCKET_TIMEOUT_SECONDS:
+                        self.assertEqual(core.policy_load(path)["collection"]["timeout_seconds"], value)
+                    else:
+                        with patch("sys.argv", ["focus_curation.py", "--policy", str(path)]), \
+                             patch.object(fc, "collect") as collect, \
+                             self.assertRaisesRegex(SystemExit, "invalid collection socket timeout"):
+                            fc.main()
+                        collect.assert_not_called()
+
     def test_policy_rejects_unrepresentable_focus_scoring_values(self):
         for key in ("daily_cap", "merged"):
             p = core.policy_load()
@@ -409,6 +426,23 @@ class CollectorTest(unittest.TestCase):
         self.assertNotIn("RAW BODY", snapshot)
         self.assertNotIn("RAW PATCH", snapshot)
         self.assertNotIn("feat:", snapshot)
+
+    def test_merged_pr_creation_timestamp_precedes_or_equals_merge(self):
+        for delta in (-1, 0, 1):
+            api = CollectorFixture(self.p)
+            original = api.get
+            def get(path, **query):
+                value = original(path, **query)
+                if path.endswith("/pulls/7"):
+                    value["created_at"] = (NOW + timedelta(seconds=delta)).isoformat()
+                return value
+            with self.subTest(delta=delta), patch.object(api, "get", side_effect=get):
+                if delta > 0:
+                    with self.assertRaisesRegex(core.CollectionError, "merge precedes creation"):
+                        fc.collect(api, self.p, NOW)
+                    self.assertNotIn("/repos/example/alpha/pulls/7/files", api.calls)
+                else:
+                    self.assertIn("merged", {event.kind for event in fc.collect(api, self.p, NOW)[1]})
 
     def test_release_observation_shared_by_real_focus_and_featured_collectors(self):
         row = self.p["projects"][0]

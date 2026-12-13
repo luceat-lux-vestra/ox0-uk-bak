@@ -356,6 +356,7 @@ class PublicationTest(unittest.TestCase):
 
     def test_retention_expires_during_final_live_check(self):
         self.p["publication"]["retain_max_age_hours"] = 48
+        self.s = fixture(self.p)
         for section in cp.SECTIONS:
             self.s["sections"][section] = []
         self.s["selection"]["selected"] = []

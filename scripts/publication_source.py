@@ -460,7 +460,7 @@ def parse_feed(data, source, cfg, now):
             # Bind clock and timezone to the same RFC-style date prefix.
             # A trailing comment cannot supply a different clock or timezone.
             match = re.fullmatch(
-                r"[ \t\r\n]*(?P<prefix>(?:[A-Za-z]{3},[ \t]+)?[0-9]{1,2}[ \t]+"
+                r"[ \t\r\n]*(?P<prefix>(?:(?P<weekday>[A-Za-z]{3}),[ \t]+)?[0-9]{1,2}[ \t]+"
                 r"[A-Za-z]{3}[ \t]+)(?P<year>[0-9]{4}|[0-9]{2})"
                 r"(?P<clock>[ \t]+[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?[ \t]+)"
                 r"(?P<zone>[+-][0-9]{4}|[A-Za-z]+)(?:[ \t]+\([^()\r\n]*\))?[ \t\r\n]*",
@@ -484,6 +484,12 @@ def parse_feed(data, source, cfg, now):
             # Do not let email.utils reinterpret a literal four-digit
             # year such as 0026 as a modern publication date.
             core.need(date.year == int(year), "invalid RSS year")
+            # RFC weekday names are English, independent of the runner locale.
+            # Compare before UTC normalization, which may cross midnight.
+            weekday = match["weekday"]
+            if weekday is not None:
+                core.need(weekday.lower() == ("mon", "tue", "wed", "thu", "fri", "sat", "sun")[date.weekday()],
+                          "invalid RSS weekday")
             if date.tzinfo is None and offset == "-0000":
                 date = date.replace(tzinfo=timezone.utc)
             core.need(date.tzinfo is not None, "timezone required in RSS item date")

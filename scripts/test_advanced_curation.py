@@ -97,6 +97,20 @@ class PublicationTest(unittest.TestCase):
                 row, = publications.parse_feed(xml, self.source, self.cfg, NOW)
                 self.assertEqual(row["feed_date"], "2026-12-09T" + expected + "+00:00" if expected else None)
 
+    def test_rss_weekday_matches_local_calendar_date(self):
+        for weekday, expected in (("Wed, ", True), ("wED, ", True), ("Tue, ", False),
+                                  ("Xyz, ", False), ("", True)):
+            with self.subTest(weekday=weekday):
+                xml = (f"<rss><channel><item><title>Concurrency</title><link>{self.url}</link>"
+                       f"<pubDate>{weekday}09 Dec 2026 00:30:00 +0200</pubDate></item></channel></rss>").encode()
+                row, = publications.parse_feed(xml, self.source, self.cfg, NOW)
+                self.assertEqual(row["feed_date"], "2026-12-08T22:30:00+00:00" if expected else None)
+                if not expected:
+                    result, reason = publications.verify_publication(
+                        Client(self.html()), row, self.source, self.cfg, NOW)
+                    self.assertIsNone(reason)
+                    self.assertEqual(result["published"], "2026-12-09T10:00:00+00:00")
+
     def test_rss_year_width_and_century_are_validated(self):
         for year, expected in (("26", "2026"), ("2026", "2026"),
                                ("49", "2049"), ("50", "1950"), ("68", "1968"),

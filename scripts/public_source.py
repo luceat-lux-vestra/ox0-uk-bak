@@ -167,6 +167,10 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
             if article:
                 # A transport failure is never definitive article ineligibility.
                 body = transport.read_bounded(response, limit)
+                try:
+                    body.decode("utf-8-sig")
+                except UnicodeError:
+                    raise core.CollectionError("invalid public source encoding") from None
                 expected_type = "text/html"
             if expected_type is not None:
                 media_types = response.headers.get_all("Content-Type") or []

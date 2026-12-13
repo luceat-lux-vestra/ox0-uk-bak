@@ -36,7 +36,7 @@ def classify(title, paths, policy, role):
     if matches("noise_title", title):
         return None
     useful = [path for path in paths if not matches("excluded_path", path)]
-    proof = [path for path in useful if matches("proof_path", path)]
+    proof = {path for path in useful if matches("proof_path", path)}
     if role == "product" and any(matches("product_path", path) and path not in proof
                                  for path in useful):
         return "merged"
@@ -117,6 +117,8 @@ def collect(api, policy, as_of, releases=None):
                      (pr.get("state") == "open" and not pr.get("merged_at"))),
                      "PR state changed during collection")
                 at = utc(stamp)
+                if mode == "merged":
+                    need(utc(pr.get("created_at")) <= at, "PR merge precedes creation")
                 if not start <= at <= as_of or pr["base"]["ref"] != base:
                     continue
                 if mode == "open" and pr.get("draft") is not False:
