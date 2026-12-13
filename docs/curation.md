@@ -280,10 +280,13 @@ publication-date authority is rejected for both Quartz origins. An explicit malf
 empty or conflicting page publication date rejects that article, not the entire
 origin, and cannot fall back to RSS. RSS title/link must each be a single scalar;
 ambiguous RSS dates cannot supply evidence. Article responses must be inline
-HTML with compatible UTF-8 declarations; a representation rejection excludes
-only that article, while transport failures still invalidate origin completeness.
-Page timestamps must be exactly representable at microsecond precision; metadata
-allows ISO 8601 hour-only offsets, HTML time elements require offset minutes.
+HTML with compatible UTF-8 declarations; explicitly incompatible parsed HTML
+charset or legacy Content-Type declarations are rejected conservatively even if
+a browser might override them via HTTP or BOM. Invalid UTF-8 bytes and other
+representation rejections exclude only that article; transport failures still
+invalidate origin completeness. Page timestamps must be exactly representable at
+microsecond precision; metadata allows ISO 8601 hour-only offsets, whereas HTML
+time elements require offset minutes and at most three fractional digits.
 Unsupported HTML comment delimiters are
 rejected conservatively rather than inferring canonical absence. Ghost
 publisher RSS pubDate is allowed for verified English Blog pages. Blog's public

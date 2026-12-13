@@ -212,6 +212,54 @@ class PublicationTest(unittest.TestCase):
             self.assertEqual(reason, expected)
             self.assertEqual(result is not None, expected is None)
 
+    def test_html_time_fraction_syntax_is_stricter_than_metadata(self):
+        for fraction, accepted in ((".1", True), (".12", True), (".123", True),
+                                   (".1230", False), (".123456", False), (".0000", False)):
+            date = "2026-12-09T10:00:00" + fraction + "Z"
+            for fragment in (f'<time itemprop="datePublished" datetime="{date}"></time>',
+                             f'<time itemprop="datePublished">{date}</time>'):
+                with self.subTest(fraction=fraction, fragment=fragment):
+                    html = self.html(date=None).replace("</html>", "<body>" + fragment + "</body></html>")
+                    result, reason = publications.verify_publication(
+                        Client(html), self.row, self.source, self.cfg, NOW)
+                    self.assertEqual(result is not None, accepted)
+                    self.assertEqual(reason, None if accepted else "invalid_publication_date")
+
+    def test_article_encoding_declarations_are_compatible_with_utf8(self):
+        cases = (
+            ('<meta charset="UTF-8">', True),
+            ('<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">', True),
+            ('<meta content="text/html; charset=&quot;utf-8&quot;" http-equiv="content-type">', True),
+            ('<meta charset="windows-1252">', False),
+            ('<meta charset="utf-16le">', False),
+            ('<meta charset="utf-8" charset="windows-1252">', False),
+            ('<meta charset>', False),
+            ('<meta charset="utf-8"><meta charset="windows-1252">', False),
+            ('<meta http-equiv="content-type" content="text/html; charset=windows-1252">', False),
+            ('<meta http-equiv="content-type" content="text/html; charset=utf-8; charset=windows-1252">', False),
+            ('<meta http-equiv="content-type" content="text/html">', False),
+            ('<meta charset="utf-8" http-equiv="content-type" content="text/html; charset=windows-1252">', False),
+            ('<!-- <meta charset="windows-1252"> -->', True),
+            ('<meta name="description" content="charset=windows-1252">', True),
+        )
+        for declaration, accepted in cases:
+            for bom in ("", "\ufeff"):
+                with self.subTest(declaration=declaration, bom=bool(bom)):
+                    html = bom + self.html().replace("<head>", "<head>" + declaration + "<title>Caf\u00e9</title>")
+                    result, reason = publications.verify_publication(
+                        Client(html), self.row, self.source, self.cfg, NOW)
+                    self.assertEqual(result is not None, accepted)
+                    self.assertEqual(reason, None if accepted else "invalid_article_representation")
+
+    def test_invalid_article_utf8_is_local_representation_rejection(self):
+        class InvalidBytes:
+            def get(self, *args):
+                return b"\xff"
+        result, reason = publications.verify_publication(
+            InvalidBytes(), self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(result)
+        self.assertEqual(reason, "invalid_article_representation")
+
     def test_feed_requires_scalar_title_and_link(self):
         for title, link in (("<title>A</title><title>B</title>", f"<link>{self.url}</link>"),
                             ("<title>A<b>B</b></title>", f"<link>{self.url}</link>"),

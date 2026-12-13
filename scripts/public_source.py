@@ -107,6 +107,14 @@ HTTP_PARAMETER = re.compile(
 )
 
 
+UTF8_LABELS = frozenset({"utf-8", "utf8", "unicode-1-1-utf-8", "unicode11utf8",
+                         "unicode20utf8", "x-unicode20utf8"})
+
+
+def utf8_label(value):
+    return isinstance(value, str) and value.strip(" \t\r\n\f").lower() in UTF8_LABELS
+
+
 class ArticleRepresentationError(core.CollectionError):
     """A returned article representation is definitively ineligible."""
 
@@ -130,9 +138,7 @@ def live_text_charset(content_type, *, live=True):
             value = token if token is not None else re.sub(r"\\(.)", r"\1", quoted)
             charsets.append(value.strip(" \t").lower())
         offset = match.end()
-    require_representation(not charsets or (len(charsets) == 1 and charsets[0] in
-                           {"utf-8", "utf8", "unicode-1-1-utf-8", "unicode11utf8",
-                            "unicode20utf8", "x-unicode20utf8"}),
+    require_representation(not charsets or (len(charsets) == 1 and charsets[0] in UTF8_LABELS),
                            ("live artifact" if live else "public article") +
                            " requires UTF-8 charset", live=live)
 

@@ -9,10 +9,36 @@ import xml.etree.ElementTree as ET
 
 import curation_core as core
 import curation_rank as ranking
-from public_source import ArticleRepresentationError, FeedClient, english_title, publication_language, public_url
+from public_source import (ArticleRepresentationError, FeedClient, english_title,
+                           publication_language, public_url, utf8_label)
 from repository_source import repo_meta
 from blog_locale import collect_locales, collect_locales_bounded
 import github_source as gh
+
+
+# Intentionally conservative subset of legacy pragma encoding declarations.
+# Do not reinterpret contradictory declarations using browser precedence:
+# a source must not claim an encoding incompatible with our UTF-8 parser.
+META_CONTENT_TYPE = re.compile(
+    r"""text/html[ \t]*;[ \t]*charset[ \t]*=[ \t]*(?:"([^"]+)"|'([^']+)'|([^ \t;]+))[ \t]*""",
+    re.IGNORECASE | re.ASCII)
+
+
+def compatible_meta_encoding(attrs):
+    charsets = [value for key, value in attrs if key == "charset"]
+    pragmas = [value for key, value in attrs if key == "http-equiv"]
+    content_type = any((value or "").strip(" \t\r\n\f").lower() == "content-type"
+                       for value in pragmas)
+    if charsets and (len(charsets) != 1 or not utf8_label(charsets[0])):
+        return False
+    if content_type:
+        contents = [value for key, value in attrs if key == "content"]
+        if len(pragmas) != 1 or len(contents) != 1 or contents[0] is None:
+            return False
+        match = META_CONTENT_TYPE.fullmatch(contents[0].strip(" \t\r\n\f"))
+        if not match or not utf8_label(next(value for value in match.groups() if value is not None)):
+            return False
+    return True
 
 
 class PageMeta(HTMLParser):
@@ -35,6 +61,7 @@ class PageMeta(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.langs, self.canonicals, self.published, self.og_urls = [], [], [], []
         self.ambiguous = False
+        self.incompatible_encoding = False
         self.template_depth = 0
         self.foreign_contexts = []
         self.foreign_counts = {}
@@ -112,6 +139,8 @@ class PageMeta(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if self.plaintext:
             return
+        if tag == "meta" and not compatible_meta_encoding(attrs):
+            self.incompatible_encoding = True
         # A time element without datetime must not have element descendants.
         # Leave its reserved publication value invalid on malformed markup.
         self.time_text = None
@@ -297,6 +326,7 @@ def page_date(kind, value):
     core.need(match is not None and kind in {"meta", "time"},
               "invalid page publication date")
     fraction = match["fraction"] or ""
+    core.need(kind != "time" or len(fraction) <= 3, "invalid HTML time precision")
     core.need(not fraction[6:].strip("0"), "unsupported page date precision")
     zone = "+00:00"
     if match["hours"] is not None:
@@ -320,7 +350,10 @@ def verify_publication(client, row, source, cfg, now, sitemap=None):
         data = client.get(row["url"], source["host"], cfg["max_page_bytes"], "text/html")
     except ArticleRepresentationError:
         return None, "invalid_article_representation"
-    text = decode_public_text(data, "utf-8")
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeError:
+        return None, "invalid_article_representation"
     # Marked sections are context-dependent in HTML5 and not handled
     # consistently by HTMLParser across versions. Reject unsupported syntax
     # before tokenization, even in otherwise inert markup.
@@ -330,6 +363,8 @@ def verify_publication(client, row, source, cfg, now, sitemap=None):
         return None, "ambiguous_page_metadata"
     meta.feed(text)
     meta.close()
+    if meta.incompatible_encoding:
+        return None, "invalid_article_representation"
     if (meta.ambiguous or meta.foreign_contexts or meta.template_depth or
             meta.cdata_elem not in (None, "plaintext")):
         return None, "ambiguous_page_metadata"
