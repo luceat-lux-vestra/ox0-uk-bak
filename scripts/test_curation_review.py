@@ -314,12 +314,15 @@ class TransportTest(unittest.TestCase):
             self.assertEqual((float(declared_timeout), int(declared_limit)), (timeout, limit))
             return publics.request_public(opener, url, host, limit, accept, timeout, live=True)
 
-        def live_response(req, media_type="text/html; charset=utf-8", css_type="text/css", **kwargs):
+        def live_response(req, media_type="text/html; charset=utf-8", css_type="text/css",
+                          robots_type="text/plain; charset=utf-8", **kwargs):
             res = response(url=req.full_url, **kwargs)
             if req.full_url == vs.CANONICAL:
                 res.headers["Content-Type"] = media_type
             elif req.full_url == vs.CANONICAL + "styles.css":
                 res.headers["Content-Type"] = css_type
+            elif req.full_url == vs.CANONICAL + "robots.txt":
+                res.headers["Content-Type"] = robots_type
             return res
 
         with patch.object(publics, "run_public_worker", side_effect=worker) as run:
@@ -330,6 +333,8 @@ class TransportTest(unittest.TestCase):
             opener.open.side_effect = lambda req, **kw: live_response(req, length=2, media_type="text/plain")
             self.assertFalse(pub.live_matches(self.p, files))
             opener.open.side_effect = lambda req, **kw: live_response(req, length=2, css_type="text/plain")
+            self.assertFalse(pub.live_matches(self.p, files))
+            opener.open.side_effect = lambda req, **kw: live_response(req, length=2, robots_type="text/html")
             self.assertFalse(pub.live_matches(self.p, files))
             opener.open.side_effect = lambda req, **kw: live_response(req, length=2)
             run.reset_mock()
