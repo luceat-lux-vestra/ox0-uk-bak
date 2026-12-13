@@ -197,12 +197,12 @@ def raw_evidence_attributes(raw, tag, attrs):
             return None
         key = match[1].lower()
         value = next((v for v in match.groups()[1:] if v is not None), None)
-        values.append((key, value))
+        values.append((key, value, match[4] is not None))
         pos = match.end()
     else:
         return None
     # Never assume this subset can repair HTMLParser's recovery semantics.
-    if [k for k, _ in values] != [k for k, _ in attrs]:
+    if [k for k, _, _ in values] != [k for k, _ in attrs]:
         return None
     return values
 
@@ -357,7 +357,8 @@ class PageMeta(HTMLParser):
         relevant = {"html": {"lang"}, "link": {"rel", "href"},
                     "meta": {"property", "itemprop", "content"}, "time": {"itemprop", "datetime"}}
         # Check evidence selectors before using their decoded values, and
-        # then only the fields actually supplying publication evidence.
+        # then only the fields actually supplying publication evidence. Reject
+        # a leading extra equals in unquoted evidence across parser versions.
         raw = self.get_starttag_text() or ""
         if tag in relevant:
             raw_attrs = raw_evidence_attributes(raw, tag, attrs)
@@ -377,9 +378,10 @@ class PageMeta(HTMLParser):
             if tag == "time" and "datePublished" in properties:
                 fields.add("datetime")
             if any(key in fields and (
-                    (value is not None and ambiguous_attribute_reference(value)) or
+                    (value is not None and (ambiguous_attribute_reference(value) or
+                                            (unquoted and value.startswith("=")))) or
                     (unescape(value) if value is not None else None) != parsed)
-                   for (key, value), (_, parsed) in zip(raw_attrs, attrs)):
+                   for (key, value, unquoted), (_, parsed) in zip(raw_attrs, attrs)):
                 self.ambiguous = True
                 return
         names = [key for key, _ in attrs if key in relevant.get(tag, set())]

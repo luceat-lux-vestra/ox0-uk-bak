@@ -395,6 +395,19 @@ class PublicationTest(unittest.TestCase):
             self.assertEqual(result["mode"], "safe_shell")
             collect.assert_called_once()
 
+    def test_expired_publication_deadline_skips_retention_network(self):
+        self.fresh(False)
+        state = pub.load_state(self.p, self.state, NOW)
+        with patch.object(pub.time, "monotonic", return_value=105.0), \
+             patch.object(pub, "live_matches") as live, \
+             patch.object(cp, "recheck_projects") as projects, \
+             patch.object(publications, "collect_latest") as collect:
+            self.assertFalse(pub.revalidate_prior(self.p, None, None, state, NOW,
+                                                  started=100, publication_deadline=105))
+            live.assert_not_called()
+            projects.assert_not_called()
+            collect.assert_not_called()
+
     def test_retention_checks_origin_projection_within_shared_deadline(self):
         for section in cp.SECTIONS:
             self.s["sections"][section] = []

@@ -317,7 +317,9 @@ time elements require offset minutes and at most three fractional digits.
 Unsupported HTML comment delimiters and ambiguous legacy named attribute
 references in evidence selectors and values are rejected conservatively rather
 than inferring canonical absence. Raw and parsed selectors must agree even
-without character references; unrelated attribute values do not supply evidence. XML declarations must agree with the UTF-8 decoder;
+without character references; unquoted evidence with a leading extra equals is
+rejected independently of the Python parser version. Unrelated attribute values
+do not supply evidence. XML declarations must agree with the UTF-8 decoder;
 live sitemap HTTP charset, if declared, must also be compatible. Ghost
 publisher RSS pubDate is allowed for verified English Blog pages. Blog's public
 Article manifest locale/slug map is collected at a pinned public revision,

@@ -101,7 +101,8 @@ def revalidate_prior(p, api, client, state, now, *, started=None, publication_de
         # observation time while accounting for collection and verification work.
         return now - stamp + timedelta(seconds=time.monotonic() - started) <= limit
 
-    if not within_age():
+    if not within_age() or (publication_deadline is not None and
+                            time.monotonic() >= publication_deadline):
         return False
     # Bind the cached manifest to the validated snapshot and current template.
     # Rendering at its original timestamp is only a hash check, never a publish.

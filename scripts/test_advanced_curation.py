@@ -625,6 +625,12 @@ class PublicationTest(unittest.TestCase):
                 parser.feed('<html lang="en"><head>' + fragment + '</head></html>')
                 parser.close()
                 self.assertTrue(parser.ambiguous)
+        # Quoted values may start with '=' and are not tokenizer recovery.
+        parser = publications.PageMeta()
+        parser.feed('<link rel="=canonical" href="' + self.url + '">')
+        parser.close()
+        self.assertFalse(parser.ambiguous)
+        self.assertEqual(parser.canonicals, [])
         result, reason = publications.verify_publication(
             Client(self.html()), self.row, self.source, self.cfg, NOW)
         self.assertIsNotNone(result)
