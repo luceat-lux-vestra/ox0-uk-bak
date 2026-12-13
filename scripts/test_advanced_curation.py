@@ -266,6 +266,41 @@ class PublicationTest(unittest.TestCase):
                         self.assertEqual(result is not None, bool(bom))
                         self.assertEqual(reason, None if bom else "invalid_article_representation")
 
+    def test_prescan_encoding_separate_from_active_metadata(self):
+        incompatible = '<meta charset="windows-1252">'
+        legacy = '<meta http-equiv="content-type" content="text/html; charset=windows-1252">'
+        for fragment in (
+            "<script>const example = '" + incompatible + "';</script>",
+            "<style>/* " + legacy + " */</style>",
+            "<title>" + incompatible + "</title>",
+            '<div data-value="<!--"></div><script>' + incompatible + "</script>",
+            "<script>" + (" " * 1100) + incompatible + "</script>",
+        ):
+            for bom in ("", "\ufeff"):
+                with self.subTest(fragment=fragment, bom=bool(bom)):
+                    html = bom + self.html().replace("<head>", "<head>" + fragment)
+                    result, reason = publications.verify_publication(
+                        Client(html), self.row, self.source, self.cfg, NOW)
+                    self.assertEqual(result is not None, bool(bom))
+                    self.assertEqual(reason, None if bom else "invalid_article_representation")
+        for encoding, accepted in (("UTF-8", True), ("windows-1252", False)):
+            for bom in ("", "\ufeff"):
+                with self.subTest(encoding=encoding, bom=bool(bom)):
+                    html = bom + '<?xml version="1.0" encoding="' + encoding + '"?>' + self.html()
+                    result, reason = publications.verify_publication(
+                        Client(html), self.row, self.source, self.cfg, NOW)
+                    self.assertEqual(result is not None, accepted or bool(bom))
+                    self.assertEqual(reason, None if accepted or bom else "invalid_article_representation")
+        for fragment in ('<script>const example = "<meta charset=utf-8>";</script>',
+                         '<div title=\'<meta charset="windows-1252">\'></div>',
+                         '<!-- ' + incompatible + ' -->'):
+            with self.subTest(control=fragment):
+                result, reason = publications.verify_publication(
+                    Client(self.html().replace("<head>", "<head>" + fragment)),
+                    self.row, self.source, self.cfg, NOW)
+                self.assertIsNotNone(result)
+                self.assertIsNone(reason)
+
     def test_invalid_article_utf8_preserves_collection_failure(self):
         class InvalidBytes:
             def get(self, *args):

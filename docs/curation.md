@@ -286,7 +286,13 @@ content never supplies publication metadata, but its charset declarations may
 influence browser byte prescan before tree construction. Ignore those declarations
 only when an explicit UTF-8 BOM proves decoding; an HTTP charset is not retained
 by the byte-only client, so otherwise fail closed. Active declarations remain
-subject to the conservative policy even with a BOM. Such representation rejections
+subject to the conservative policy even with a BOM. A separate monotonic raw-byte
+scan of the bounded response checks potential encoding declarations outside active
+parser callbacks (including script/style text and a leading XML declaration),
+without treating them as publication metadata. The scan skips comments and quoted
+attributes, and deliberately checks beyond the usual 1024-byte prescan. It is a
+conservative compatibility guard, not a browser encoding sniffer or proof of a
+browser's fallback encoding. Such representation rejections
 exclude only that article; malformed UTF-8 bytes and transport failures still
 invalidate origin completeness. Page timestamps must be exactly representable at
 microsecond precision; metadata allows ISO 8601 hour-only offsets, whereas HTML

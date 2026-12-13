@@ -1,6 +1,7 @@
 """RSS, sitemap and document-metadata evidence for public publications."""
 from datetime import timezone
 from email.utils import parsedate_to_datetime
+from html import unescape
 from html.parser import HTMLParser
 import re
 import time
@@ -39,6 +40,101 @@ def compatible_meta_encoding(attrs):
         if not match or not utf8_label(next(value for value in match.groups() if value is not None)):
             return False
     return True
+
+
+# Conservative byte-level encoding guard, independent of HTML tree metadata.
+# Scan the entire already size-bounded response rather than assuming that all
+# browsers stop their optional prescan after 1024 bytes.
+RAW_MARKUP = re.compile(rb"<!--|</?[A-Za-z]|<[!?/]")
+RAW_SPACE = b" \t\r\n\f"
+RAW_UTF8_BOM = b"\xef\xbb\xbf"
+
+
+def compatible_prescan_encoding(data):
+    if data.startswith(RAW_UTF8_BOM):
+        return True
+    if data.startswith((b"<\0?\0x\0", b"\0<\0?\0x")):
+        return False
+    # HTML encoding sniffing may fall back to a leading XML declaration.
+    if data.startswith(b"<?xml"):
+        end = data.find(b">")
+        if end < 0:
+            return False
+        declaration = data[:end]
+        offset = declaration.find(b"encoding")
+        if offset >= 0:
+            match = re.match(rb"""encoding[ \t\r\n\f]*=[ \t\r\n\f]*(?:"([^"]*)"|'([^']*)')""",
+                             declaration[offset:])
+            if not match or not utf8_label(next(value for value in match.groups()
+                                               if value is not None).decode("utf-8")):
+                return False
+    pos, size = 0, len(data)
+    while True:
+        token = RAW_MARKUP.search(data, pos)
+        if token is None:
+            return True
+        start, pos = token.span()
+        if token.group() == b"<!--":
+            end = data.find(b"-->", pos)
+            if end < 0:
+                return True
+            pos = end + 3
+            continue
+        # Other declarations and processing instructions end at the next >.
+        if token.group() in (b"<!", b"<?", b"</"):
+            end = data.find(b">", pos)
+            if end < 0:
+                return True
+            pos = end + 1
+            continue
+        is_meta = (data[start:start + 5].lower() == b"<meta" and
+                   start + 5 < size and data[start + 5] in RAW_SPACE + b"/")
+        if is_meta:
+            pos = start + 5
+        else:
+            while pos < size and data[pos] not in RAW_SPACE + b">":
+                pos += 1
+        attrs = []
+        # Byte prescan skips quoted attribute values in ordinary tags, but
+        # does not enter script/style/title/template content modes.
+        while pos < size:
+            while pos < size and data[pos] in RAW_SPACE + b"/":
+                pos += 1
+            if pos == size:
+                break
+            if data[pos] == ord(">"):
+                pos += 1
+                break
+            begin = pos
+            if data[pos] == ord("="):
+                pos += 1
+            while pos < size and data[pos] not in RAW_SPACE + b"=/>":
+                pos += 1
+            name = data[begin:pos]
+            while pos < size and data[pos] in RAW_SPACE:
+                pos += 1
+            value = b""
+            if pos < size and data[pos] == ord("="):
+                pos += 1
+                while pos < size and data[pos] in RAW_SPACE:
+                    pos += 1
+                if pos < size and data[pos] in b"\"'":
+                    quote = data[pos:pos + 1]
+                    end = data.find(quote, pos + 1)
+                    if end < 0:
+                        return not is_meta
+                    value, pos = data[pos + 1:end], end + 1
+                else:
+                    begin = pos
+                    while pos < size and data[pos] not in RAW_SPACE + b">":
+                        pos += 1
+                    value = data[begin:pos]
+            if is_meta:
+                # Use the same conservative compatibility policy as the
+                # active parser, not this scan as a publication evidence source.
+                attrs.append((name.lower().decode("utf-8"), unescape(value.decode("utf-8"))))
+        if is_meta and not compatible_meta_encoding(attrs):
+            return False
 
 
 class PageMeta(HTMLParser):
@@ -356,7 +452,9 @@ def verify_publication(client, row, source, cfg, now, sitemap=None):
     except ArticleRepresentationError:
         return None, "invalid_article_representation"
     text = decode_public_text(data, "utf-8-sig")
-    meta = PageMeta(utf8_bom=data.startswith(b"\xef\xbb\xbf"))
+    if not compatible_prescan_encoding(data):
+        return None, "invalid_article_representation"
+    meta = PageMeta(utf8_bom=data.startswith(RAW_UTF8_BOM))
     # Marked sections are context-dependent in HTML5 and not handled
     # consistently by HTMLParser across versions. Reject unsupported syntax
     # before tokenization, even in otherwise inert markup.

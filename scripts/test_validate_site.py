@@ -152,6 +152,17 @@ class SiteValidationTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "sitemap DTD"):
             site.validate()
 
+    def test_sitemap_requires_one_entry(self):
+        path = self.root / "sitemap.xml"
+        original = path.read_text(encoding="utf-8")
+        for extra in ("<url/>", "<url><lastmod>2026-12-10</lastmod></url>"):
+            with self.subTest(extra=extra):
+                path.write_text(original.replace("</urlset>", extra + "</urlset>"), encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, "sitemap mismatch"):
+                    site.validate()
+        path.write_text(original, encoding="utf-8")
+        site.validate()
+
     def test_stage_only_public_files(self):
         (self.root / "README.md").write_text("not public", encoding="utf-8")
         stage = self.root / "output"
