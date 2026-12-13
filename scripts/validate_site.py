@@ -143,7 +143,8 @@ def validate(root=None):
     require("<!DOCTYPE" not in xml and "<!ENTITY" not in xml, "sitemap DTD or entity declaration")
     sitemap = ET.fromstring(xml)
     require(sitemap.tag == "{" + ns["s"] + "}urlset", "invalid sitemap root")
-    require([loc.text for loc in sitemap.findall("./s:url/s:loc", ns)] == [CANONICAL],
+    locs = sitemap.findall("./s:url/s:loc", ns)
+    require(len(locs) == 1 and not len(locs[0]) and locs[0].text == CANONICAL,
             "sitemap mismatch")
     robots = (root / "robots.txt").read_text(encoding="utf-8").splitlines()
     require([line for line in robots if line.startswith("Sitemap:")] ==

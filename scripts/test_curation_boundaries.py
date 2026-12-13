@@ -233,7 +233,8 @@ class BoundaryTest(unittest.TestCase):
         self.p = snapshot_test_policy()
         s = fixture(self.p)
         for name, body in (("robots.txt", "Sitemap: https://wrong.example/sitemap.xml\n"),
-                           ("sitemap.xml", '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://wrong.example/</loc></url></urlset>')):
+                           ("sitemap.xml", '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://wrong.example/</loc></url></urlset>'),
+                           ("sitemap.xml", (cp.ROOT / "sitemap.xml").read_text(encoding="utf-8").replace("</loc>", "<extra/>tail</loc>"))):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as root:
                 root = Path(root)
                 source = root / "source"

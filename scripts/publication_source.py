@@ -20,7 +20,7 @@ import github_source as gh
 # Do not reinterpret contradictory declarations using browser precedence:
 # a source must not claim an encoding incompatible with our UTF-8 parser.
 META_CONTENT_TYPE = re.compile(
-    r"""text/html[ \t]*;[ \t]*charset[ \t]*=[ \t]*(?:"([^"]+)"|'([^']+)'|([^ \t;]+))[ \t]*""",
+    r"""text/html[ \t\r\n\f]*;[ \t\r\n\f]*charset[ \t\r\n\f]*=[ \t\r\n\f]*(?:"([^"]+)"|'([^']+)'|([^ \t\r\n\f;]+))[ \t\r\n\f]*""",
     re.IGNORECASE | re.ASCII)
 
 
@@ -57,8 +57,9 @@ class PageMeta(HTMLParser):
     FOREIGN_INTEGRATION = frozenset(
         ("foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml"))
 
-    def __init__(self):
+    def __init__(self, *, utf8_bom=False):
         super().__init__(convert_charrefs=True)
+        self.utf8_bom = utf8_bom
         self.langs, self.canonicals, self.published, self.og_urls = [], [], [], []
         self.ambiguous = False
         self.incompatible_encoding = False
@@ -139,6 +140,12 @@ class PageMeta(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if self.plaintext:
             return
+        # Encoding prescan precedes template/tree processing. An explicit
+        # UTF-8 BOM fixes browser decoding, but absent that proof even inert
+        # declarations can influence encoding; reject conservatively.
+        if (tag == "meta" and not (self.template_depth and self.utf8_bom) and
+                not compatible_meta_encoding(attrs)):
+            self.incompatible_encoding = True
         # A time element without datetime must not have element descendants.
         # Leave its reserved publication value invalid on malformed markup.
         self.time_text = None
@@ -176,8 +183,6 @@ class PageMeta(HTMLParser):
             self.template_depth += 1
         if self.template_depth:
             return
-        if tag == "meta" and not compatible_meta_encoding(attrs):
-            self.incompatible_encoding = True
         # Frameset insertion modes are outside the supported metadata subset.
         # Do not treat tokens discarded by the HTML tree builder as evidence.
         if tag == "frameset":
@@ -346,12 +351,12 @@ def page_date(kind, value):
 
 def verify_publication(client, row, source, cfg, now, sitemap=None):
     core.need(date_authority_allowed(source), "invalid publication date authority")
-    meta = PageMeta()
     try:
         data = client.get(row["url"], source["host"], cfg["max_page_bytes"], "text/html")
     except ArticleRepresentationError:
         return None, "invalid_article_representation"
     text = decode_public_text(data, "utf-8-sig")
+    meta = PageMeta(utf8_bom=data.startswith(b"\xef\xbb\xbf"))
     # Marked sections are context-dependent in HTML5 and not handled
     # consistently by HTMLParser across versions. Reject unsupported syntax
     # before tokenization, even in otherwise inert markup.

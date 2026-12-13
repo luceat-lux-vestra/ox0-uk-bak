@@ -229,6 +229,7 @@ class PublicationTest(unittest.TestCase):
         cases = (
             ('<meta charset="UTF-8">', True),
             ('<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">', True),
+            ('<meta http-equiv="Content-Type" content="text/html;\n charset=UTF-8">', True),
             ('<meta content="text/html; charset=&quot;utf-8&quot;" http-equiv="content-type">', True),
             ('<meta charset="windows-1252">', False),
             ('<meta charset="utf-16le">', False),
@@ -240,8 +241,6 @@ class PublicationTest(unittest.TestCase):
             ('<meta http-equiv="content-type" content="text/html">', False),
             ('<meta charset="utf-8" http-equiv="content-type" content="text/html; charset=windows-1252">', False),
             ('<!-- <meta charset="windows-1252"> -->', True),
-            ('<template><meta charset="windows-1252"></template>', True),
-            ('<template><template><meta http-equiv="content-type" content="text/html; charset=windows-1252"></template></template>', True),
             ('<template><meta charset="utf-8"></template><meta charset="windows-1252">', False),
             ('<meta name="description" content="charset=windows-1252">', True),
         )
@@ -253,6 +252,19 @@ class PublicationTest(unittest.TestCase):
                         Client(html), self.row, self.source, self.cfg, NOW)
                     self.assertEqual(result is not None, accepted)
                     self.assertEqual(reason, None if accepted else "invalid_article_representation")
+
+    def test_template_encoding_is_independent_of_publication_metadata(self):
+        for declaration in ('<meta charset="windows-1252">',
+                            '<meta http-equiv="content-type" content="text/html; charset=windows-1252">'):
+            for wrapper in ("<template>{}</template>", "<template><template>{}</template></template>"):
+                for bom in ("", "\ufeff"):
+                    with self.subTest(declaration=declaration, wrapper=wrapper, bom=bool(bom)):
+                        html = bom + self.html().replace(
+                            "<head>", "<head>" + wrapper.format(declaration) + "<title>Caf\u00e9</title>")
+                        result, reason = publications.verify_publication(
+                            Client(html), self.row, self.source, self.cfg, NOW)
+                        self.assertEqual(result is not None, bool(bom))
+                        self.assertEqual(reason, None if bom else "invalid_article_representation")
 
     def test_invalid_article_utf8_preserves_collection_failure(self):
         class InvalidBytes:
