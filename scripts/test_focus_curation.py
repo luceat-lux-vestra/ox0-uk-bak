@@ -158,7 +158,8 @@ class PolicyTest(unittest.TestCase):
                      self.assertRaisesRegex(SystemExit, "prior snapshot schema mismatch"):
                     fc.main()
                 collect.assert_not_called()
-            for prior in ({"schema": 1, "selection": {}}, {"schema": 1, "selection": None},
+            for prior in ({"schema": 1, "as_of": "2026-01-01T00:00:00Z", "selection": {}},
+                          {"schema": 1, "as_of": "2026-01-01T00:00:00Z", "selection": None},
                           {}, None, {"selected": None}):
                 previous.write_text(json.dumps(prior), encoding="utf-8")
                 with self.subTest(prior=prior), patch("sys.argv", argv), \
@@ -167,12 +168,36 @@ class PolicyTest(unittest.TestCase):
                      self.assertRaisesRegex(SystemExit, "invalid prior selection"):
                     fc.main()
                 collect.assert_not_called()
-            for prior in ({"schema": 1, "selection": {"selected": []}}, {"selected": []}):
+            for prior in ({"schema": 1, "as_of": "2026-01-01T00:00:00Z", "selection": {"selected": []}}, {"selected": []}):
                 previous.write_text(json.dumps(prior), encoding="utf-8")
                 with patch("sys.argv", argv), patch.object(fc, "policy_load", return_value=p), \
                      patch.object(fc, "collect", side_effect=core.CollectionError("collection reached")), \
                      self.assertRaisesRegex(SystemExit, "collection reached"):
                     fc.main()
+
+    def test_cli_rejects_empty_observation_time_before_collection(self):
+        with patch("sys.argv", ["focus_curation.py", "--as-of", ""]), \
+             patch.object(fc, "policy_load", return_value=fixture_policy()), \
+             patch.object(fc, "collect") as collect, \
+             self.assertRaisesRegex(SystemExit, "invalid timestamp"):
+            fc.main()
+        collect.assert_not_called()
+
+    def test_previous_cli_checks_full_observation_timestamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = Path(tmp) / "previous.json"
+            argv = ["focus_curation.py", "--previous", str(previous), "--as-of", "2026-12-10T09:00:00Z"]
+            for stamp, expected in (("2026-12-10T18:00:00Z", "prior snapshot is after observation time"),
+                                    (None, "invalid timestamp"),
+                                    ("2026-12-10T09:00:00Z", "collection reached"),
+                                    ("2026-12-10T08:00:00Z", "collection reached")):
+                previous.write_text(json.dumps({"schema": 1, "as_of": stamp, "selection": {"selected": []}}), encoding="utf-8")
+                with self.subTest(stamp=stamp), patch("sys.argv", argv), \
+                     patch.object(fc, "policy_load", return_value=fixture_policy()), \
+                     patch.object(fc, "collect", side_effect=core.CollectionError("collection reached")) as collect, \
+                     self.assertRaisesRegex(SystemExit, expected):
+                    fc.main()
+                self.assertEqual(collect.call_count, int(expected == "collection reached"))
 
     def test_previous_cli_bounds_input_before_collection(self):
         with tempfile.TemporaryDirectory() as tmp:

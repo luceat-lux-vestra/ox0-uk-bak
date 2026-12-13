@@ -150,6 +150,11 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
                 # Do not accept bytes which browsers would decode using a
                 # conflicting HTTP charset. The staged text is UTF-8.
                 live_text_charset(media_types[0])
+                if url == vs.CANONICAL:
+                    dispositions = response.headers.get_all("Content-Disposition") or []
+                    core.need(not dispositions or (len(dispositions) == 1 and
+                              dispositions[0].split(";", 1)[0].strip().lower() == "inline"),
+                              "live homepage requires inline content disposition")
             return transport.read_bounded(response, limit)
     except HTTPError as exc:
         code = exc.code

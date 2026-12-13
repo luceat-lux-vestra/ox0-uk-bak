@@ -45,8 +45,11 @@ def verified_fix(api, repo, issue, now, cfg):
     # The most recent close/reopen event must be the current closure. GitHub's
     # event timestamp can follow closedAt (observed one second in live data).
     event = events[0]
-    core.need(event.get("__typename") == "ClosedEvent" and
-            closed <= core.utc(event.get("createdAt")) <= now, "current closure event not confirmed")
+    core.need(event.get("__typename") == "ClosedEvent", "current closure event not confirmed")
+    event_at = core.utc(event.get("createdAt"))
+    core.need(closed <= event_at, "current closure event not confirmed")
+    if event_at > now:
+        return None
     closer = event.get("closer")
     if closer is None:
         return None

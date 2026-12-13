@@ -147,7 +147,7 @@ def main():
     args = parser.parse_args()
     try:
         p = policy_load(args.policy)
-        now = utc(args.as_of) if args.as_of else datetime.now(timezone.utc)
+        now = utc(args.as_of) if args.as_of is not None else datetime.now(timezone.utc)
         # The Focus diagnostic can include complete ranked evidence, so use
         # the larger configured response cap rather than the preview-state cap.
         limit = p["collection"]["max_response_bytes"]
@@ -156,6 +156,7 @@ def main():
         if isinstance(previous, dict) and "selection" in previous:
             need(type(previous.get("schema")) is int and previous["schema"] == p["schema"],
                  "prior snapshot schema mismatch")
+            need(utc(previous.get("as_of")) <= now, "prior snapshot is after observation time")
             previous = previous["selection"]
         if args.previous:
             need(isinstance(previous, dict) and isinstance(previous.get("selected"), list),

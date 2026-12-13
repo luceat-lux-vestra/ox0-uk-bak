@@ -1,5 +1,5 @@
 """Offline independent tests for advanced public curation."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import unittest
 
 from curation_test_fixtures import publication_sources
@@ -79,6 +79,17 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(rows[0]["title"], "Concurrency")
         self.assertIsNone(rows[1]["feed_date"])
         self.assertNotIn("RAW BODY", str(rows))
+
+    def test_rss_numeric_zone_is_validated_before_normalization(self):
+        for zone, expected in (("+0060", None), ("-1260", None), ("+2400", None),
+                               ("+100", None), ("", None), ("GMT", "10:00:00"),
+                               ("-0000", "10:00:00"), ("+0100", "09:00:00"),
+                               ("-0130", "11:30:00")):
+            with self.subTest(zone=zone):
+                xml = (f"<rss><channel><item><title>Concurrency</title><link>{self.url}</link>"
+                       f"<pubDate>Wed, 09 Dec 2026 10:00:00 {zone}</pubDate></item></channel></rss>").encode()
+                row, = publications.parse_feed(xml, self.source, self.cfg, NOW)
+                self.assertEqual(row["feed_date"], "2026-12-09T" + expected + "+00:00" if expected else None)
 
     def test_feed_deduplicates_identical_rows_but_rejects_conflicts(self):
         item = f"<item><title>Concurrency</title><link>{self.url}</link></item>"
@@ -664,6 +675,14 @@ class ImpactTest(unittest.TestCase):
         self.issue = {"number": 12, "state": "closed", "state_reason": "completed",
                       "created_at": "2025-01-01T00:00:00Z", "closed_at": PAST}
 
+    def test_recent_outcome_handles_large_windows_and_exact_boundary(self):
+        cfg = dict(self.cfg, recent_fix_days=180)
+        cutoff = NOW - timedelta(days=180)
+        self.assertTrue(ranking.recent_outcome(cutoff, NOW, cfg))
+        self.assertFalse(ranking.recent_outcome(cutoff - timedelta(microseconds=1), NOW, cfg))
+        self.assertFalse(ranking.recent_outcome(NOW + timedelta(microseconds=1), NOW, cfg))
+        self.assertTrue(ranking.recent_outcome(cutoff, NOW, dict(cfg, recent_fix_days=10**9)))
+
     def test_explicit_fix(self):
         for body in ("Fixes #12", "", "Edited after merge", "Related to #12"):
             with self.subTest(body=body):
@@ -695,7 +714,7 @@ class ImpactTest(unittest.TestCase):
         from unittest.mock import patch
         api = FixAPI()
         original = api.issue_closure("upstream/product", 12)
-        for kind in ("missing", "commit", "project", "no_merge_commit", "delayed_event"):
+        for kind in ("missing", "commit", "project", "no_merge_commit", "delayed_event", "future_event"):
             with self.subTest(kind=kind):
                 data = deepcopy(original)
                 nodes = data["issue"]["timelineItems"]["nodes"]
@@ -705,6 +724,8 @@ class ImpactTest(unittest.TestCase):
                     nodes[0]["closer"] = {"__typename": "Commit" if kind == "commit" else "ProjectV2"}
                 elif kind == "no_merge_commit":
                     nodes[0]["closer"]["mergeCommit"] = None
+                elif kind == "future_event":
+                    nodes[0]["createdAt"] = (NOW + timedelta(seconds=1)).isoformat()
                 else:
                     nodes[0]["createdAt"] = "2026-12-09T10:00:01Z"
                 with patch.object(api, "issue_closure", return_value=data):

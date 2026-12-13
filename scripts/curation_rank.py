@@ -161,7 +161,10 @@ def evidence_score(body, cfg):
 
 
 def recent_outcome(at, now, cfg):
-    return now - timedelta(days=cfg["recent_fix_days"]) <= at <= now
+    if at > now:
+        return False
+    elapsed = now - at
+    return (elapsed.days, elapsed.seconds, elapsed.microseconds) <= (cfg["recent_fix_days"], 0, 0)
 
 
 def impact_rank(rows, cfg):

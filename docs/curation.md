@@ -365,8 +365,9 @@ English translation or publication dates.
 `scripts/curation_preview.py` collects all four sections and builds a new
 preview directory only after all collection, projection and rendering succeed:
 
-    python3 scripts/curation_preview.py --output /tmp/ox0-preview
-    python3 scripts/curation_preview.py --output /tmp/ox0-next --previous /tmp/ox0-preview/snapshot.json
+    preview_root="$(mktemp -d)"
+    python3 scripts/curation_preview.py --output "$preview_root/first"
+    python3 scripts/curation_preview.py --output "$preview_root/next" --previous "$preview_root/first/snapshot.json"
 
 The caller supplies a narrowly scoped read-only public-data token via
 GITHUB_TOKEN. A single injected UTC observation time anchors collection and

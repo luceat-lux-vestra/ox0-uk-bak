@@ -64,7 +64,7 @@ def load():
             core.need(host == "blog.ox0.uk" and core.positive(c["id"]) and
                     all(core.SLUG.fullmatch(c[k]) and c[k] not in {".", ".."}
                         for k in ("repo", "directory", "manifest")) and
-                    core.positive(c["max_entries"]) and c["max_entries"] <= 1000,
+                    core.positive(c["max_entries"]) and 2 <= c["max_entries"] <= 1000,
                     "invalid public locale catalogue")
     for signal in a["impact"]["signals"].values():
         re.compile(signal["pattern"], re.I)

@@ -121,6 +121,26 @@ class TransportTest(unittest.TestCase):
         opener.open.return_value = res
         self.assertEqual(publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1), b"{}")
 
+    def test_live_homepage_requires_inline_disposition(self):
+        url = vs.CANONICAL
+        opener = MagicMock()
+        for dispositions, allowed in (([], True), (["Inline; filename=site.html"], True),
+                                      (["attachment"], False), (["ATTACHMENT; filename=site.html"], False),
+                                      (["inline", "attachment"], False), (["unknown"], False)):
+            with self.subTest(dispositions=dispositions):
+                res = response(length=2, url=url)
+                res.headers["Content-Type"] = "text/html; charset=utf-8"
+                for value in dispositions:
+                    res.headers["Content-Disposition"] = value
+                opener.open.return_value = res
+                if allowed:
+                    self.assertEqual(publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1, live=True), b"{}")
+                else:
+                    with self.assertRaisesRegex(core.CollectionError, "inline content disposition"):
+                        publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1, live=True)
+                    res.read.assert_not_called()
+                self.assertEqual(publics.request_public(opener, url, "ox0.uk", 10, "*/*", 1), b"{}")
+
     def test_live_text_artifacts_require_compatible_charset(self):
         opener = MagicMock()
         for url, media in ((vs.CANONICAL, "text/html"),
@@ -305,7 +325,7 @@ class TransportTest(unittest.TestCase):
             self.assertEqual(request.get_header("Accept-encoding"), "identity")
             self.assertEqual(request.get_header("User-agent"), "ox0-public-verification")
 
-    def test_live_matches_hard_deadline_and_verification_retry(self):
+    def test_live_matches_hard_deadline(self):
         self.p["collection"]["timeout_seconds"] = 1
         self.p["publication"].update(max_live_file_bytes=10, verification_attempts=2,
                                      verification_interval_seconds=1)
@@ -313,15 +333,22 @@ class TransportTest(unittest.TestCase):
         run = publics.run_public_worker
 
         def slow_worker(command, timeout, limit):
-            # Simulate a body that keeps producing data but never completes
-            # within the configured wall-clock request deadline.
+            # The eventual body is valid and matches the digest; only lateness
+            # can make this worker fail.
+            self.assertEqual((timeout, limit), (1, 10))
             return run([sys.executable, "-c",
-                        "import sys,time; [(sys.stdout.buffer.write(b'x'), sys.stdout.flush(), time.sleep(0.1)) for _ in range(100)]"],
+                        "import sys,time; sys.stdout.buffer.write(b'{'); sys.stdout.flush(); time.sleep(2); sys.stdout.buffer.write(b'}')"],
                        timeout, limit)
 
         with patch.object(publics, "run_public_worker", side_effect=slow_worker) as worker:
             self.assertFalse(pub.live_matches(self.p, files))
             worker.assert_called_once()
+
+    def test_verification_retry_after_worker_deadline(self):
+        self.p["collection"]["timeout_seconds"] = 1
+        self.p["publication"].update(max_live_file_bytes=10, verification_attempts=2,
+                                     verification_interval_seconds=1)
+        files = {name: sha256(b"{}").hexdigest() for name in vs.PUBLIC}
         with patch.object(publics, "run_public_worker",
                           side_effect=[core.CollectionError("public source deadline exceeded")] +
                                       [b"{}"] * len(vs.PUBLIC)) as worker, \
@@ -488,6 +515,18 @@ class SourcePolicyTest(unittest.TestCase):
         p["advanced"]["publications"]["sources"] = []
         with patch.object(core, "policy_load", return_value=p), self.assertRaisesRegex(core.CollectionError, "incomplete publication sources"):
             ac.load()
+
+    def test_writing_locale_cap_must_admit_at_least_one_entry(self):
+        p = ac.load()
+        writing = next(x for x in p["advanced"]["publications"]["sources"] if x["host"] == "blog.ox0.uk")
+        for cap in (1, 2, 1000, 1001):
+            writing["locale_catalogue"]["max_entries"] = cap
+            with self.subTest(cap=cap), patch.object(core, "policy_load", return_value=p):
+                if 2 <= cap <= 1000:
+                    self.assertIs(ac.load(), p)
+                else:
+                    with self.assertRaisesRegex(core.CollectionError, "invalid public locale catalogue"):
+                        ac.load()
 
     def test_writing_locale_cannot_be_removed(self):
         p = ac.load()
