@@ -161,7 +161,7 @@ class IsolationTest(unittest.TestCase):
             lambda: publications.verify_publication(client, row, source, cfg, NOW),
         ):
             with self.subTest(parser=parser):
-                self.latest.side_effect = lambda *args: parser()
+                self.latest.side_effect = lambda *args, deadline=None: parser()
                 s = self.collect()
                 self.assertEqual(s["unavailable"], ["latest"])
                 self.assertEqual(s["sections"]["focus"], self.cards["focus"])

@@ -408,10 +408,12 @@ class PublicationTest(unittest.TestCase):
         for index, revoked in enumerate((None, focus_id, featured_id)):
             with self.subTest(revoked=revoked):
                 phase = []
+                deadlines = []
                 def metadata(api, p, row):
                     phase.append(("metadata", row["id"]))
                     return (not ("latest" in phase and row["id"] == revoked), "main")
-                def latest(*args):
+                def latest(*args, deadline=None):
+                    deadlines.append(deadline)
                     phase.append("latest")
                     return [], {}
                 def featured(*args):
@@ -431,6 +433,9 @@ class PublicationTest(unittest.TestCase):
                     with patch.object(cp, "build", side_effect=core.CollectionError("temporary")):
                         result = pub.refresh(self.p, None, None, NOW, self.root / ("retry-" + str(index)), self.state)
                     self.assertEqual(result["mode"], "retained" if revoked is None else "safe_shell")
+                    self.assertEqual(len(deadlines), 2)
+                    self.assertIsNone(deadlines[0])
+                    self.assertIsInstance(deadlines[1], float)
                     self.assertEqual(self.state.read_bytes(), old)
 
     def test_retention_reapplies_merged_pr_recency(self):
