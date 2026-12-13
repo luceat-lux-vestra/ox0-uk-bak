@@ -63,7 +63,7 @@ def compatible_prescan_encoding(data):
         if end < 0:
             return False
         declaration = data[:end]
-        assignment = re.search(rb"encoding[ \t\r\n\f]*=", declaration)
+        assignment = re.search(rb"encoding[\x00-\x20]*=", declaration)
         if assignment is not None:
             offset = assignment.start()
             match = re.match(rb"""encoding[ \t\r\n\f]*=[ \t\r\n\f]*(?:"([^"]*)"|'([^']*)')""",
@@ -233,32 +233,6 @@ def refresh_directive(tag, attrs):
             (value or "").strip(" \t\r\n\f").lower() == "refresh" for key, value in attrs)
 
 
-class NoscriptRefresh(HTMLParser):
-    """Inspect scripting-disabled markup for redirects only, never metadata."""
-    CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + (
-        "title", "textarea", "xmp", "iframe", "noembed", "noframes")
-
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.active = False
-        self.template_depth = 0
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "template":
-            self.template_depth += 1
-        if not self.template_depth and refresh_directive(tag, attrs):
-            self.active = True
-
-    def handle_startendtag(self, tag, attrs):
-        self.handle_starttag(tag, attrs)
-        if tag in self.CDATA_CONTENT_ELEMENTS:
-            self.set_cdata_mode(tag)
-
-    def handle_endtag(self, tag):
-        if tag == "template" and self.template_depth:
-            self.template_depth -= 1
-
-
 class PageMeta(HTMLParser):
     # Treat scripting-enabled noscript and other text-only elements as
     # opaque, including fake nested tags in their literal text.
@@ -275,9 +249,14 @@ class PageMeta(HTMLParser):
     FOREIGN_INTEGRATION = frozenset(
         ("foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml"))
 
-    def __init__(self, *, utf8_bom=False):
+    def __init__(self, *, utf8_bom=False, scripting=True):
         super().__init__(convert_charrefs=True)
         self.utf8_bom = utf8_bom
+        self.scripting = scripting
+        self.has_noscript = False
+        if not scripting:
+            self.CDATA_CONTENT_ELEMENTS = tuple(tag for tag in self.CDATA_CONTENT_ELEMENTS
+                                                if tag != "noscript")
         self.langs, self.canonicals, self.published, self.og_urls = [], [], [], []
         self.ambiguous = False
         self.incompatible_encoding = False
@@ -321,11 +300,6 @@ class PageMeta(HTMLParser):
     def handle_data(self, data):
         if self.plaintext:
             return
-        if self.cdata_elem == "noscript" and not self.template_depth and not self.foreign_contexts:
-            probe = NoscriptRefresh()
-            probe.feed(data)
-            probe.close()
-            self.active_refresh |= probe.active
         if self.time_text is not None:
             raw = self.raw_data_fragment()
             if (not raw or ambiguous_numeric_reference(raw) or unescape(raw) != data):
@@ -409,6 +383,10 @@ class PageMeta(HTMLParser):
             self.push_foreign_context(tag)
             return
         if self.foreign_contexts:
+            # A meta token can leave foreign content or enter HTML at an
+            # integration point. Do not miss a possible redirect there.
+            if not self.template_depth and refresh_directive(tag, attrs):
+                self.active_refresh = True
             if (tag in self.FOREIGN_BREAKOUT or
                     (tag == "font" and any(key in {"color", "face", "size"} for key, _ in attrs)) or
                     (self.foreign_integration and tag in {"html", "link", "meta", "time", "template",
@@ -435,12 +413,18 @@ class PageMeta(HTMLParser):
             self.template_depth += 1
         if self.template_depth:
             return
+        if tag == "noscript":
+            self.has_noscript = True
         if refresh_directive(tag, attrs):
             self.active_refresh = True
         # Frameset insertion modes are outside the supported metadata subset.
         # Do not treat tokens discarded by the HTML tree builder as evidence.
         if tag == "frameset":
             self.ambiguous = True
+            return
+        # The alternate scripting-disabled pass is only a redirect guard;
+        # never use fallback markup as publication evidence.
+        if not self.scripting:
             return
         relevant = {"html": {"lang"}, "link": {"rel", "href"},
                     "meta": {"property", "itemprop", "content"}, "time": {"itemprop", "datetime"}}
@@ -667,12 +651,21 @@ def verify_publication(client, row, source, cfg, now, sitemap=None):
     try:
         meta.feed(text)
         meta.close()
+        alternate = None
+        if meta.has_noscript:
+            alternate = PageMeta(utf8_bom=meta.utf8_bom, scripting=False)
+            alternate.feed(text)
+            alternate.close()
     except ValueError:
         # Malformed character references in active markup cannot establish
         # trustworthy metadata, but must not discard healthy sibling articles.
         return None, "ambiguous_page_metadata"
-    if meta.incompatible_encoding or meta.active_refresh:
+    if (meta.incompatible_encoding or meta.active_refresh or
+            (alternate is not None and alternate.active_refresh)):
         return None, "invalid_article_representation"
+    if alternate is not None and (alternate.ambiguous or alternate.foreign_contexts or
+            alternate.template_depth or alternate.cdata_elem not in (None, "plaintext")):
+        return None, "ambiguous_page_metadata"
     if (meta.ambiguous or meta.foreign_contexts or meta.template_depth or
             meta.cdata_elem not in (None, "plaintext")):
         return None, "ambiguous_page_metadata"

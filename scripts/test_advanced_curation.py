@@ -290,6 +290,15 @@ class PublicationTest(unittest.TestCase):
                 self.assertIsNotNone(result)
                 self.assertIsNone(reason)
 
+    def test_xml_prescan_control_byte_assignment(self):
+        for control in ("\x00", "\x0b", "\x1f"):
+            with self.subTest(control=repr(control)):
+                html = '<?xml version="1.0" encoding' + control + '="windows-1252"?>' + self.html()
+                result, reason = publications.verify_publication(
+                    Client(html), self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(result)
+                self.assertEqual(reason, "invalid_article_representation")
+
     def test_template_encoding_is_independent_of_publication_metadata(self):
         for declaration in ('<meta charset="windows-1252">',
                             '<meta http-equiv="content-type" content="text/html; charset=windows-1252">'):
@@ -814,6 +823,21 @@ else:
                 result, reason = publications.verify_publication(
                     Client(self.html().replace("<head>", "<head>" + fragment)),
                     self.row, self.source, self.cfg, NOW)
+                self.assertEqual(result is not None, valid)
+                self.assertEqual(reason, None if valid else "invalid_article_representation")
+
+    def test_noscript_refresh_preserves_document_and_foreign_context(self):
+        directive = '<meta http-equiv="refresh" content="0;url=/">'
+        for fragment, valid in (
+                ("<noscript><!--</noscript><template>-->" + directive + "</template></noscript>", False),
+                ("<noscript><svg><title>" + directive + "</title></svg></noscript>", False),
+                ("<noscript><title>" + directive + "</title></noscript>", True),
+                ("<noscript><template>" + directive + "</template></noscript>", True),
+                ("<noscript><svg><title>Illustration</title></svg></noscript>", True)):
+            with self.subTest(fragment=fragment):
+                html = self.html().replace("</html>", "<body>" + fragment + "</body></html>")
+                result, reason = publications.verify_publication(
+                    Client(html), self.row, self.source, self.cfg, NOW)
                 self.assertEqual(result is not None, valid)
                 self.assertEqual(reason, None if valid else "invalid_article_representation")
 
