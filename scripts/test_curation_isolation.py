@@ -30,6 +30,8 @@ real_latest_cards = cp.latest_cards
 class IsolationTest(unittest.TestCase):
     def setUp(self):
         self.p = snapshot_test_policy()
+        # These fixtures exercise retention, not the production state byte cap.
+        self.p["publication"]["max_state_bytes"] = 64 * 1024
         self.s = fixture(self.p)
         self.cards = self.s["sections"]
         self.stack = ExitStack()
@@ -283,6 +285,17 @@ class IsolationTest(unittest.TestCase):
                 with self.assertRaises(type(failure)) as raised:
                     real_collect_latest(None, self.p, NOW, isolate=True)
                 self.assertIs(type(raised.exception), type(failure))
+
+    def test_mixed_publication_failures_preserve_visibility_error(self):
+        sources = self.p["advanced"]["publications"]["sources"]
+        self.assertGreater(len(sources), 1)
+        failures = [core.CollectionError("outage") for _ in sources[:-1]]
+        failures.append(core.VisibilityError("revoked"))
+        with patch.object(publications, "collect_publication_source", side_effect=failures) as collect:
+            with self.assertRaises(core.VisibilityError) as raised:
+                real_collect_latest(None, self.p, NOW, isolate=True)
+            self.assertIs(type(raised.exception), core.VisibilityError)
+            self.assertEqual(collect.call_count, len(sources))
 
     def test_real_repository_identity_failure_suppresses_both_project_sections(self):
         class API:
