@@ -190,7 +190,7 @@ def safe_shell(p, now, public):
                 "sections": sections, "content_sha256": cp.digest(sections)}
     html = cp.render(p, snapshot, now, cp.TEMPLATE.read_text(encoding="utf-8"))
     html = html.replace(cp.empty(), cp.unavailable_message())
-    public.mkdir(parents=True, exist_ok=False)
+    cp.make_public_directory(public, parents=True)
     for name in vs.PUBLIC:
         if name == "index.html":
             (public / name).write_bytes(html.encode("utf-8"))

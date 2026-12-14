@@ -258,10 +258,13 @@ class LocaleTest(unittest.TestCase):
         url = "https://blog.ox0.uk/english/"
         feed_url = "https://blog.ox0.uk" + self.source["path"]
         reads = []
+        clock = [0]
 
         class Feed:
             def get(self, link, host, limit, accept):
                 reads.append(link)
+                if link == url:
+                    clock[0] += 17
                 if link == feed_url:
                     return (f"<rss><channel><item><title>English article</title><link>{url}</link>"
                             "<pubDate>Wed, 09 Dec 2026 10:00:00 GMT</pubDate></item></channel></rss>").encode()
@@ -289,15 +292,19 @@ class LocaleTest(unittest.TestCase):
         api = gh.GitHub(self.p)
         for revoked in (False, True):
             reads.clear()
+            clock[0] = 0
             def run(*args, **kwargs):
                 request = core.decode_json(kwargs["input"], "worker request")
                 if request["eligibility_only"]:
                     self.assertIn(url, reads)
+                    self.assertEqual(kwargs["timeout"], 103)
                     return subprocess.CompletedProcess([], 3 if revoked else 0, b'{}', b"")
                 self.assertNotIn(url, reads)
+                self.assertEqual(kwargs["timeout"], 120)
                 return subprocess.CompletedProcess([], 0, b'{"english":"en"}', b"")
 
             with self.subTest(bounded=True, revoked=revoked), patch.object(
+                    publications.time, "monotonic", side_effect=lambda: clock[0]), patch.object(
                     bl.subprocess, "run", side_effect=run) as worker:
                 if revoked:
                     with self.assertRaises(core.VisibilityError) as raised:

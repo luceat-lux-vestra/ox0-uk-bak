@@ -296,6 +296,7 @@ class PageMeta(HTMLParser):
         self.foreign_counts = {}
         self.html_ancestors = []
         self.html_positions = {}
+        self.scope_positions = []
         self.foreign_integration = 0
         self.plaintext = False
         self.time_text = None
@@ -374,6 +375,8 @@ class PageMeta(HTMLParser):
             index = self.html_positions[tag][-1]
             # Each tracked element is removed at most once, including
             # mismatched closes that implicitly discard intervening tags.
+            while self.scope_positions and self.scope_positions[-1] >= index:
+                self.scope_positions.pop()
             while len(self.html_ancestors) > index:
                 closed = self.html_ancestors.pop()
                 positions = self.html_positions[closed]
@@ -433,6 +436,8 @@ class PageMeta(HTMLParser):
             return
         if tag not in {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
                        "meta", "param", "source", "track", "wbr"}:
+            if any(key == "itemscope" for key, _ in attrs):
+                self.scope_positions.append(len(self.html_ancestors))
             self.html_positions.setdefault(tag, []).append(len(self.html_ancestors))
             self.html_ancestors.append(tag)
         if tag == "plaintext":
@@ -498,10 +503,15 @@ class PageMeta(HTMLParser):
         if tag == "meta" and data.get("property") == "og:url":
             self.og_urls.append(data.get("content"))
         properties = re.split(r"[ \t\r\n\f]+", data.get("itemprop") or "")
-        if tag == "meta" and (data.get("property") in {"article:published_time", "datePublished"} or
-                              any(prop in {"article:published_time", "datePublished"} for prop in properties)):
+        # Without a verified mapping from a Microdata item to the candidate
+        # URL, its dates are not document-level publication evidence.
+        # Fall back to the origin's existing date authority instead.
+        document_date = not self.scope_positions and "itemscope" not in data
+        if document_date and tag == "meta" and (
+                data.get("property") in {"article:published_time", "datePublished"} or
+                any(prop in {"article:published_time", "datePublished"} for prop in properties)):
             self.published.append(("meta", data.get("content")))
-        if tag == "time" and "datePublished" in properties:
+        if document_date and tag == "time" and "datePublished" in properties:
             if "datetime" not in data:
                 self.time_text = (len(self.published), [])
             self.published.append(("time", data.get("datetime")))
@@ -635,7 +645,8 @@ def parse_sitemap(data, host, cfg):
     ns = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
     core.need(root.tag == ns + "urlset", "unexpected sitemap structure")
     def extension(element):
-        return element.tag.startswith("{") and not element.tag.startswith(ns)
+        return (element.tag.startswith("{") and not element.tag.startswith(ns) and
+                all(not child.tag.startswith(ns) for child in element.iter()))
 
     core.need(xml_element_only_content(root) and
               all(child.tag == ns + "url" or extension(child) for child in root),

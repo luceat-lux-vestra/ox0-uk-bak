@@ -138,7 +138,10 @@ def collect_impact(api, p, now):
                    "url": "https://github.com/" + repo + ("/pull/" if kind == "pr" else "/issues/") +
                    str(number), "kind": "report"}
             if kind == "pr":
-                if raw.get("state") != "closed" or raw.get("merged") is not True:
+                if raw.get("state") != "closed":
+                    continue
+                core.need(type(raw.get("merged")) is bool, "unknown external merge status")
+                if not raw["merged"]:
                     continue
                 core.need(isinstance(raw.get("merged_at"), str) and bool(raw["merged_at"]),
                           "missing external merge timestamp")

@@ -492,11 +492,20 @@ class TemplateMarkers(HTMLParser):
                 return True
         return False
 
+    def require_no_foreign_breakout(self, tag, attrs):
+        if self.foreign_content():
+            core.need(tag not in publications.PageMeta.FOREIGN_BREAKOUT and
+                      not (tag == "font" and any(key in {"color", "face", "size"}
+                                                for key, _ in attrs)),
+                      "template marker structure: foreign content breakout")
+
     def handle_starttag(self, tag, attrs):
+        self.require_no_foreign_breakout(tag, attrs)
         if tag not in self.VOID or self.foreign_content():
             self.stack.append((tag, dict(attrs)))
 
     def handle_startendtag(self, tag, attrs):
+        self.require_no_foreign_breakout(tag, attrs)
         core.need(tag in self.VOID or tag in {"svg", "math"} or self.foreign_content(),
                   "template marker structure: non-void self-closing tag")
 
@@ -667,6 +676,14 @@ def commit_directory(source, target):
         raise PreviewCommitError("atomic no-replace directory commit failed") from exc
 
 
+def make_public_directory(path, *, parents=False):
+    path.mkdir(mode=0o700, parents=parents)
+    if os.name == "posix":
+        # The owning process must be able to populate, validate and remove
+        # this private tree regardless of the caller's restrictive umask.
+        path.chmod(0o700)
+
+
 def remove_staging(path, **kwargs):
     """After identity verification, remove an empty tree without opening it."""
     try:
@@ -705,6 +722,8 @@ def staged_directory(target):
                 if parent_fd is not None and not os.path.samestat(parent.stat(), os.fstat(parent_fd)):
                     raise PreviewCommitError("staging parent moved")
             try:
+                if os.name == "posix":
+                    tmp.chmod(0o700)
                 yield tmp
                 require_original_parent()
                 commit_directory(tmp, work_parent / target.name)
@@ -788,7 +807,7 @@ def build(p, api, client, now, target, previous=None, *, isolate=False, before_c
     # the source tree or previous output.
     with staged_directory(target) as tmp:
         public = tmp / "public"
-        public.mkdir()
+        make_public_directory(public)
         (public / "index.html").write_bytes(html.encode("utf-8"))
         for name in vs.PUBLIC:
             if name != "index.html":

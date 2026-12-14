@@ -959,6 +959,25 @@ else:
         self.assertEqual(row["published"], "2026-12-09T10:00:00+00:00")
         self.assertEqual(row["date_source"], "page_publication_metadata")
 
+    def test_unbound_microdata_dates_use_origin_fallback(self):
+        prefix = self.html(date=None).replace("</html>", "<body>")
+        for date in (f'<time itemprop="datePublished" datetime="{PAST}"></time>',
+                     f'<time itemprop="datePublished">{PAST}</time>',
+                     f'<meta itemprop="datePublished" content="{PAST}">'):
+            for scope in (f'<aside itemscope>{date}</aside>',
+                          f'<article itemscope><div itemscope>{date}</div></article>',
+                          f'<aside itemscope>{date.replace(PAST, "invalid")}</aside>'):
+                with self.subTest(scope=scope):
+                    result, reason = publications.verify_publication(
+                        Client(prefix + scope + "</body></html>"), self.row, self.source, self.cfg, NOW)
+                    self.assertIsNone(reason)
+                    self.assertIsNone(result["published"])
+                    self.assertEqual(result["date_source"], "feed_order_only")
+                    result, reason = publications.verify_publication(
+                        Client(prefix + scope + date + "</body></html>"), self.row, self.source, self.cfg, NOW)
+                    self.assertIsNone(reason)
+                    self.assertEqual(result["date_source"], "page_publication_metadata")
+
     def test_time_text_publication_evidence_requires_absent_datetime(self):
         prefix = self.html(date=None).replace("</html>", "<body>")
         for fragment in (f'<time itemprop="datePublished"> {PAST} </time>',
@@ -1145,6 +1164,18 @@ else:
                                             self.blog, self.cfg, NOW, {url})
         self.assertIsNone(row)
         self.assertEqual(reason, "canonical_not_confirmed")
+
+    def test_sitemap_extensions_cannot_wrap_core_fields(self):
+        start = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:x="urn:extension">'
+        entry = f'<url><loc>{self.url}</loc></url>'
+        for body in (f'<x:wrapper>{entry}</x:wrapper>',
+                     f'<url><loc>{self.url}</loc><x:wrapper><loc>{self.url}</loc></x:wrapper></url>',
+                     f'<url><loc>{self.url}</loc><x:wrapper><x:nested>{entry}</x:nested></x:wrapper></url>'):
+            with self.subTest(body=body), self.assertRaisesRegex(core.CollectionError, "invalid sitemap"):
+                publications.parse_sitemap((start + body + '</urlset>').encode(), self.source["host"], self.cfg)
+        body = f'<url><loc>{self.url}</loc><x:image><x:loc>https://example.org/image</x:loc></x:image></url>'
+        self.assertEqual(publications.parse_sitemap((start + body + '</urlset>').encode(),
+                                                    self.source["host"], self.cfg), {self.url})
 
     def test_sitemap_is_bounded_same_origin_xml(self):
         start = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
@@ -1539,6 +1570,9 @@ class ImpactTest(unittest.TestCase):
                 ({"number": True}, None, "external contribution identity mismatch"),
                 ({"number": 1.0}, None, "external contribution identity mismatch"),
                 ({"merged": False, "merged_at": None}, 0, None),
+                ({"merged": None}, None, "unknown external merge status"),
+                ({"merged": 0}, None, "unknown external merge status"),
+                ({"merged": "false"}, None, "unknown external merge status"),
                 ({"merged_at": None}, None, "missing external merge timestamp"),
                 ({"merged_at": ""}, None, "missing external merge timestamp")):
             with self.subTest(changes=changes), patch.object(contributions.gh, "search_history",

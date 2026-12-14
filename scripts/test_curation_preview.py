@@ -421,6 +421,13 @@ class SnapshotTest(unittest.TestCase):
             with self.subTest(decoration=decoration), self.assertRaisesRegex(core.CollectionError, "template marker"):
                 cp.render(self.p, self.s, NOW, self.template.replace(hero, decoration))
 
+    def test_foreign_breakout_before_marker_is_rejected(self):
+        marker = "<!-- CURATION:FOCUS -->"
+        for decoration in ('<svg><div hidden=""/></svg>', '<svg><div hidden></div></svg>',
+                           '<math><p hidden/></math>', '<svg><font color="red"/></svg>'):
+            with self.subTest(decoration=decoration), self.assertRaisesRegex(core.CollectionError, "foreign content breakout"):
+                cp.render(self.p, self.s, NOW, self.template.replace(marker, decoration + marker))
+
     def test_invalid_publication_byte_limits_fail_before_collection(self):
         with tempfile.TemporaryDirectory() as root, patch.object(cp, "collect") as collect:
             target = Path(root) / "preview"
@@ -477,6 +484,26 @@ class SnapshotTest(unittest.TestCase):
                 recursive.assert_not_called()
                 self.assertEqual(str(raised.exception.__cause__), "original staging failure")
                 self.assertEqual(list(Path(root).iterdir()), [])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "POSIX mode semantics required")
+    def test_staging_directory_permissions_survive_restrictive_umask(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / "preview"
+            for mask in (0o400, 0o777):
+                old = cp.os.umask(mask)
+                try:
+                    with self.subTest(mask=mask), self.assertRaises(cp.PreviewCommitError) as raised:
+                        with cp.staged_directory(target) as staging:
+                            public = staging / "public"
+                            cp.make_public_directory(public)
+                            self.assertEqual(staging.stat().st_mode & 0o777, 0o700)
+                            self.assertEqual(public.stat().st_mode & 0o777, 0o700)
+                            (public / "artifact").write_bytes(b"data")
+                            raise PermissionError("original validation failure")
+                    self.assertEqual(str(raised.exception.__cause__), "original validation failure")
+                    self.assertEqual(list(Path(root).iterdir()), [])
+                finally:
+                    cp.os.umask(old)
 
     def test_staging_pins_parent_across_symlink_retarget(self):
         for fail in (False, True):
