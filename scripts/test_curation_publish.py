@@ -330,6 +330,35 @@ class PublicationTest(unittest.TestCase):
         self.assertFalse(result["deploy"])
         self.assertEqual(self.state.read_bytes(), old)
 
+    def test_local_retention_failure_never_publishes_safe_shell(self):
+        self.p["publication"]["retain_max_age_hours"] = 48
+        self.s = fixture(self.p)
+        self.fresh(False)
+        old = self.state.read_bytes()
+        original_text, original_bytes = Path.read_text, Path.read_bytes
+        for method, path, original in (("read_text", cp.TEMPLATE, original_text),
+                                       ("read_bytes", cp.ROOT / "styles.css", original_bytes)):
+            target = self.root / ("local-failure-" + method)
+            failures = []
+
+            def read(file, *args, **kwargs):
+                if file == path and not failures:
+                    failures.append(file)
+                    raise OSError("transient local read")
+                return original(file, *args, **kwargs)
+
+            with self.subTest(method=method), patch.object(
+                    cp, "build", side_effect=core.CollectionError("source outage")), patch.object(
+                    Path, method, read), patch.object(pub, "safe_shell") as shell, patch.object(
+                    pub, "live_matches") as live, self.assertRaisesRegex(
+                    cp.PreviewCommitError, "local retention reconstruction failed"):
+                pub.refresh(self.p, None, None, NOW, target, self.state)
+            self.assertEqual(failures, [path])
+            shell.assert_not_called()
+            live.assert_not_called()
+            self.assertFalse(target.exists())
+            self.assertEqual(self.state.read_bytes(), old)
+
     def test_real_retention_requires_both_live_checks(self):
         self.fresh(False)
         state = pub.load_state(self.p, self.state, NOW)

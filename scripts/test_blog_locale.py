@@ -148,7 +148,6 @@ class LocaleTest(unittest.TestCase):
     def test_worker_restores_authorization_before_read(self):
         from io import BytesIO
         import github_source as gh
-        import repository_source
         import subprocess
         api = gh.GitHub(self.p, "fixture-token")
         with patch.object(bl.subprocess, "run", return_value=subprocess.CompletedProcess(
@@ -156,12 +155,25 @@ class LocaleTest(unittest.TestCase):
             bl.collect_locales_bounded(api, self.p, self.source, 5)
         request = worker.call_args.kwargs["input"]
         output = BytesIO()
+        catalogue = self.source["locale_catalogue"]
+        repo = self.p["owner"] + "/" + catalogue["repo"]
+        metadata_path = "/repos/" + repo
+        reads = []
+
         def get(api, path, **query):
             self.assertEqual(api.headers.get("Authorization"), "Bearer fixture-token")
+            reads.append(path)
+            if path == metadata_path:
+                return {"id": catalogue["id"], "full_name": repo, "private": False,
+                        "visibility": "public", "fork": False, "archived": False,
+                        "default_branch": "main"}
             return self.api.get(path, **query)
-        with patch.object(gh.GitHub, "get", get), patch.object(
-                repository_source, "repo_meta", side_effect=self.metadata):
+
+        with patch.object(gh.GitHub, "get", get):
             bl.worker_main(BytesIO(request), output)
+        self.assertEqual(reads[0], metadata_path)
+        self.assertEqual(reads[-1], metadata_path)
+        self.assertEqual(reads.count(metadata_path), 2)
         self.assertEqual(json.loads(output.getvalue()), {"english": "en", "korean": "ko-KR"})
 
     def test_pinned_locale_projection(self):

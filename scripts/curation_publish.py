@@ -109,10 +109,13 @@ def revalidate_prior(p, api, client, state, now, *, started=None, publication_de
         return False
     # Bind the cached manifest to the validated snapshot and current template.
     # Rendering at its original timestamp is only a hash check, never a publish.
-    html = cp.render(p, snapshot, stamp, cp.TEMPLATE.read_text(encoding="utf-8"))
-    expected = {"index.html": sha256(html.encode("utf-8")).hexdigest()}
-    expected.update({name: sha256((cp.ROOT / name).read_bytes()).hexdigest()
-                     for name in vs.PUBLIC if name != "index.html"})
+    try:
+        html = cp.render(p, snapshot, stamp, cp.TEMPLATE.read_text(encoding="utf-8"))
+        expected = {"index.html": sha256(html.encode("utf-8")).hexdigest()}
+        expected.update({name: sha256((cp.ROOT / name).read_bytes()).hexdigest()
+                         for name in vs.PUBLIC if name != "index.html"})
+    except (SystemExit, OSError, core.CollectionError, ET.ParseError) + core.DATA_ERRORS as exc:
+        raise cp.PreviewCommitError("local retention reconstruction failed") from exc
     if expected != state["files"] or not live_matches(p, state["files"], deadline=publication_deadline):
         return False
     sections = snapshot["sections"]
@@ -213,6 +216,8 @@ def recover_after_collection_failure(p, api, client, now, target, state, exc, *,
         try:
             retained = revalidate_prior(p, api, client, state, now, started=started,
                                         publication_deadline=publication_deadline)
+        except cp.PreviewCommitError:
+            raise
         except (core.CollectionError, OSError, ET.ParseError, SystemExit) + core.DATA_ERRORS:
             retained = False
     if retained:

@@ -282,13 +282,22 @@ class PublicationTest(unittest.TestCase):
                     self.assertEqual(reason, None if accepted else "invalid_article_representation")
 
     def test_stylesheet_filename_is_not_encoding_declaration(self):
-        for filename in ("encoding.css", "theme.css"):
+        for filename in ("encoding.css", "theme.css", "theme.css?encoding=light"):
             html = '<?xml-stylesheet type="text/css" href="' + filename + '"?>' + self.html()
             with self.subTest(filename=filename):
                 result, reason = publications.verify_publication(
                     Client(html), self.row, self.source, self.cfg, NOW)
                 self.assertIsNotNone(result)
                 self.assertIsNone(reason)
+
+    def test_xml_stylesheet_quoted_incompatible_encoding_still_rejected(self):
+        for declaration in ('<?xml-stylesheet encoding="windows-1252" href="theme.css"?>',
+                            '<?xml version="1.0" encoding=windows-1252?>'):
+            with self.subTest(declaration=declaration):
+                result, reason = publications.verify_publication(
+                    Client(declaration + self.html()), self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(result)
+                self.assertEqual(reason, "invalid_article_representation")
 
     def test_xml_prescan_control_byte_assignment(self):
         for control in ("\x00", "\x0b", "\x1f"):
@@ -1370,7 +1379,8 @@ class ImpactTest(unittest.TestCase):
 
     def test_collector_requires_coherent_merged_pr_state(self):
         p = ac.load()
-        p["advanced"]["impact"]["recent_fix_days"] = 2
+        p["advanced"]["impact"].update(recent_fix_days=2, max_title_chars=64,
+                                       outcome_slots=1)
         repo = "upstream/product"
         item = {"repository_url": contributions.gh.API + "/repos/" + repo,
                 "number": 12, "user": {"login": p["owner"]}, "state": "closed",

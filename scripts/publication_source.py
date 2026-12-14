@@ -68,9 +68,16 @@ def compatible_prescan_encoding(data):
             offset = assignment.start()
             match = re.match(rb"""encoding[ \t\r\n\f]*=[ \t\r\n\f]*(?:"([^"]*)"|'([^']*)')""",
                              declaration[offset:])
-            if not match or not utf8_label(next(value for value in match.groups()
-                                               if value is not None).decode("utf-8")):
-                return False
+            # A stylesheet PI can contain an unquoted query value such as
+            # ?encoding=light inside href. The XML sniffing fallback cannot
+            # obtain an encoding from an unquoted value. Still reject quoted
+            # incompatible labels, even in a stylesheet PI.
+            stylesheet = re.match(rb"<\?xml-stylesheet[ \t\r\n\f]", declaration)
+            value_start = declaration[assignment.end():].lstrip(bytes(range(33)))
+            if not (stylesheet and value_start and value_start[:1] not in (b'"', b"'")):
+                if not match or not utf8_label(next(value for value in match.groups()
+                                                   if value is not None).decode("utf-8")):
+                    return False
     pos, size = 0, len(data)
     while True:
         token = RAW_MARKUP.search(data, pos)
