@@ -599,14 +599,27 @@ def staged_directory(target):
             # if its original pathname is moved or replaced.
             if os.name == "posix" and hasattr(os, "O_DIRECTORY"):
                 parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
-            tmp = Path(tempfile.mkdtemp(prefix=".curation-", dir=parent))
+            # Linux procfs exposes the opened directory as a stable Path, so
+            # all staging I/O and both rename operands use the same parent.
+            anchored = parent_fd is not None and sys.platform.startswith("linux")
+            work_parent = Path("/proc/self/fd") / str(parent_fd) if anchored else parent
+            tmp = Path(tempfile.mkdtemp(prefix=".curation-", dir=work_parent))
             identity = tmp.stat()
-            try:
-                yield tmp
+            committed = False
+            def require_original_parent():
                 if parent_fd is not None and not os.path.samestat(parent.stat(), os.fstat(parent_fd)):
                     raise PreviewCommitError("staging parent moved")
-                commit_directory(tmp, target)
+            try:
+                yield tmp
+                require_original_parent()
+                commit_directory(tmp, work_parent / target.name)
+                committed = True
+                # A move during rename must not authorize reading an unrelated
+                # artifact at the original pathname or advance observation state.
+                require_original_parent()
             except BaseException:
+                if committed:
+                    raise
                 # Linux supports the descriptor path even on Python < 3.11.
                 if parent_fd is not None and sys.platform.startswith("linux"):
                     cleanup = Path("/proc/self/fd") / str(parent_fd) / tmp.name

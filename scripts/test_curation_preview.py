@@ -435,7 +435,7 @@ class SnapshotTest(unittest.TestCase):
                     self.skipTest("Windows symlink privilege unavailable")
                 def build():
                     with cp.staged_directory(alias / "preview") as staging:
-                        self.assertEqual(staging.parent, first)
+                        self.assertTrue(staging.parent.samefile(first))
                         (staging / "artifact").write_text("content", encoding="utf-8")
                         alias.unlink()
                         alias.symlink_to(second, target_is_directory=True)
@@ -471,6 +471,49 @@ class SnapshotTest(unittest.TestCase):
             self.assertFalse((parent / "preview").exists())
             self.assertEqual((unrelated / "sentinel").read_text(encoding="utf-8"), "untouched")
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux descriptor paths required")
+    def test_staging_writes_stay_in_original_parent_after_move(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root).resolve()
+            parent, moved = root / "parent", root / "moved"
+            parent.mkdir()
+            with self.assertRaisesRegex(cp.PreviewCommitError, "staging parent moved"):
+                with cp.staged_directory(parent / "preview") as staging:
+                    parent.rename(moved)
+                    parent.mkdir()
+                    unrelated = parent / staging.name
+                    unrelated.mkdir()
+                    (unrelated / "artifact").write_text("untouched", encoding="utf-8")
+                    (staging / "artifact").write_text("original staging", encoding="utf-8")
+                    self.assertEqual((moved / staging.name / "artifact").read_text(encoding="utf-8"),
+                                     "original staging")
+            self.assertEqual(list(moved.iterdir()), [])
+            self.assertEqual((unrelated / "artifact").read_text(encoding="utf-8"), "untouched")
+            self.assertFalse((parent / "preview").exists())
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux descriptor paths required")
+    def test_staging_rename_stays_in_original_parent_after_move(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root).resolve()
+            parent, moved = root / "parent", root / "moved"
+            parent.mkdir()
+            real_commit = cp.commit_directory
+            def move_before_rename(source, destination):
+                parent.rename(moved)
+                parent.mkdir()
+                unrelated = parent / source.name
+                unrelated.mkdir()
+                (unrelated / "artifact").write_text("untouched", encoding="utf-8")
+                real_commit(source, destination)
+            with patch.object(cp, "commit_directory", side_effect=move_before_rename):
+                with self.assertRaisesRegex(cp.PreviewCommitError, "staging parent moved"):
+                    with cp.staged_directory(parent / "preview") as staging:
+                        (staging / "artifact").write_text("original staging", encoding="utf-8")
+            self.assertEqual((moved / "preview" / "artifact").read_text(encoding="utf-8"), "original staging")
+            self.assertEqual(list(moved.glob(".curation-*")), [])
+            self.assertEqual((parent / staging.name / "artifact").read_text(encoding="utf-8"), "untouched")
+            self.assertFalse((parent / "preview").exists())
+
     def test_successful_staging_commit_does_not_delete_reused_path(self):
         with tempfile.TemporaryDirectory() as root:
             target = Path(root) / "preview"
@@ -483,9 +526,10 @@ class SnapshotTest(unittest.TestCase):
 
             with patch.object(cp, "commit_directory", side_effect=reuse):
                 with cp.staged_directory(target) as staging:
+                    original_path = staging.resolve()
                     (staging / "artifact").write_text("committed", encoding="utf-8")
             self.assertEqual((target / "artifact").read_text(encoding="utf-8"), "committed")
-            self.assertEqual((staging / "sentinel").read_text(encoding="utf-8"), "untouched")
+            self.assertEqual((original_path / "sentinel").read_text(encoding="utf-8"), "untouched")
 
     def test_commit_does_not_replace_concurrently_created_destination(self):
         for kind in ("empty", "nonempty", "file", "symlink"):
