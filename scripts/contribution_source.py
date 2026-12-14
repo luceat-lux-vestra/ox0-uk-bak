@@ -138,9 +138,10 @@ def collect_impact(api, p, now):
                    "url": "https://github.com/" + repo + ("/pull/" if kind == "pr" else "/issues/") +
                    str(number), "kind": "report"}
             if kind == "pr":
-                if (raw.get("state") != "closed" or raw.get("merged") is not True or
-                        not raw.get("merged_at")):
+                if raw.get("state") != "closed" or raw.get("merged") is not True:
                     continue
+                core.need(isinstance(raw.get("merged_at"), str) and bool(raw["merged_at"]),
+                          "missing external merge timestamp")
                 merged = core.utc(raw["merged_at"])
                 if merged < created or not ranking.recent_outcome(merged, now, cfg):
                     continue

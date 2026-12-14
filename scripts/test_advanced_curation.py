@@ -663,7 +663,8 @@ class PublicationTest(unittest.TestCase):
 
     def test_isolated_origin_expiry_discards_only_its_own_rows(self):
         first, second = self.source["name"], "Second"
-        self.cfg.update(sources=[self.source, dict(self.source, name=second)], max_origin_seconds=10)
+        self.cfg.update(sources=[self.source, dict(self.source, name=second)],
+                        max_origin_seconds=10, max_items=2)
         row, _ = publications.verify_publication(Client(self.html()), self.row, self.source, self.cfg, NOW)
         other = dict(row, source=second, url=row["url"] + "-two")
         for isolate in (False, True):
@@ -892,6 +893,9 @@ else:
                     "<rss><channel><items><item/></items></channel></rss>",
                     "<rss><channel><image><item/></image></channel></rss>",
                     "<rss><channel><item><item/></item></channel></rss>",
+                    '<rss xmlns:x="urn:example"><channel/><x:wrapper><item/></x:wrapper></rss>',
+                    '<rss xmlns:x="urn:example"><channel><x:wrapper><item/></x:wrapper></channel></rss>',
+                    '<rss xmlns:x="urn:example"><channel><x:wrapper><x:inner><item/></x:inner></x:wrapper></channel></rss>',
                     "<rss><channel><item><item><title>Article</title><link>https://ek.ox0.uk/article</link></item></item></channel></rss>"):
             with self.subTest(xml=xml), self.assertRaisesRegex(core.CollectionError, "unexpected RSS structure"):
                 publications.parse_feed(xml.encode(), self.source, self.cfg, NOW)
@@ -1529,14 +1533,20 @@ class ImpactTest(unittest.TestCase):
         detail = dict(item, html_url="https://github.com/" + repo + "/pull/1",
                       title="Fix product behavior", created_at="2025-01-01T00:00:00Z",
                       merged=True, merged_at=PAST)
-        for state, number, count in (("open", 1, 0), ("closed", 1, 1),
-                                     ("closed", True, None), ("closed", 1.0, None)):
-            with self.subTest(state=state, number=number), patch.object(contributions.gh, "search_history",
+        for changes, count, error in (
+                ({"state": "open"}, 0, None),
+                ({}, 1, None),
+                ({"number": True}, None, "external contribution identity mismatch"),
+                ({"number": 1.0}, None, "external contribution identity mismatch"),
+                ({"merged": False, "merged_at": None}, 0, None),
+                ({"merged_at": None}, None, "missing external merge timestamp"),
+                ({"merged_at": ""}, None, "missing external merge timestamp")):
+            with self.subTest(changes=changes), patch.object(contributions.gh, "search_history",
                     side_effect=[[], [item]]), patch.object(contributions.gh, "get_object",
-                    return_value=dict(detail, state=state, number=number)), patch.object(contributions.repositories,
+                    return_value=dict(detail, **changes)), patch.object(contributions.repositories,
                     "repo_meta", return_value={"id": 1, "fork": False, "archived": False}):
-                if count is None:
-                    with self.assertRaisesRegex(core.CollectionError, "external contribution identity mismatch"):
+                if error:
+                    with self.assertRaisesRegex(core.CollectionError, error):
                         contributions.collect_impact(None, p, NOW)
                 else:
                     rows, _ = contributions.collect_impact(None, p, NOW)

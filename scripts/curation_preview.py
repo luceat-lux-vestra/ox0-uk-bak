@@ -3,8 +3,10 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from html import escape
+from html.parser import HTMLParser
 import argparse
 import ctypes
+import errno
 import json
 import os
 from pathlib import Path
@@ -460,7 +462,64 @@ def unavailable_message():
     return '<p class="curation-empty">Automatic updates are temporarily unavailable.</p>'
 
 
+class TemplateMarkers(HTMLParser):
+    """Check slots in the explicit, static site template, not arbitrary HTML."""
+    VOID = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input",
+                      "link", "meta", "param", "source", "track", "wbr"})
+    SLOTS = {"FOCUS": ("focus-title", "focus-grid"),
+             "FEATURED": ("projects-title", "project-grid"),
+             "LATEST": ("updates-title", "update-list"),
+             "NOTABLE": ("notable-title", "update-list")}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack = []
+        self.seen = set()
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in self.VOID:
+            self.stack.append((tag, dict(attrs)))
+
+    def handle_startendtag(self, tag, attrs):
+        core.need(tag in self.VOID, "template marker structure: non-void self-closing tag")
+
+    def handle_endtag(self, tag):
+        core.need(bool(self.stack) and self.stack[-1][0] == tag,
+                  "template marker structure: unbalanced element")
+        self.stack.pop()
+
+    def handle_comment(self, data):
+        if not data.startswith(" CURATION:"):
+            return
+        name = data.removeprefix(" CURATION:").removesuffix(" ")
+        core.need(name in self.SLOTS and name not in self.seen, "template marker mismatch")
+        tags = [tag for tag, _ in self.stack]
+        heading, grid = self.SLOTS[name]
+        # Each slot is a direct child of the known section's card container.
+        # An explicit ancestry contract rejects inert, raw-text, foreign and
+        # context-changing wrappers instead of attempting browser tree repair.
+        core.need(tags == ["html", "body", "main", "div",
+                          "aside" if name == "LATEST" else "div", "section", "div"],
+                  "template marker outside active section")
+        core.need(self.stack[-2][1].get("aria-labelledby") == heading and
+                  grid in (self.stack[-1][1].get("class") or "").split() and
+                  all(not ({"hidden", "inert", "style"} & attrs.keys()) and
+                      (attrs.get("aria-hidden") or "").strip().lower() != "true"
+                      for _, attrs in self.stack),
+                  "template marker outside active section")
+        self.seen.add(name)
+
+
+def validate_template_markers(template):
+    parser = TemplateMarkers()
+    parser.feed(template)
+    parser.close()
+    core.need(not parser.stack and parser.seen == set(parser.SLOTS),
+              "template marker mismatch")
+
+
 def render(p, snapshot, now, template):
+    validate_template_markers(template)
     validate_snapshot(p, snapshot, now)
     core.need(now - core.utc(snapshot["as_of"]) <= timedelta(hours=p["snapshot"]["render_max_age_hours"]),
             "snapshot too old to render")
@@ -583,6 +642,16 @@ def commit_directory(source, target):
         raise PreviewCommitError("atomic no-replace directory commit failed") from exc
 
 
+def remove_staging(path, **kwargs):
+    """After identity verification, remove an empty tree without opening it."""
+    try:
+        os.rmdir(path, **kwargs)
+    except OSError as exc:
+        if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+            raise
+        shutil.rmtree(path, **kwargs)
+
+
 @contextmanager
 def staged_directory(target):
     """Build privately; commit only on successful exit, clean up on failure."""
@@ -625,7 +694,7 @@ def staged_directory(target):
                 if parent_fd is not None and sys.platform.startswith("linux"):
                     cleanup = Path("/proc/self/fd") / str(parent_fd) / tmp.name
                     if cleanup.exists() and os.path.samestat(cleanup.lstat(), identity):
-                        shutil.rmtree(cleanup)
+                        remove_staging(cleanup)
                 elif parent_fd is not None and sys.version_info >= (3, 11) and shutil.rmtree.avoids_symlink_attacks:
                     try:
                         current = os.stat(tmp.name, dir_fd=parent_fd, follow_symlinks=False)
@@ -633,9 +702,9 @@ def staged_directory(target):
                         pass
                     else:
                         if os.path.samestat(current, identity):
-                            shutil.rmtree(tmp.name, dir_fd=parent_fd)
+                            remove_staging(tmp.name, dir_fd=parent_fd)
                 elif tmp.exists() and os.path.samestat(tmp.lstat(), identity):
-                    shutil.rmtree(tmp)
+                    remove_staging(tmp)
                 raise
         finally:
             if parent_fd is not None:

@@ -376,6 +376,22 @@ class SnapshotTest(unittest.TestCase):
             with self.assertRaisesRegex(core.CollectionError, "template marker"):
                 cp.render(self.p, self.s, NOW, t)
 
+    def test_template_marker_requires_active_section(self):
+        marker = "<!-- CURATION:FOCUS -->"
+        for fragment in (f"<template>{marker}</template>", f"<noscript>{marker}</noscript>",
+                         f"<textarea>{marker}</textarea>", f'<div hidden>{marker}</div>',
+                         f'<div inert>{marker}</div>', f'<div aria-hidden="true">{marker}</div>',
+                         f'<div style="display:none">{marker}</div>',
+                         f'<span title="{marker}"></span>'):
+            with self.subTest(fragment=fragment), self.assertRaisesRegex(core.CollectionError, "template marker"):
+                cp.render(self.p, self.s, NOW, self.template.replace(marker, fragment))
+        for template in (self.template.replace('class="focus-grid"', 'class="focus-grid" hidden'),
+                         self.template.replace('aria-labelledby="focus-title"', 'aria-labelledby="updates-title"'),
+                         self.template.replace(marker, "").replace("<!-- CURATION:LATEST -->",
+                                                                  marker + "<!-- CURATION:LATEST -->")):
+            with self.subTest(template=template[:80]), self.assertRaisesRegex(core.CollectionError, "template marker"):
+                cp.render(self.p, self.s, NOW, template)
+
     def test_invalid_publication_byte_limits_fail_before_collection(self):
         with tempfile.TemporaryDirectory() as root, patch.object(cp, "collect") as collect:
             target = Path(root) / "preview"
@@ -419,6 +435,19 @@ class SnapshotTest(unittest.TestCase):
                              cp.render(self.p, self.s, NOW, self.template))
             with self.assertRaisesRegex(core.CollectionError, "already exists"):
                 cp.build(self.p, None, None, NOW, target)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux mode semantics required")
+    def test_empty_inaccessible_staging_removed_without_recursive_open(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / "preview"
+            with patch.object(cp.shutil, "rmtree", side_effect=PermissionError("cannot open staging")) as recursive:
+                with self.assertRaises(cp.PreviewCommitError) as raised:
+                    with cp.staged_directory(target) as staging:
+                        staging.chmod(0)
+                        raise PermissionError("original staging failure")
+                recursive.assert_not_called()
+                self.assertEqual(str(raised.exception.__cause__), "original staging failure")
+                self.assertEqual(list(Path(root).iterdir()), [])
 
     def test_staging_pins_parent_across_symlink_retarget(self):
         for fail in (False, True):
