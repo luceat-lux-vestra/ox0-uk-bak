@@ -523,7 +523,7 @@ class PublicationTest(unittest.TestCase):
         upstream = sections["notable"][0]
         item = {"number": upstream["number"], "html_url": upstream["url"],
                 "user": {"login": self.p["owner"]}, "title": upstream["title"],
-                "created_at": upstream["created"]}
+                "created_at": upstream["created"], "state": "closed"}
         class API:
             def get(self, path):
                 return item
