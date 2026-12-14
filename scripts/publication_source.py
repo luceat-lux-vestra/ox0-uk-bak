@@ -418,7 +418,7 @@ class PageMeta(HTMLParser):
         # Only a document-root explicit absolute article subject is supported.
         # Do not interpret arbitrary RDFa graphs, prefixes or relative subjects.
         subjects = [(key, value) for key, value in attrs
-                    if key in {"about", "resource", "typeof", "rel", "rev"}]
+                    if key in {"about", "resource", "typeof", "rel", "rev", "href", "src"}]
         if not subjects:
             return False
         if tag == "html" and self.article_url and subjects == [("about", self.article_url)]:

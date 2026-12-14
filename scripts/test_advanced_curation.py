@@ -1238,6 +1238,31 @@ else:
         self.assertIsNone(reason)
         self.assertEqual(result["published"], "2026-12-09T10:00:00+00:00")
 
+    def test_rdfa_resource_attributes_do_not_supply_article_evidence(self):
+        og = f'<meta property="og:url" content="{self.url}"><meta property="article:published_time" content="{PAST}">'
+        for scope in (f'<a href="/related">{og}</a>',
+                      f'<div src="/related">{og}</div>',
+                      f'<div href="/related"><section>{og}</section></div>',
+                      f'<meta href="/related" property="og:url" content="{self.url}">'
+                      f'<meta src="/related" property="article:published_time" content="{PAST}">'):
+            with self.subTest(scope=scope):
+                prefix = f'<html lang="en" about="{self.url}">'
+                result, reason = publications.verify_publication(
+                    Client(prefix + scope + "</html>"), self.row, self.source, self.cfg, NOW, {self.url})
+                self.assertIsNone(result)
+                self.assertEqual(reason, "canonical_not_confirmed")
+                canonical = f'<head><link rel="canonical" href="{self.url}"></head>'
+                result, reason = publications.verify_publication(
+                    Client(prefix + canonical + "<body>" + scope + "</body></html>"),
+                    self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(reason)
+                self.assertEqual(result["date_source"], "feed_order_only")
+                result, reason = publications.verify_publication(
+                    Client(prefix + canonical + "<body>" + scope + og + "</body></html>"),
+                    self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(reason)
+                self.assertEqual(result["published"], "2026-12-09T10:00:00+00:00")
+
     def test_explicit_conflicting_canonical_never_overridden(self):
         html = self.html(canonical="https://ek.ox0.uk/other").replace(
             "</head>", '<meta property="og:url" content="' + self.url + '"></head>')
