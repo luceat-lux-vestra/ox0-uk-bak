@@ -543,7 +543,7 @@ def require_new_destination(target):
 
 
 def pin_output_destination(target):
-   """Resolve the parent once without following the absent destination leaf."""
+    """Resolve the parent once without following the absent destination leaf."""
     require_new_destination(target)
     try:
         pinned = target.parent.resolve() / target.name
