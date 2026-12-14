@@ -189,6 +189,31 @@ class TransportTest(unittest.TestCase):
                 publics.request_public(opener, "https://ek.ox0.uk/test", "ek.ox0.uk", 10, "text/html", 1)
             self.assertIs(type(raised.exception), core.CollectionError)
 
+    def test_ambiguous_representation_headers_do_not_exempt_invalid_utf8(self):
+        opener = MagicMock()
+        for types, dispositions in (
+                (["text/plain; charset=utf-8, text/html"], []),
+                (["text/*"], []), (["*/plain"], []), (["*/*"], []),
+                (["text/plain", "text/html"], []),
+                (["text/plain; charset=utf-8; Charset=utf-8"], []),
+                (["text/plain; broken"], []),
+                (["text/html"], ["attachment; filename=a, inline"]),
+                (["text/html"], ["attachment", "inline"]),
+                (["text/html"], ["attachment; filename=a; FILENAME=b"]),
+                (["application/octet-stream"], ["attachment; broken"]),
+                (["text/plain; broken"], ["attachment"])):
+            with self.subTest(types=types, dispositions=dispositions):
+                res = response(data=b"\xff", length=1)
+                for value in types:
+                    res.headers["Content-Type"] = value
+                for value in dispositions:
+                    res.headers["Content-Disposition"] = value
+                opener.open.return_value = res
+                with self.assertRaisesRegex(core.CollectionError, "invalid public source encoding") as raised:
+                    publics.request_public(opener, "https://ek.ox0.uk/test", "ek.ox0.uk",
+                                           10, "text/html", 1)
+                self.assertIs(type(raised.exception), core.CollectionError)
+
     def test_complete_non_document_preserves_healthy_article(self):
         source = publication_sources()[0]
         cfg = self.p["advanced"]["publications"]
@@ -205,7 +230,9 @@ class TransportTest(unittest.TestCase):
                 '</head></html>').encode()
 
         for media, disposition in (("application/octet-stream", None), ("text/plain", None),
-                                   ("text/html", "attachment")):
+                                   ('application/octet-stream; name="a,b.bin"', None),
+                                   ("text/html", "attachment"),
+                                   ("text/html", 'attachment; filename="a,b.bin"')):
             for complete in (True, False):
                 with self.subTest(media=media, disposition=disposition, complete=complete):
                     opener = MagicMock()

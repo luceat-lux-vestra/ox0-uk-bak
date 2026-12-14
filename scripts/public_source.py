@@ -111,7 +111,31 @@ HTTP_PARAMETER = re.compile(
 )
 
 
-HTTP_MEDIA_TYPE = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+/[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+HTTP_TOKEN = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
+HTTP_MEDIA_TYPE = re.compile(HTTP_TOKEN + "/" + HTTP_TOKEN)
+HTTP_DISPOSITION = re.compile(HTTP_TOKEN)
+
+
+def unambiguous_header(values, primary_pattern):
+    """Return a single concrete header kind only after its full syntax validates."""
+    if len(values) != 1:
+        return None
+    primary, separator, suffix = values[0].partition(";")
+    kind = primary.strip(" \t").lower()
+    if primary_pattern.fullmatch(kind) is None or "*" in kind.split("/"):
+        return None
+    parameters = separator + suffix
+    offset, seen = 0, set()
+    while offset < len(parameters):
+        match = HTTP_PARAMETER.match(parameters, offset)
+        if match is None:
+            return None
+        name = match.group(1).lower()
+        if name in seen:
+            return None
+        seen.add(name)
+        offset = match.end()
+    return kind
 
 
 UTF8_LABELS = frozenset({"utf-8", "utf8", "unicode-1-1-utf-8", "unicode11utf8",
@@ -193,12 +217,14 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
                     # A confirmed non-document has no UTF-8 article contract.
                     # Framing was already checked; retain origin failures for
                     # malformed bytes in actual or ambiguous HTML responses.
-                    media = media_types[0].partition(";")[0].strip(" \t").lower() if len(media_types) == 1 else ""
+                    media = unambiguous_header(media_types, HTTP_MEDIA_TYPE)
                     dispositions = response.headers.get_all("Content-Disposition") or []
+                    disposition = unambiguous_header(dispositions, HTTP_DISPOSITION)
                     document_candidate = not (
-                        (HTTP_MEDIA_TYPE.fullmatch(media) and media != "text/html") or
-                        (len(dispositions) == 1 and
-                         dispositions[0].partition(";")[0].strip(" \t").lower() == "attachment"))
+                        (not media_types or media is not None) and
+                        (not dispositions or disposition is not None) and
+                        ((media is not None and media != "text/html") or
+                         disposition == "attachment"))
                 require_representation(
                     len(media_types) == 1 and
                     media_types[0].split(";", 1)[0].strip(" \t").lower() == expected_type,
@@ -214,8 +240,8 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
                         " must not redirect via Refresh", live=live)
                     dispositions = response.headers.get_all("Content-Disposition") or []
                     require_representation(
-                        not dispositions or (len(dispositions) == 1 and
-                        dispositions[0].split(";", 1)[0].strip(" \t").lower() == "inline"),
+                        not dispositions or
+                        unambiguous_header(dispositions, HTTP_DISPOSITION) == "inline",
                         ("live homepage" if live else "public article") +
                         " requires inline content disposition", live=live)
             if live and url == vs.CANONICAL + "sitemap.xml":
