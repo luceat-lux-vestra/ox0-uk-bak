@@ -222,6 +222,24 @@ class LocaleTest(unittest.TestCase):
         self.assertEqual([row["url"] for row in rows], [url])
         self.assertEqual(coverage[self.source["name"]]["status"], "complete")
 
+    def test_draft_only_catalogue_is_complete_but_authorizes_no_article(self):
+        self.api.variants = []
+        self.assertEqual(bl.collect_locales(self.api, self.p, self.source, self.metadata), {})
+        self.assertEqual(len(self.checked), 2)
+        cfg = self.p["advanced"]["publications"]
+        cfg.update(sources=[self.source], max_feed_bytes=4096, max_page_bytes=4096,
+                   max_title_chars=240, max_items_per_feed=10, max_origin_seconds=120)
+        url = "https://blog.ox0.uk/english/"
+        feed = Mock()
+        for body in ("", f"<item><title>English article</title><link>{url}</link></item>"):
+            feed.reset_mock()
+            feed.get.return_value = f"<rss><channel>{body}</channel></rss>".encode()
+            with patch.object(publications, "repo_meta", side_effect=self.metadata):
+                rows, coverage = publications.collect_latest(feed, self.p, NOW, self.api)
+            self.assertEqual(rows, [])
+            self.assertEqual(coverage[self.source["name"]]["status"], "complete")
+            self.assertEqual(feed.get.call_count, 1)
+
     def test_catalogue_rechecked_after_article_verification(self):
         self.p["advanced"]["publications"].update(
             sources=[self.source], max_items_per_feed=3, max_feed_bytes=4096,

@@ -524,9 +524,21 @@ def scalar_rss_field(item, name):
 def parse_feed(data, source, cfg, now):
     root = parse_public_xml(data, cfg["max_feed_bytes"])
     channels = root.findall("channel")
-    core.need(root.tag == "rss" and len(channels) == 1 and root.find("item") is None,
+    core.need(root.tag == "rss" and len(channels) == 1 and
+              xml_element_only_content(root) and
+              all(child.tag == "channel" or child.tag.startswith("{") for child in root),
               "unexpected RSS structure")
-    items = channels[0].findall("item")
+    channel = channels[0]
+    # RSS 2.0 core channel fields; qualified extensions remain independent.
+    fields = {"title", "link", "description", "language", "copyright", "managingEditor",
+              "webMaster", "pubDate", "lastBuildDate", "category", "generator", "docs",
+              "cloud", "ttl", "image", "rating", "textInput", "skipHours", "skipDays", "item"}
+    core.need(xml_element_only_content(channel) and
+              all(child.tag.startswith("{") or
+                  (child.tag in fields and
+                   (child.tag == "item" or not any(child.iterfind(".//item"))))
+                  for child in channel), "unexpected RSS structure")
+    items = channel.findall("item")
     core.need(len(items) <= cfg["max_items_per_feed"], "feed item cap")
     result, seen = [], {}
     for item in items:

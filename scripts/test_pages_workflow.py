@@ -21,6 +21,7 @@ class PagesWorkflowTest(unittest.TestCase):
         self.assertLess(refresh.index("Record refresh budget start"), refresh.index("uses: actions/checkout"))
         self.assertIn("REFRESH_JOB_STARTED: ${{ steps.budget.outputs.started }}", refresh)
         self.assertIn('--job-started "$REFRESH_JOB_STARTED"', refresh)
+        self.assertIn("path: ${{ steps.refresh.outputs.public_path }}", refresh)
 
     def test_refresh_attempt_is_captured_and_wired_to_deploy(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")

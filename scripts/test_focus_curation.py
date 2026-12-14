@@ -755,6 +755,8 @@ class RankingTest(unittest.TestCase):
 
     def test_old_and_future_not_eligible(self):
         self.assertEqual(self.rank([event(days=15), event(number=2, days=-1)]), [])
+        fresh = event()
+        self.assertEqual(self.rank([fresh, event(number=2, days=31)]), self.rank([fresh]))
 
     def test_invalid_eligible_family_rejected(self):
         with self.assertRaisesRegex(core.CollectionError, "invalid eligible family"):

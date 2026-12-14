@@ -288,7 +288,7 @@ def refresh(p, api, client, now, target, state_path, *, job_started=None):
     settings(p)
     cp.snapshot_policy(p)
     require_observation_capacity(p, now)
-    cp.require_new_destination(target)
+    target = cp.pin_output_destination(target)
     require_separate_state(target, state_path)
     state = load_state(p, state_path, now)
     prepared = {}
@@ -374,14 +374,19 @@ def main():
                budget_seconds=args.budget_seconds)
         return
     now = datetime.now(timezone.utc)
+    target = cp.pin_output_destination(args.output)
+    public_path = str(target / "public")
+    if os.getenv("GITHUB_OUTPUT"):
+        core.need("\n" not in public_path and "\r" not in public_path, "invalid artifact output path")
     decision = refresh(p, gh.GitHub(p, os.getenv("GITHUB_TOKEN")), publics.FeedClient(p),
-                       now, args.output, args.state, job_started=args.job_started)
+                       now, target, args.state, job_started=args.job_started)
     print("CURATION_PUBLICATION=" + json.dumps(decision, sort_keys=True))
     if os.getenv("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
             for key in ("deploy", "fresh"):
                 out.write(key + "=" + str(decision[key]).lower() + "\n")
             out.write("mode=" + decision["mode"] + "\n")
+            out.write("public_path=" + public_path + "\n")
             out.write("manifest=" + json.dumps(decision["files"], sort_keys=True) + "\n")
 
 

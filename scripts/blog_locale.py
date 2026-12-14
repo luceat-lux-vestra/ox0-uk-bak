@@ -73,7 +73,7 @@ def collect_locales(api, policy, source, repo_meta):
             output_bytes += entry_bytes + (2 if locales else 0)
             core.need(output_bytes <= policy["collection"]["max_response_bytes"], "Blog locale output cap")
             locales[slug] = locale
-    core.need(locales, "empty Blog locale catalogue")
+    core.need(output_bytes <= policy["collection"]["max_response_bytes"], "Blog locale output cap")
     catalogue_metadata(api, policy, source, repo_meta)
     return locales
 

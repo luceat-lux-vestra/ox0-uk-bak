@@ -112,6 +112,42 @@ class PublicationTest(unittest.TestCase):
         self.assertNotIn("upstream/project", html)
         self.assertEqual(set(result["files"]), set(vs.PUBLIC))
 
+    def test_refresh_pins_output_for_fresh_and_safe_shell(self):
+        for failure in (False, True):
+            with self.subTest(failure=failure):
+                root = self.root.resolve() / str(failure)
+                first, second, alias = root / "first", root / "second", root / "alias"
+                first.mkdir(parents=True)
+                second.mkdir()
+                try:
+                    alias.symlink_to(first, target_is_directory=True)
+                except OSError as exc:
+                    if getattr(exc, "winerror", None) != 1314:
+                        raise
+                    self.skipTest("Windows symlink privilege unavailable")
+                target = alias / "preview"
+                state = root / "state.json"
+                pub.safe_shell(self.p, NOW, second / "preview" / "public")
+                (second / "preview" / "public" / "index.html").write_text("wrong artifact", encoding="utf-8")
+                wrong = pub.manifest(second / "preview" / "public")
+                commit = cp.commit_directory
+                def retarget(source, destination):
+                    alias.unlink()
+                    alias.symlink_to(second, target_is_directory=True)
+                    commit(source, destination)
+                with patch.object(cp, "collect", side_effect=core.CollectionError("source") if failure else None,
+                                  return_value=(self.s, {})), patch.object(
+                        cp, "commit_directory", side_effect=retarget), patch.object(
+                        pub, "live_matches", side_effect=lambda p, files: files == wrong):
+                    decision = pub.refresh(self.p, None, None, NOW, target, state)
+                self.assertEqual(decision["mode"], "safe_shell" if failure else "fresh")
+                self.assertTrue(decision["deploy"])
+                self.assertEqual(decision["files"], pub.manifest(first / "preview" / "public"))
+                self.assertEqual(pub.manifest(second / "preview" / "public"), wrong)
+                self.assertEqual(state.exists(), not failure)
+                if not failure:
+                    self.assertEqual(pub.load_state(self.p, state, NOW)["files"], decision["files"])
+
     def test_transient_failure_retains_only_verified_live_bytes(self):
         first = self.fresh(False)
         target = self.root / "second"

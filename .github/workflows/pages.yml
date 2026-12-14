@@ -91,7 +91,7 @@ jobs:
         uses: actions/upload-pages-artifact@v5.0.0
         with:
           name: github-pages-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ox0-preview/public
+          path: ${{ steps.refresh.outputs.public_path }}
 
   deploy:
     name: Deploy

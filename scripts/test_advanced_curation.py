@@ -606,6 +606,30 @@ class PublicationTest(unittest.TestCase):
                     self.assertEqual(rows, [row])
                     self.assertEqual(coverage[self.source["name"]]["status"], "complete")
 
+    def test_isolated_origin_expiry_discards_only_its_own_rows(self):
+        first, second = self.source["name"], "Second"
+        self.cfg.update(sources=[self.source, dict(self.source, name=second)], max_origin_seconds=10)
+        row, _ = publications.verify_publication(Client(self.html()), self.row, self.source, self.cfg, NOW)
+        other = dict(row, source=second, url=row["url"] + "-two")
+        for isolate in (False, True):
+            clock = [0]
+            def collect(budget, source, *args):
+                return ([row] if source["name"] == first else [other]), {"status": "complete"}
+            def validate(cards):
+                if cards == [other]:
+                    clock[0] = 10
+            with self.subTest(isolate=isolate), patch.object(
+                    publications.time, "monotonic", side_effect=lambda: clock[0]), patch.object(
+                    publications, "collect_publication_source", side_effect=collect):
+                if isolate:
+                    rows, coverage = publications.collect_latest(None, self.p, NOW, isolate=True, validate=validate)
+                    self.assertEqual(rows, [row])
+                    self.assertEqual(coverage[first]["status"], "complete")
+                    self.assertEqual(coverage[second]["status"], "unavailable")
+                else:
+                    with self.assertRaisesRegex(core.CollectionError, "origin deadline"):
+                        publications.collect_latest(None, self.p, NOW, validate=validate)
+
     def test_sitemap_requested_only_for_matching_og_fallback(self):
         source, cfg, url, html = self.source, self.cfg, self.url, self.html()
         cfg["max_items_per_feed"] = 2
@@ -803,6 +827,19 @@ else:
                           b"<rss><channel/><item><title>Misplaced</title></item></rss>"):
             with self.assertRaisesRegex(core.CollectionError, "unexpected RSS structure"):
                 publications.parse_feed(malformed, self.source, self.cfg, NOW)
+
+    def test_rss_malformed_envelope_is_not_empty_feed(self):
+        for xml in ("<rss>stray<channel/></rss>",
+                    "<rss><channel/>stray</rss>",
+                    "<rss><channel>temporarily unavailable</channel></rss>",
+                    "<rss><channel><title>Title</title>stray</channel></rss>",
+                    "<rss><channel/><wrapper><item/></wrapper></rss>",
+                    "<rss><channel><items><item/></items></channel></rss>",
+                    "<rss><channel><image><item/></image></channel></rss>"):
+            with self.subTest(xml=xml), self.assertRaisesRegex(core.CollectionError, "unexpected RSS structure"):
+                publications.parse_feed(xml.encode(), self.source, self.cfg, NOW)
+        valid = b'<rss xmlns:ext="urn:example"><channel>\n<title>Feed</title><image><title>Logo</title></image><ext:items><ext:item/></ext:items></channel><ext:item/></rss>'
+        self.assertEqual(publications.parse_feed(valid, self.source, self.cfg, NOW), [])
 
     def test_empty_feed_is_not_parse_error(self):
         for data in (b"<rss><channel/></rss>",
@@ -1399,6 +1436,17 @@ class ImpactTest(unittest.TestCase):
         ]
         self.assertEqual([r["url"] for r in ranking.impact_rank(rows, self.cfg)],
                          ["a/1", "b/1", "c/1"])
+
+    def test_notable_caps_and_report_floor_independently(self):
+        self.cfg.update(report_slots=2, outcome_slots=1, min_score=6)
+        outcomes = [{"repo": f"outcome/{i}", "url": f"outcome/{i}", "kind": "merged_pr",
+                     "score": 0, "created": PAST, "outcome_at": PAST} for i in range(3)]
+        reports = [{"repo": f"report/{i}", "url": f"report/{i}", "kind": "report",
+                    "score": 9 - i, "created": PAST} for i in range(3)]
+        low = {"repo": "low/project", "url": "low/1", "kind": "report", "score": 5, "created": PAST}
+        self.assertEqual(ranking.impact_rank(outcomes, self.cfg), outcomes[:1])
+        self.assertEqual(ranking.impact_rank(reports, self.cfg), reports[:2])
+        self.assertEqual(ranking.impact_rank([reports[0], low], self.cfg), reports[:1])
 
     def test_collector_requires_coherent_merged_pr_state(self):
         p = ac.load()

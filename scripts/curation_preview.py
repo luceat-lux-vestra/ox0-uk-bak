@@ -542,6 +542,17 @@ def require_new_destination(target):
         raise PreviewCommitError("local destination check failed") from exc
 
 
+def pin_output_destination(target):
+   """Resolve the parent once without following the absent destination leaf."""
+    require_new_destination(target)
+    try:
+        pinned = target.parent.resolve() / target.name
+    except (OSError, RuntimeError) as exc:
+        raise PreviewCommitError("local output path resolution failed") from exc
+    require_new_destination(pinned)
+    return pinned
+
+
 def commit_directory(source, target):
     """Atomically move a sibling directory without replacing any destination."""
     # POSIX rename alone replaces an existing empty directory. The named
