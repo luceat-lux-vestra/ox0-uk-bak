@@ -119,7 +119,7 @@ DISPOSITION_PARAMETER = re.compile(HTTP_PARAMETER.pattern.replace(")=", r")[ \t]
 EMPTY_MEDIA_PARAMETER = re.compile(r"[ \t]*;[ \t]*(?=;|$)")
 EXTENDED_DISPOSITION_VALUE = re.compile(
     r"(?:UTF-8|ISO-8859-1)'(?:[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*)?'"
-    r"(?:[A-Za-z0-9!#HTTP_DISPOSITION = re.compile(HTTP_TOKEN)+\-.^_`|~]|%[0-9A-Fa-f]{2})*", re.IGNORECASE | re.ASCII)
+    r"(?:[A-Za-z0-9!#$&+\-.^_`|~]|%[0-9A-Fa-f]{2})*", re.IGNORECASE | re.ASCII)
 
 
 def unambiguous_header(values, primary_pattern):
