@@ -33,6 +33,13 @@ class RateLimitTest(unittest.TestCase):
         self.assertIsNone(err.delay(self.limits, 900, 0))
         self.assertIn("remaining=0", str(err))
 
+    def test_primary_wait_uses_retry_after_without_reset(self):
+        for retry, expected in ((30, 30), (0, 1), (121, None), ("invalid", None)):
+            with self.subTest(retry=retry):
+                err = self.error(403, X_RateLimit_Remaining=0, Retry_After=retry)
+                self.assertEqual(err.category, "primary_rate_limit")
+                self.assertEqual(err.delay(self.limits, 1000, 0), expected)
+
     def test_secondary_wait_and_unknown_403(self):
         err = self.error(403, Retry_After=70)
         self.assertEqual(err.category, "secondary_or_throttled")

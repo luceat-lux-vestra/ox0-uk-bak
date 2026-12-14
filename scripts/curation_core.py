@@ -130,20 +130,31 @@ def bounded_byte_limit(value):
     return positive(value) and value < sys.maxsize
 
 
+# Policy is a small, local JSON document, independent of network byte limits.
+MAX_POLICY_BYTES = 1024 * 1024
+
+
 def policy_load(path=POLICY):
-    p = decode_json(Path(path).read_text(encoding="utf-8"), "policy")
-    need(type(p["schema"]) is int and p["schema"] == 1 and SLUG.fullmatch(p["owner"]) and
+    try:
+        p = decode_json(read_bounded_file(Path(path), MAX_POLICY_BYTES, "policy"), "policy",
+                        reject_duplicate_members=True)
+    except OSError:
+        raise CollectionError("invalid policy file") from None
+    need(isinstance(p, dict) and type(p.get("schema")) is int and p["schema"] == 1 and
+         isinstance(p.get("owner"), str) and SLUG.fullmatch(p["owner"]) and
          p["owner"] not in {".", ".."}, "unsupported policy")
-    f, c = p["focus"], p["collection"]
+    f, c = p.get("focus"), p.get("collection")
+    need(isinstance(f, dict) and isinstance(c, dict), "invalid policy sections")
     for key in ("slots", "lookback_days", "half_life_days", "recent_days",
                 "minimum_completed", "daily_cap", "open_limit", "confirm_days"):
-        need(positive(f[key]), "invalid focus setting: " + key)
+        need(positive(f.get(key)), "invalid focus setting: " + key)
     need(f["recent_days"] <= f["lookback_days"], "invalid recency window")
-    need(type(f["switch_margin"]) in (int, float) and
-         type(f["active_day_weight"]) in (int, float) and
+    need(type(f.get("switch_margin")) in (int, float) and
+         type(f.get("active_day_weight")) in (int, float) and
          0 <= f["switch_margin"] < 1 and 0 <= f["active_day_weight"] <= 1,
          "invalid ranking margin")
-    need(set(f["weights"]) == {"merged", "proof", "release", "open"} and
+    need(isinstance(f.get("weights"), dict) and
+         set(f["weights"]) == {"merged", "proof", "release", "open"} and
          all(positive(v) for v in f["weights"].values()), "invalid activity weights")
     # log1p converts capped activity to a finite float; reject unsupported policy
     # values before collection rather than leaking an OverflowError from scoring.
@@ -154,7 +165,7 @@ def policy_load(path=POLICY):
                 "timeout_seconds", "max_response_bytes", "max_retries",
                 "max_rate_wait_seconds", "secondary_backoff_seconds", "max_pr_file_pages",
                 "max_history_queries"):
-        need(positive(c[key]), "invalid collection setting: " + key)
+        need(positive(c.get(key)), "invalid collection setting: " + key)
     need(c["timeout_seconds"] <= MAX_SOCKET_TIMEOUT_SECONDS, "invalid collection socket timeout")
     need(bounded_byte_limit(c["max_response_bytes"]), "invalid collection byte limit")
     need(c["page_size"] <= 100 and c["max_search_results"] <= 1000 and
@@ -171,16 +182,22 @@ def policy_load(path=POLICY):
          "missing Focus classification rules")
     for pattern in classification.values():
         need(isinstance(pattern, str), "invalid Focus classification pattern")
-        re.compile(pattern, re.IGNORECASE)
-    rows = p["projects"]
+        try:
+            re.compile(pattern, re.IGNORECASE)
+        except (re.error, OverflowError, RecursionError):
+            raise CollectionError("invalid Focus classification pattern") from None
+    rows = p.get("projects")
+    need(isinstance(rows, list), "invalid project catalogue")
+    for row in rows:
+        need(isinstance(row, dict) and positive(row.get("id")) and positive(row.get("family")) and
+             isinstance(row.get("name"), str) and SLUG.fullmatch(row["name"]) and
+             row["name"] not in {".", ".."} and type(row.get("focus")) is bool and
+             row.get("role") in ("product", "support"), "invalid project catalogue")
     ids = {row["id"]: row for row in rows}
     need(len(ids) == len(rows) and
          len({row["name"].casefold() for row in rows}) == len(rows),
          "duplicate project identity")
     for row in rows:
-        need(positive(row["id"]) and positive(row["family"]) and SLUG.fullmatch(row["name"]) and
-             row["name"] not in {".", ".."} and type(row["focus"]) is bool and
-             row["role"] in {"product", "support"}, "invalid project catalogue")
         parent = ids.get(row["family"])
         need(parent and parent["role"] == "product" and parent["family"] == parent["id"],
              "invalid family parent")

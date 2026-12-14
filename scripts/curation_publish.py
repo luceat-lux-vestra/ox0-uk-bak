@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import secrets
 import time
 import tempfile
 import xml.etree.ElementTree as ET
@@ -151,6 +152,7 @@ def revalidate_prior(p, api, client, state, now, *, started=None, publication_de
                 not isinstance(item.get("html_url"), str) or
                 item["html_url"].casefold() != row["url"].casefold() or
                 gh.author_login(item) != p["owner"].casefold() or
+                item.get("state") not in ("open", "closed") or
                 title != row["title"] or core.utc(item["created_at"]) != core.utc(row["created"])):
             return False
         if row["kind"] == "upstream_fix":
@@ -258,18 +260,47 @@ def require_separate_state(target, state_path):
         raise cp.PreviewCommitError("local state path validation failed") from exc
 
 
-def prepare_observation(state_path, data):
-    cp.ensure_private_parents(state_path.parent)
-    core.need(not state_path.parent.is_symlink(), "invalid state parent")
-    fd, name = tempfile.mkstemp(prefix=".state-", dir=state_path.parent)
-    path = Path(name)
+def require_state_parent(parent, identity, fd=None):
+    try:
+        current = parent.stat()
+        if (parent.resolve(strict=True) != parent or not os.path.samestat(current, identity) or
+                (fd is not None and not os.path.samestat(current, os.fstat(fd)))):
+            raise cp.PreviewCommitError("state parent moved")
+    except OSError as exc:
+        raise cp.PreviewCommitError("state parent moved") from exc
+
+
+def prepare_observation(state_path, data, *, parent_fd=None):
+    if parent_fd is None:
+        cp.ensure_private_parents(state_path.parent)
+        core.need(not state_path.parent.is_symlink(), "invalid state parent")
+        fd, name = tempfile.mkstemp(prefix=".state-", dir=state_path.parent)
+        path = Path(name)
+    else:
+        # Create the temporary leaf exclusively in the pinned directory.
+        for _ in range(10):
+            path = state_path.parent / (".state-" + secrets.token_hex(16))
+            try:
+                fd = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                             0o600, dir_fd=parent_fd)
+                break
+            except FileExistsError:
+                continue
+        else:
+            raise cp.PreviewCommitError("temporary state name unavailable")
     try:
         with os.fdopen(fd, "wb") as out:
             if os.name == "posix":
                 os.fchmod(out.fileno(), 0o600)
             out.write(data.encode("utf-8"))
     except BaseException:
-        path.unlink(missing_ok=True)
+        if parent_fd is None:
+            path.unlink(missing_ok=True)
+        else:
+            try:
+                os.unlink(path.name, dir_fd=parent_fd)
+            except FileNotFoundError:
+                pass
         raise
     return path
 
@@ -314,7 +345,18 @@ def refresh(p, api, client, now, target, state_path, *, job_started=None):
                 data = observation_bytes(snapshot, files)
                 if len(data) > settings(p)["max_state_bytes"]:
                     raise cp.PreviewCommitError("state size exceeded")
-                prepared["state_file"] = prepare_observation(state_path, data.decode("utf-8"))
+                parent = state_path.parent
+                cp.ensure_private_parents(parent)
+                identity = parent.stat()
+                fd = None
+                if os.name == "posix" and hasattr(os, "O_DIRECTORY"):
+                    access = getattr(os, "O_PATH", os.O_RDONLY)
+                    fd = os.open(parent, access | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
+                    prepared["state_fd"] = fd
+                prepared["state_parent_identity"] = identity
+                require_state_parent(parent, identity, fd)
+                prepared["state_file"] = prepare_observation(state_path, data.decode("utf-8"), parent_fd=fd)
+                require_state_parent(parent, identity, fd)
         except cp.PreviewCommitError:
             raise
         except (core.CollectionError, OSError, SystemExit) + core.DATA_ERRORS as exc:
@@ -342,12 +384,31 @@ def refresh(p, api, client, now, target, state_path, *, job_started=None):
             # observation advances the persisted selection state.
             return publication_decision(p, "degraded", files)
         # State is replaced only after the artifact has been committed and verified.
-        os.replace(prepared["state_file"], state_path)
+        fd = prepared.get("state_fd")
+        identity = prepared["state_parent_identity"]
+        require_state_parent(state_path.parent, identity, fd)
+        if fd is None:
+            os.replace(prepared["state_file"], state_path)
+        else:
+            os.replace(prepared["state_file"].name, state_path.name, src_dir_fd=fd, dst_dir_fd=fd)
         del prepared["state_file"]
+        require_state_parent(state_path.parent, identity, fd)
         return publication_decision(p, "fresh", files)
     finally:
-        if "state_file" in prepared:
-            prepared["state_file"].unlink(missing_ok=True)
+        fd = prepared.get("state_fd")
+        try:
+            if "state_file" in prepared:
+                if fd is None:
+                    require_state_parent(state_path.parent, prepared["state_parent_identity"])
+                    prepared["state_file"].unlink(missing_ok=True)
+                else:
+                    try:
+                        os.unlink(prepared["state_file"].name, dir_fd=fd)
+                    except FileNotFoundError:
+                        pass
+        finally:
+            if fd is not None:
+                os.close(fd)
 
 
 def verify(p, files, *, budget_seconds):

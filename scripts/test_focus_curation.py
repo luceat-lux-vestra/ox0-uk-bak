@@ -141,6 +141,31 @@ class PolicyTest(unittest.TestCase):
     def test_actual_policy_valid(self):
         self.assertEqual(core.policy_load()["schema"], 1)
 
+    def test_policy_file_and_shape_errors_are_controlled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "policy.json"
+            for raw in (b"\xff", b"[]", b"{}", b'{"schema":1,"owner":1}',
+                        b'{"schema":1,"owner":"example","focus":null,"collection":{}}',
+                        b'{"schema":1,"schema":1}', b" " * (core.MAX_POLICY_BYTES + 1)):
+                with self.subTest(raw=raw[:80]):
+                    path.write_bytes(raw)
+                    with self.assertRaises(core.CollectionError):
+                        core.policy_load(path)
+            for projects in (None, {}, "invalid", [None], [{}],
+                             [dict(fixture_policy()["projects"][0], id=[])],
+                             [dict(fixture_policy()["projects"][0], name=1)]):
+                p = fixture_policy()
+                p["projects"] = projects
+                path.write_text(json.dumps(p), encoding="utf-8")
+                with self.subTest(projects=projects), self.assertRaisesRegex(
+                        core.CollectionError, "invalid project catalogue"):
+                    core.policy_load(path)
+            p = fixture_policy()
+            p["classification"]["noise_title"] = "("
+            path.write_text(json.dumps(p), encoding="utf-8")
+            with self.assertRaisesRegex(core.CollectionError, "invalid Focus classification pattern"):
+                core.policy_load(path)
+
     def test_policy_validates_socket_timeout_before_collection(self):
         p = core.policy_load()
         with tempfile.TemporaryDirectory() as tmp:

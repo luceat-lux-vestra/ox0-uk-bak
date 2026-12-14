@@ -279,8 +279,9 @@ class PageMeta(HTMLParser):
     FOREIGN_INTEGRATION = frozenset(
         ("foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml"))
 
-    def __init__(self, *, utf8_bom=False, scripting=True):
+    def __init__(self, *, utf8_bom=False, scripting=True, article_url=None):
         super().__init__(convert_charrefs=True)
+        self.article_url = article_url
         self.utf8_bom = utf8_bom
         self.scripting = scripting
         self.has_noscript = False
@@ -413,6 +414,21 @@ class PageMeta(HTMLParser):
         if tag in self.CDATA_CONTENT_ELEMENTS and not self.foreign_contexts:
             self.set_cdata_mode(tag)
 
+    def has_unverified_subject(self, tag, attrs):
+        # Only a document-root explicit absolute article subject is supported.
+        # Do not interpret arbitrary RDFa graphs, prefixes or relative subjects.
+        subjects = [(key, value) for key, value in attrs
+                    if key in {"about", "resource", "typeof", "rel", "rev"}]
+        if not subjects:
+            return False
+        if tag == "html" and self.article_url and subjects == [("about", self.article_url)]:
+            raw = raw_evidence_attributes(self.get_starttag_text() or "", tag, attrs)
+            if raw is not None and all(value is not None and
+                    not ambiguous_attribute_reference(value) and unescape(value) == parsed
+                    for (key, value, _), (_, parsed) in zip(raw, attrs) if key == "about"):
+                return False
+        return True
+
     def handle_starttag(self, tag, attrs):
         if self.plaintext:
             return
@@ -473,7 +489,7 @@ class PageMeta(HTMLParser):
                        "meta", "param", "source", "track", "wbr"}:
             if any(key == "itemscope" for key, _ in attrs):
                 self.scope_positions.append(len(self.html_ancestors))
-            if any(key in {"about", "resource", "typeof", "rel", "rev"} for key, _ in attrs):
+            if self.has_unverified_subject(tag, attrs):
                 self.subject_positions.append(len(self.html_ancestors))
             self.html_positions.setdefault(tag, []).append(len(self.html_ancestors))
             self.html_ancestors.append(tag)
@@ -537,7 +553,8 @@ class PageMeta(HTMLParser):
             self.langs.append(data.get("lang") or "")
         if tag == "link" and "canonical" in re.split(r"[ \t\r\n\f]+", (data.get("rel") or "").lower()):
             self.canonicals.append(data.get("href"))
-        if tag == "meta" and data.get("property") == "og:url":
+        rdfa_document = not self.subject_positions and not self.has_unverified_subject(tag, attrs)
+        if tag == "meta" and rdfa_document and data.get("property") == "og:url":
             self.og_urls.append(data.get("content"))
         properties = re.split(r"[ \t\r\n\f]+", data.get("itemprop") or "")
         # Without a verified mapping from a Microdata item to the candidate
@@ -552,8 +569,6 @@ class PageMeta(HTMLParser):
             self.has_itemref = True
         # Open Graph is independent of Microdata, but an explicit RDFa
         # subject or a scoped generic property is not document evidence.
-        rdfa_document = not self.subject_positions and not (
-            {"about", "resource", "typeof", "rel", "rev"} & data.keys())
         if tag == "meta" and rdfa_document and (
                 data.get("property") == "article:published_time" or
                 (document_date and data.get("property") == "datePublished")):
@@ -774,7 +789,7 @@ def verify_publication(client, row, source, cfg, now, sitemap=None):
     text = decode_public_text(data, "utf-8-sig")
     if not compatible_prescan_encoding(data):
         return None, "invalid_article_representation"
-    meta = PageMeta(utf8_bom=data.startswith(RAW_UTF8_BOM))
+    meta = PageMeta(utf8_bom=data.startswith(RAW_UTF8_BOM), article_url=row["url"])
     # Marked sections are context-dependent in HTML5 and not handled
     # consistently by HTMLParser across versions. Reject unsupported syntax
     # before tokenization, even in otherwise inert markup.

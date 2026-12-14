@@ -272,16 +272,67 @@ class PublicationTest(unittest.TestCase):
         original = pub.os.replace
         reused = []
 
-        def replace(source, destination):
-            original(source, destination)
-            if destination == self.state:
-                Path(source).write_text("untouched", encoding="utf-8")
-                reused.append(Path(source))
+        def replace(source, destination, **kwargs):
+            original(source, destination, **kwargs)
+            if Path(destination).name == self.state.name:
+                path = self.state.parent / Path(source).name
+                path.write_text("untouched", encoding="utf-8")
+                reused.append(path)
 
         with patch.object(pub.os, "replace", side_effect=replace):
             self.assertTrue(self.fresh(False)["fresh"])
         self.assertEqual(len(reused), 1)
         self.assertEqual(reused[0].read_text(encoding="utf-8"), "untouched")
+
+    @unittest.skipUnless(os.name == "posix" and hasattr(os, "O_DIRECTORY"), "directory descriptors required")
+    def test_state_parent_replacement_cannot_redirect_observation(self):
+        self.state.parent.mkdir()
+        moved = self.root / "moved-state"
+        replacement = self.root / "replacement"
+        replacement.mkdir()
+        sentinel = replacement / self.state.name
+        sentinel.write_text("unchanged", encoding="utf-8")
+        original = cp.commit_directory
+
+        def commit(source, destination):
+            original(source, destination)
+            self.state.parent.rename(moved)
+            self.state.parent.symlink_to(replacement, target_is_directory=True)
+
+        with patch.object(cp, "commit_directory", side_effect=commit), self.assertRaisesRegex(
+                cp.PreviewCommitError, "state parent moved"):
+            self.fresh(False)
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "unchanged")
+        self.assertFalse((moved / self.state.name).exists())
+        self.assertEqual(list(moved.glob(".state-*")), [])
+        self.assertEqual(list(replacement.glob(".state-*")), [])
+
+    def test_retention_requires_known_report_state(self):
+        row = self.s["sections"]["notable"][0]
+        row.update(kind="report", fix_url=None, outcome_at=None)
+        self.s["content_sha256"] = cp.digest(self.s["sections"])
+        self.fresh(False)
+        state = pub.load_state(self.p, self.state, NOW)
+        sections = self.s["sections"]
+        item = {"number": row["number"], "html_url": row["url"],
+                "user": {"login": self.p["owner"]}, "title": row["title"],
+                "created_at": row["created"], "body": "fixture"}
+        with patch.object(pub, "live_matches", return_value=True), \
+             patch.object(fc, "metadata", return_value=(True, {})), \
+             patch.object(portfolio, "collect_featured", return_value=[]), \
+             patch.object(cp, "featured_cards", return_value=sections["featured"]), \
+             patch.object(publications, "collect_latest", return_value=([], {})), \
+             patch.object(cp, "latest_cards", return_value=sections["latest"]), \
+             patch.object(repositories, "repo_meta", return_value={"id": 123, "fork": False, "archived": False}), \
+             patch.object(pub.ranking, "evidence_score", return_value=(self.p["advanced"]["impact"]["min_score"], [])), \
+             patch.object(pub.gh, "get_object", return_value=item):
+            for value in ("open", "closed", None, "unknown"):
+                with self.subTest(state=value):
+                    item["state"] = value
+                    self.assertEqual(pub.revalidate_prior(self.p, None, None, state, NOW),
+                                     value in ("open", "closed"))
+            del item["state"]
+            self.assertFalse(pub.revalidate_prior(self.p, None, None, state, NOW))
 
     def test_state_preparation_failure_keeps_output_retryable(self):
         blocked = self.root / "blocked"

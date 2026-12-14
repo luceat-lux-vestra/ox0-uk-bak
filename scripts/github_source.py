@@ -90,9 +90,9 @@ class GitHubHTTPError(CollectionError):
 
     def delay(self, limits, now, attempt):
         if self.category == "primary_rate_limit":
-            if self.reset is None:
+            if self.reset is None and self.retry_after is None:
                 return None
-            wait = max(1, math.ceil(self.reset - now) + 1)
+            wait = max(1, math.ceil(self.reset - now) + 1) if self.reset is not None else 1
             if self.retry_after is not None:
                 wait = max(wait, self.retry_after)
         elif self.category == "secondary_or_throttled":

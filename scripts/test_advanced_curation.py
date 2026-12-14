@@ -1214,6 +1214,30 @@ else:
             self.assertIsNone(row)
             self.assertEqual(reason, "canonical_not_confirmed")
 
+    def test_rdfa_subject_binds_url_and_date_evidence(self):
+        og = f'<meta property="og:url" content="{self.url}"><meta property="article:published_time" content="{PAST}">'
+        for subject, expected in (("", True), (f' about="{self.url}"', True),
+                                  (' about="/related"', False),
+                                  (f' about="{self.url}" about="/other"', False)):
+            with self.subTest(subject=subject):
+                html = f'<html lang="en"{subject}><head>{og}</head></html>'
+                result, reason = publications.verify_publication(
+                    Client(html), self.row, self.source, self.cfg, NOW, {self.url})
+                self.assertEqual(result is not None, expected)
+                if expected:
+                    self.assertEqual(result["published"], "2026-12-09T10:00:00+00:00")
+                else:
+                    self.assertEqual(reason, "canonical_not_confirmed")
+        html = f'<html lang="en"><head about="/related">{og}</head></html>'
+        result, reason = publications.verify_publication(
+            Client(html), self.row, self.source, self.cfg, NOW, {self.url})
+        self.assertIsNone(result)
+        self.assertEqual(reason, "canonical_not_confirmed")
+        html = self.html().replace('<html lang="en">', f'<html lang="en" about="{self.url}">')
+        result, reason = publications.verify_publication(Client(html), self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(reason)
+        self.assertEqual(result["published"], "2026-12-09T10:00:00+00:00")
+
     def test_explicit_conflicting_canonical_never_overridden(self):
         html = self.html(canonical="https://ek.ox0.uk/other").replace(
             "</head>", '<meta property="og:url" content="' + self.url + '"></head>')
