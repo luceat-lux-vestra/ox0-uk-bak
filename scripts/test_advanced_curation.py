@@ -840,6 +840,8 @@ else:
         for fragment, valid in (
                 ("<noscript><!--</noscript><template>-->" + directive + "</template></noscript>", False),
                 ("<noscript><svg><title>" + directive + "</title></svg></noscript>", False),
+                ("<template><noscript></template>" + directive + "</noscript></template>", False),
+                ("<template><noscript>" + directive + "</noscript></template>", True),
                 ("<noscript><title>" + directive + "</title></noscript>", True),
                 ("<noscript><template>" + directive + "</template></noscript>", True),
                 ("<noscript><svg><title>Illustration</title></svg></noscript>", True)):

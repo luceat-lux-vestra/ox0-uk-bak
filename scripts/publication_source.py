@@ -418,10 +418,10 @@ class PageMeta(HTMLParser):
             return
         if tag == "template":
             self.template_depth += 1
-        if self.template_depth:
-            return
         if tag == "noscript":
             self.has_noscript = True
+        if self.template_depth:
+            return
         if refresh_directive(tag, attrs):
             self.active_refresh = True
         # Frameset insertion modes are outside the supported metadata subset.

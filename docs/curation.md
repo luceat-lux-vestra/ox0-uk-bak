@@ -310,8 +310,10 @@ fields and conversion errors reject only the article. Active parser value errors
 likewise reject ambiguous article metadata without discarding siblings. It is a
 conservative compatibility guard, not a browser encoding sniffer or proof of a
 browser's fallback encoding. Such representation rejections
-exclude only that article after bounded response framing is verified; malformed
-UTF-8 bytes and transport failures still invalidate origin completeness. Page timestamps must be exactly representable at
+exclude only that article after bounded response framing is verified. A complete
+response explicitly identified as a non-HTML media type or attachment is rejected
+without a UTF-8 article decode; malformed UTF-8 in actual or ambiguous HTML
+responses and transport failures still invalidate origin completeness. Page timestamps must be exactly representable at
 microsecond precision; metadata allows ISO 8601 hour-only offsets, whereas HTML
 time elements require offset minutes and at most three fractional digits.
 Unsupported HTML comment delimiters and ambiguous legacy named attribute

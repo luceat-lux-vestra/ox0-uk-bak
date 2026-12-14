@@ -177,21 +177,68 @@ class TransportTest(unittest.TestCase):
                     self.assertEqual(publics.request_public(opener, "https://ek.ox0.uk/test",
                                                            "ek.ox0.uk", 10, "text/html", 1), b"{}")
 
-    def test_invalid_article_utf8_is_origin_failure_even_with_rejected_headers(self):
+    def test_invalid_article_utf8_is_origin_failure_with_html_or_ambiguous_headers(self):
         opener = MagicMock()
-        for media in ("text/plain", "text/html; charset=windows-1252"):
+        for media in (None, "text/html; charset=windows-1252"):
             res = response(data=b"\xff", length=1)
-            res.headers["Content-Type"] = media
+            if media is not None:
+                res.headers["Content-Type"] = media
             opener.open.return_value = res
             with self.subTest(media=media), self.assertRaisesRegex(
                     core.CollectionError, "invalid public source encoding") as raised:
                 publics.request_public(opener, "https://ek.ox0.uk/test", "ek.ox0.uk", 10, "text/html", 1)
             self.assertIs(type(raised.exception), core.CollectionError)
-        res = response(data=b"valid", length=5)
-        res.headers["Content-Type"] = "text/plain"
-        opener.open.return_value = res
-        with self.assertRaises(publics.ArticleRepresentationError):
-            publics.request_public(opener, "https://ek.ox0.uk/test", "ek.ox0.uk", 10, "text/html", 1)
+
+    def test_complete_non_document_preserves_healthy_article(self):
+        source = publication_sources()[0]
+        cfg = self.p["advanced"]["publications"]
+        cfg.update(sources=[source], max_feed_bytes=4096, max_page_bytes=4096,
+                   max_items_per_feed=10, max_items=10, max_title_chars=240,
+                   max_origin_seconds=120)
+        good, bad = "https://ek.ox0.uk/concepts/good", "https://ek.ox0.uk/concepts/bad"
+        feed_url = "https://ek.ox0.uk" + source["path"]
+        feed = ("<rss><channel>" + "".join(
+            f"<item><title>Public article</title><link>{url}</link></item>"
+            for url in (bad, good)) + "</channel></rss>").encode()
+        html = (f'<html lang="en"><head><link rel="canonical" href="{good}">'
+                '<meta property="article:published_time" content="2026-12-09T10:00:00Z">'
+                '</head></html>').encode()
+
+        for media, disposition in (("application/octet-stream", None), ("text/plain", None),
+                                   ("text/html", "attachment")):
+            for complete in (True, False):
+                with self.subTest(media=media, disposition=disposition, complete=complete):
+                    opener = MagicMock()
+                    def open_response(request, **kwargs):
+                        url = request.full_url
+                        if url == feed_url:
+                            body, kind = feed, "application/rss+xml"
+                        elif url == good:
+                            body, kind = html, "text/html"
+                        else:
+                            self.assertEqual(url, bad)
+                            body, kind = b"\xff", media
+                        res = response(data=body, length=len(body) + int(url == bad and not complete), url=url)
+                        res.headers["Content-Type"] = kind
+                        if url == bad and disposition:
+                            res.headers["Content-Disposition"] = disposition
+                        return res
+                    opener.open.side_effect = open_response
+
+                    class Source:
+                        def get(self, url, host, limit, accept):
+                            return publics.request_public(opener, url, host, limit, accept, 1)
+
+                    if complete:
+                        rows, coverage = publications.collect_latest(Source(), self.p, NOW)
+                        self.assertEqual([row["url"] for row in rows], [good])
+                        self.assertEqual(coverage[source["name"]]["status"], "complete")
+                        self.assertEqual(coverage[source["name"]]["rejections"],
+                                         {"invalid_article_representation": 1})
+                    else:
+                        with self.assertRaisesRegex(core.CollectionError, "incomplete response body") as raised:
+                            publications.collect_latest(Source(), self.p, NOW)
+                        self.assertIs(type(raised.exception), core.CollectionError)
 
     def test_accepted_article_bytes_are_validated_by_verifier(self):
         url = "https://ek.ox0.uk/test"

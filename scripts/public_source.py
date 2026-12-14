@@ -167,6 +167,7 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
     if live:
         headers.update({"User-Agent": "ox0-public-verification",
                         "Cache-Control": "no-cache", "Accept-Encoding": "identity"})
+    document_candidate = True
     try:
         with opener.open(Request(url, headers=headers), timeout=timeout) as response:
             core.need(response.geturl() == url, "publication redirect rejected")
@@ -188,6 +189,16 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
                 expected_type = "text/html"
             if expected_type is not None:
                 media_types = response.headers.get_all("Content-Type") or []
+                if article:
+                    # A confirmed non-document has no UTF-8 article contract.
+                    # Framing was already checked; retain origin failures for
+                    # malformed bytes in actual or ambiguous HTML responses.
+                    media = media_types[0].partition(";")[0].strip(" \t").lower() if len(media_types) == 1 else ""
+                    dispositions = response.headers.get_all("Content-Disposition") or []
+                    document_candidate = not (
+                        (HTTP_MEDIA_TYPE.fullmatch(media) and media != "text/html") or
+                        (len(dispositions) == 1 and
+                         dispositions[0].partition(";")[0].strip(" \t").lower() == "attachment"))
                 require_representation(
                     len(media_types) == 1 and
                     media_types[0].split(";", 1)[0].strip(" \t").lower() == expected_type,
@@ -225,7 +236,10 @@ def request_public(opener, url, host, limit, accept, timeout, *, live=False):
             return body if article else transport.read_bounded(response, limit)
     except ArticleRepresentationError:
         # Header rejection happens only after the bounded article body is read.
-        # Accepted articles are decoded by the verifier instead.
+        # Accepted articles are decoded by the verifier instead. A complete
+        # non-document or attachment must not invalidate its healthy siblings.
+        if not document_candidate:
+            raise
         try:
             body.decode("utf-8-sig")
         except UnicodeError:
