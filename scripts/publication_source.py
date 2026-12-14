@@ -536,7 +536,7 @@ def parse_feed(data, source, cfg, now):
     core.need(xml_element_only_content(channel) and
               all(child.tag.startswith("{") or
                   (child.tag in fields and
-                   (child.tag == "item" or next(child.iterfind(".//item"), None) is None)))
+                   (child.tag == "item" or next(child.iterfind(".//item"), None) is None))
                   for child in channel), "unexpected RSS structure")
     items = channel.findall("item")
     core.need(len(items) <= cfg["max_items_per_feed"], "feed item cap")
