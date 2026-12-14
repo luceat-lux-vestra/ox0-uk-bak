@@ -14,7 +14,7 @@ import curation_rank as ranking
 from public_source import (ArticleRepresentationError, FeedClient, english_title,
                            publication_language, public_url, utf8_label)
 from repository_source import repo_meta
-from blog_locale import collect_locales, collect_locales_bounded
+from blog_locale import catalogue_metadata, collect_locales, collect_locales_bounded
 import github_source as gh
 
 
@@ -792,6 +792,12 @@ def collect_publication_source(client, source, cfg, now, api, p):
             admitted += 1
         else:
             reasons[reason] = reasons.get(reason, 0) + 1
+    if locales is not None:
+        remaining = client.remaining()
+        if isinstance(api, gh.GitHub):
+            collect_locales_bounded(api, p, source, remaining, eligibility_only=True)
+        else:
+            catalogue_metadata(api, p, source, repo_meta)
     client.remaining()
     return verified, {"status": "complete", "feed_candidates": len(candidates),
                       "verified": admitted, "rejections": reasons}

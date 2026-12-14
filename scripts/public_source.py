@@ -114,6 +114,12 @@ HTTP_PARAMETER = re.compile(
 HTTP_TOKEN = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
 HTTP_MEDIA_TYPE = re.compile(HTTP_TOKEN + "/" + HTTP_TOKEN)
 HTTP_DISPOSITION = re.compile(HTTP_TOKEN)
+# RFC 6266 inherits optional whitespace around "="; media parameters do not.
+DISPOSITION_PARAMETER = re.compile(HTTP_PARAMETER.pattern.replace(")=", r")[ \t]*=[ \t]*", 1))
+EMPTY_MEDIA_PARAMETER = re.compile(r"[ \t]*;[ \t]*(?=;|$)")
+EXTENDED_DISPOSITION_VALUE = re.compile(
+    r"(?:UTF-8|ISO-8859-1)'(?:[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*)?'"
+    r"(?:[A-Za-z0-9!#HTTP_DISPOSITION = re.compile(HTTP_TOKEN)+\-.^_`|~]|%[0-9A-Fa-f]{2})*", re.IGNORECASE | re.ASCII)
 
 
 def unambiguous_header(values, primary_pattern):
@@ -125,13 +131,23 @@ def unambiguous_header(values, primary_pattern):
     if primary_pattern.fullmatch(kind) is None or "*" in kind.split("/"):
         return None
     parameters = separator + suffix
+    disposition = primary_pattern is HTTP_DISPOSITION
+    parameter_pattern = DISPOSITION_PARAMETER if disposition else HTTP_PARAMETER
     offset, seen = 0, set()
     while offset < len(parameters):
-        match = HTTP_PARAMETER.match(parameters, offset)
+        match = parameter_pattern.match(parameters, offset)
         if match is None:
-            return None
-        name = match.group(1).lower()
+            empty = None if disposition else EMPTY_MEDIA_PARAMETER.match(parameters, offset)
+            if empty is None:
+                return None
+            offset = empty.end()
+            continue
+        name, token, _ = match.groups()
+        name = name.lower()
         if name in seen:
+            return None
+        if disposition and name.endswith("*") and (
+                token is None or EXTENDED_DISPOSITION_VALUE.fullmatch(token) is None):
             return None
         seen.add(name)
         offset = match.end()
@@ -164,6 +180,11 @@ def live_text_charset(content_type, *, live=True, context=None):
     offset, charsets = 0, []
     while offset < len(remaining):
         match = HTTP_PARAMETER.match(remaining, offset)
+        if match is None:
+            empty = EMPTY_MEDIA_PARAMETER.match(remaining, offset)
+            if empty is not None:
+                offset = empty.end()
+                continue
         require_representation(match is not None, "invalid " + parameter_context + " Content-Type parameters", live=live)
         name, token, quoted = match.groups()
         if name.lower() == "charset":

@@ -35,7 +35,9 @@ def snapshot_test_policy():
     p["advanced"]["publications"].update(max_items=3, sources=publication_sources(),
                                          max_title_chars=240, max_feed_bytes=4096,
                                          max_page_bytes=4096, max_items_per_feed=10,
-                                         max_sitemap_urls=10, max_origin_seconds=120)
+                                         max_sitemap_urls=10, max_origin_seconds=120,
+                                         refresh_pre_origin_reserve_seconds=600,
+                                         refresh_post_origin_reserve_seconds=600)
     p["advanced"]["impact"].update(report_slots=3, outcome_slots=1, max_title_chars=240,
                                    recent_fix_days=180)
     return p

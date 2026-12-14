@@ -220,6 +220,66 @@ class LocaleTest(unittest.TestCase):
         self.assertEqual([row["url"] for row in rows], [url])
         self.assertEqual(coverage[self.source["name"]]["status"], "complete")
 
+    def test_catalogue_rechecked_after_article_verification(self):
+        self.p["advanced"]["publications"].update(
+            sources=[self.source], max_items_per_feed=3, max_feed_bytes=4096,
+            max_page_bytes=4096, max_title_chars=240, max_origin_seconds=120)
+        url = "https://blog.ox0.uk/english/"
+        feed_url = "https://blog.ox0.uk" + self.source["path"]
+        reads = []
+
+        class Feed:
+            def get(self, link, host, limit, accept):
+                reads.append(link)
+                if link == feed_url:
+                    return (f"<rss><channel><item><title>English article</title><link>{url}</link>"
+                            "<pubDate>Wed, 09 Dec 2026 10:00:00 GMT</pubDate></item></channel></rss>").encode()
+                if link == url:
+                    return f'<html lang="en"><link rel="canonical" href="{url}"></html>'.encode()
+                raise AssertionError(link)
+
+        for revoked in (False, True):
+            reads.clear()
+            def metadata(*args):
+                return {"fork": False, "archived": revoked and url in reads, "default_branch": "main"}
+            with self.subTest(revoked=revoked), patch.object(
+                    publications, "repo_meta", side_effect=metadata) as check:
+                if revoked:
+                    with self.assertRaises(core.VisibilityError):
+                        publications.collect_latest(Feed(), self.p, NOW, self.api)
+                else:
+                    rows, _ = publications.collect_latest(Feed(), self.p, NOW, self.api)
+                    self.assertEqual([row["url"] for row in rows], [url])
+                self.assertEqual(check.call_count, 3)
+                self.assertIn(url, reads)
+
+    def test_eligibility_worker_reads_metadata_only(self):
+        from io import BytesIO
+        import github_source as gh
+        import subprocess
+        api = gh.GitHub(self.p, "fixture-token")
+        with patch.object(bl.subprocess, "run", return_value=subprocess.CompletedProcess(
+                [], 0, b'{}', b"")) as worker:
+            bl.collect_locales_bounded(api, self.p, self.source, 5, eligibility_only=True)
+        request = worker.call_args.kwargs["input"]
+        catalogue = self.source["locale_catalogue"]
+        repo = self.p["owner"] + "/" + catalogue["repo"]
+        for revoked in (False, True):
+            output = BytesIO()
+            def get(api, path, **query):
+                self.assertEqual(path, "/repos/" + repo)
+                self.assertEqual(api.headers.get("Authorization"), "Bearer fixture-token")
+                return {"id": catalogue["id"], "full_name": repo, "private": False,
+                        "visibility": "public", "fork": False, "archived": revoked}
+            with self.subTest(revoked=revoked), patch.object(gh.GitHub, "get", get):
+                if revoked:
+                    with self.assertRaises(SystemExit) as raised:
+                        bl.worker_main(BytesIO(request), output)
+                    self.assertEqual(raised.exception.code, 3)
+                else:
+                    bl.worker_main(BytesIO(request), output)
+                    self.assertEqual(json.loads(output.getvalue()), {})
+
     def test_duplicate_slug_is_error(self):
         self.api.variants.append({"slug": " english ", "locale": "ko-KR"})
         with self.assertRaisesRegex(core.CollectionError, "duplicate Blog locale"):
@@ -273,6 +333,7 @@ class LocaleTest(unittest.TestCase):
                     </channel></rss>"""
         with patch.object(publications, "collect_locales", return_value={"english": "en",
                           "korean": "ko-KR", "unpublished": "en"}), \
+             patch.object(publications, "repo_meta", side_effect=self.metadata), \
              patch.object(publications, "verify_publication", side_effect=lambda client, row, source, cfg, now:
                           ({**row, "published": row["feed_date"]}, None)) as verify:
             rows, coverage = publications.collect_latest(Feed(), self.p, NOW, self.api)

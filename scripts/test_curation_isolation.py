@@ -198,7 +198,8 @@ class IsolationTest(unittest.TestCase):
         self.latest.side_effect = lambda *args, **kwargs: real_collect_latest(
             Client(), self.p, NOW, None, *args[4:], **kwargs)
         cp.latest_cards.side_effect = real_latest_cards
-        with patch.object(publications, "collect_locales", return_value={"first": "en"}):
+        with patch.object(publications, "collect_locales", return_value={"first": "en"}), \
+             patch.object(publications, "repo_meta", return_value={"fork": False, "archived": False}):
             result, coverage = cp.collect(self.p, None, None, NOW, isolate=True)
             self.assertEqual(result["partial_latest"], [names["ek.ox0.uk"]])
             self.assertNotIn("unavailable", result)

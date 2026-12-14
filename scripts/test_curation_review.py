@@ -200,6 +200,10 @@ class TransportTest(unittest.TestCase):
                 (["text/html"], ["attachment; filename=a, inline"]),
                 (["text/html"], ["attachment", "inline"]),
                 (["text/html"], ["attachment; filename=a; FILENAME=b"]),
+                (["text/html"], ["attachment; filename*=report.pdf"]),
+                (["text/html"], ["attachment; filename*=UTF-8''bad%XZ"]),
+                (["text/html"], ['attachment; filename*="UTF-8\'\'report.pdf"']),
+                (["text/html"], ["attachment; filename*=UTF-8''bad*name"]),
                 (["application/octet-stream"], ["attachment; broken"]),
                 (["text/plain; broken"], ["attachment"])):
             with self.subTest(types=types, dispositions=dispositions):
@@ -231,8 +235,12 @@ class TransportTest(unittest.TestCase):
 
         for media, disposition in (("application/octet-stream", None), ("text/plain", None),
                                    ('application/octet-stream; name="a,b.bin"', None),
+                                   ("application/octet-stream;", None),
+                                   ("application/octet-stream;; name=report; ", None),
                                    ("text/html", "attachment"),
-                                   ("text/html", 'attachment; filename="a,b.bin"')):
+                                   ("text/html", 'attachment; filename="a,b.bin"'),
+                                   ("text/html", 'attachment; filename = "a,b.bin"'),
+                                   ("text/html", "attachment; filename*=UTF-8'en'report%20name.pdf")):
             for complete in (True, False):
                 with self.subTest(media=media, disposition=disposition, complete=complete):
                     opener = MagicMock()
@@ -370,6 +378,9 @@ class TransportTest(unittest.TestCase):
         url = vs.CANONICAL
         opener = MagicMock()
         for dispositions, allowed in (([], True), (["Inline; filename=site.html"], True),
+                                      (['inline; filename = "index.html"'], True),
+                                      (["inline; filename*=UTF-8''index.html"], True),
+                                      (["inline; filename*=index.html"], False),
                                       (["attachment"], False), (["ATTACHMENT; filename=site.html"], False),
                                       (["inline", "attachment"], False), (["unknown"], False)):
             with self.subTest(dispositions=dispositions):

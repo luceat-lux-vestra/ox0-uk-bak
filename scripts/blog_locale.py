@@ -15,12 +15,19 @@ import github_source as gh
 MANIFEST_TRIM = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 
 
-def collect_locales(api, policy, source, repo_meta):
+def catalogue_metadata(api, policy, source, repo_meta):
     c = source["locale_catalogue"]
     repo = policy["owner"] + "/" + c["repo"]
     meta = repo_meta(api, repo, c["id"])
     if meta["fork"] or meta["archived"]:
         raise core.VisibilityError("Blog locale source ineligible")
+    return meta
+
+
+def collect_locales(api, policy, source, repo_meta):
+    c = source["locale_catalogue"]
+    repo = policy["owner"] + "/" + c["repo"]
+    meta = catalogue_metadata(api, policy, source, repo_meta)
     root = "/repos/" + repo
     branch = meta.get("default_branch")
     core.need(isinstance(branch, str) and branch, "Blog default branch unavailable")
@@ -67,13 +74,11 @@ def collect_locales(api, policy, source, repo_meta):
             core.need(output_bytes <= policy["collection"]["max_response_bytes"], "Blog locale output cap")
             locales[slug] = locale
     core.need(locales, "empty Blog locale catalogue")
-    final = repo_meta(api, repo, c["id"])
-    if final["fork"] or final["archived"]:
-        raise core.VisibilityError("Blog locale source eligibility changed")
+    catalogue_metadata(api, policy, source, repo_meta)
     return locales
 
-def collect_locales_bounded(api, policy, source, timeout):
-    """Run the complete locale catalogue read within the origin's remaining budget."""
+def collect_locales_bounded(api, policy, source, timeout, *, eligibility_only=False):
+    """Run the catalogue read or final eligibility check within the origin budget."""
     # Keep the credential out of the command line and never include worker output
     # in failure diagnostics. The worker uses the same read-only catalogue code.
     limits = ("max_response_bytes", "max_retries", "timeout_seconds",
@@ -84,7 +89,8 @@ def collect_locales_bounded(api, policy, source, timeout):
     worker_source = {"locale_catalogue": {key: source["locale_catalogue"][key]
                                          for key in catalogue}}
     payload = json.dumps({"policy": worker_policy, "source": worker_source,
-                          "authorization": api.headers.get("Authorization")}).encode("utf-8")
+                          "authorization": api.headers.get("Authorization"),
+                          "eligibility_only": eligibility_only}).encode("utf-8")
     try:
         result = subprocess.run([sys.executable, str(Path(__file__).resolve())],
                                 input=payload, capture_output=True, timeout=timeout, check=False)
@@ -97,7 +103,10 @@ def collect_locales_bounded(api, policy, source, timeout):
     core.need(result.returncode == 0 and
               len(result.stdout) <= policy["collection"]["max_response_bytes"],
               "Blog locale worker failed")
-    return core.decode_json(result.stdout, "Blog locale catalogue")
+    decoded = core.decode_json(result.stdout, "Blog locale catalogue")
+    if eligibility_only:
+        core.need(decoded == {}, "invalid Blog eligibility response")
+    return decoded
 
 
 def worker_main(stdin, stdout):
@@ -108,7 +117,11 @@ def worker_main(stdin, stdout):
         api = gh.GitHub(policy)
         if payload["authorization"]:
             api.headers["Authorization"] = payload["authorization"]
-        locales = collect_locales(api, policy, payload["source"], repo_meta)
+        if payload.get("eligibility_only", False):
+            catalogue_metadata(api, policy, payload["source"], repo_meta)
+            locales = {}
+        else:
+            locales = collect_locales(api, policy, payload["source"], repo_meta)
         data = json.dumps(locales, ensure_ascii=True).encode("utf-8")
         core.need(len(data) <= policy["collection"]["max_response_bytes"], "Blog locale output cap")
     except core.VisibilityError:
