@@ -387,10 +387,39 @@ class SnapshotTest(unittest.TestCase):
                 cp.render(self.p, self.s, NOW, self.template.replace(marker, fragment))
         for template in (self.template.replace('class="focus-grid"', 'class="focus-grid" hidden'),
                          self.template.replace('aria-labelledby="focus-title"', 'aria-labelledby="updates-title"'),
+                         self.template.replace('aria-labelledby="focus-title"', 'aria-labelledby="focus-title" popover'),
                          self.template.replace(marker, "").replace("<!-- CURATION:LATEST -->",
                                                                   marker + "<!-- CURATION:LATEST -->")):
             with self.subTest(template=template[:80]), self.assertRaisesRegex(core.CollectionError, "template marker"):
                 cp.render(self.p, self.s, NOW, template)
+
+    def test_template_marker_replacement_is_bound_to_exact_comment(self):
+        for section in cp.SECTIONS:
+            marker = "<!-- CURATION:" + section.upper() + " -->"
+            for malformed in ("<! CURATION:" + section.upper() + " >",
+                              "<!-- CURATION:" + section.upper() + " --!>"):
+                with self.subTest(section=section, malformed=malformed):
+                    template = self.template.replace(marker, malformed + "<template>" + marker + "</template>")
+                    with self.assertRaisesRegex(core.CollectionError, "template marker"):
+                        cp.render(self.p, self.s, NOW, template)
+        # The parser uses newline-based source positions, not byte offsets.
+        for newline in ("\n", "\r\n"):
+            template = self.template.replace("Engineering Home</div>", "Engineering Home é</div>").replace("\n", newline)
+            rendered = cp.render(self.p, self.s, NOW, template)
+            self.assertIn("Engineering Home é</div>", rendered)
+            self.assertNotIn("<!-- CURATION:", rendered)
+
+    def test_template_accepts_balanced_foreign_decorations(self):
+        hero = '<div class="sun"></div>'
+        for decoration in ('<svg viewBox="0 0 10 10"><path d="M0 0L10 10"/></svg>',
+                           '<svg/>', '<math><mspace/></math>', '<math/>'):
+            with self.subTest(decoration=decoration):
+                rendered = cp.render(self.p, self.s, NOW, self.template.replace(hero, decoration))
+                self.assertIn(decoration, rendered)
+        for decoration in ('<div/>', '<svg><foreignObject><div/></foreignObject></svg>',
+                           '<math><mtext><div/></mtext></math>'):
+            with self.subTest(decoration=decoration), self.assertRaisesRegex(core.CollectionError, "template marker"):
+                cp.render(self.p, self.s, NOW, self.template.replace(hero, decoration))
 
     def test_invalid_publication_byte_limits_fail_before_collection(self):
         with tempfile.TemporaryDirectory() as root, patch.object(cp, "collect") as collect:

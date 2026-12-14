@@ -471,17 +471,34 @@ class TemplateMarkers(HTMLParser):
              "LATEST": ("updates-title", "update-list"),
              "NOTABLE": ("notable-title", "update-list")}
 
-    def __init__(self):
+    def __init__(self, template):
         super().__init__(convert_charrefs=True)
+        self.template = template
+        self.line_offsets = [0]
+        self.line_offsets.extend(match.end() for match in re.finditer("\n", template))
         self.stack = []
-        self.seen = set()
+        self.positions = {}
+
+    def foreign_content(self):
+        # Support balanced SVG/MathML decorations outside the card slots.
+        # HTML integration points use the ordinary HTML element rules.
+        for tag, attrs in reversed(self.stack):
+            if tag in {"foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext"}:
+                return False
+            if tag == "annotation-xml" and (attrs.get("encoding") or "").lower() in {
+                    "text/html", "application/xhtml+xml"}:
+                return False
+            if tag in {"svg", "math"}:
+                return True
+        return False
 
     def handle_starttag(self, tag, attrs):
-        if tag not in self.VOID:
+        if tag not in self.VOID or self.foreign_content():
             self.stack.append((tag, dict(attrs)))
 
     def handle_startendtag(self, tag, attrs):
-        core.need(tag in self.VOID, "template marker structure: non-void self-closing tag")
+        core.need(tag in self.VOID or tag in {"svg", "math"} or self.foreign_content(),
+                  "template marker structure: non-void self-closing tag")
 
     def handle_endtag(self, tag):
         core.need(bool(self.stack) and self.stack[-1][0] == tag,
@@ -492,7 +509,11 @@ class TemplateMarkers(HTMLParser):
         if not data.startswith(" CURATION:"):
             return
         name = data.removeprefix(" CURATION:").removesuffix(" ")
-        core.need(name in self.SLOTS and name not in self.seen, "template marker mismatch")
+        core.need(name in self.SLOTS and name not in self.positions, "template marker mismatch")
+        line, column = self.getpos()
+        start = self.line_offsets[line - 1] + column
+        marker = "<!-- CURATION:" + name + " -->"
+        core.need(self.template.startswith(marker, start), "template marker spelling mismatch")
         tags = [tag for tag, _ in self.stack]
         heading, grid = self.SLOTS[name]
         # Each slot is a direct child of the known section's card container.
@@ -503,23 +524,24 @@ class TemplateMarkers(HTMLParser):
                   "template marker outside active section")
         core.need(self.stack[-2][1].get("aria-labelledby") == heading and
                   grid in (self.stack[-1][1].get("class") or "").split() and
-                  all(not ({"hidden", "inert", "style"} & attrs.keys()) and
+                  all(not ({"hidden", "inert", "popover", "style"} & attrs.keys()) and
                       (attrs.get("aria-hidden") or "").strip().lower() != "true"
                       for _, attrs in self.stack),
                   "template marker outside active section")
-        self.seen.add(name)
+        self.positions[name] = (start, start + len(marker))
 
 
 def validate_template_markers(template):
-    parser = TemplateMarkers()
+    parser = TemplateMarkers(template)
     parser.feed(template)
     parser.close()
-    core.need(not parser.stack and parser.seen == set(parser.SLOTS),
+    core.need(not parser.stack and set(parser.positions) == set(parser.SLOTS),
               "template marker mismatch")
+    return parser.positions
 
 
 def render(p, snapshot, now, template):
-    validate_template_markers(template)
+    positions = validate_template_markers(template)
     validate_snapshot(p, snapshot, now)
     core.need(now - core.utc(snapshot["as_of"]) <= timedelta(hours=p["snapshot"]["render_max_age_hours"]),
             "snapshot too old to render")
@@ -570,11 +592,14 @@ def render(p, snapshot, now, template):
             f'<small>{labels[row["kind"]]} · {e(row["repo"])}</small> '
             f'<a href="{e(row["url"])}"><strong>{e(row["title"])}</strong></a> '
             f'<em>{date}</em>{fix}</div></article>')
-    for section in SECTIONS:
-        marker = "<!-- CURATION:" + section.upper() + " -->"
+    # Replace only the validated source spans, from right to left so the
+    # original offsets remain valid regardless of generated card length.
+    for name, (start, end) in sorted(positions.items(), key=lambda item: item[1][0], reverse=True):
+        section = name.lower()
+        marker = "<!-- CURATION:" + name + " -->"
         core.need(template.count(marker) == 1, "template marker mismatch")
         fallback = unavailable_message() if section in snapshot.get("unavailable", []) else empty()
-        template = template.replace(marker, "\n            ".join(blocks[section]) or fallback)
+        template = template[:start] + ("\n            ".join(blocks[section]) or fallback) + template[end:]
     core.need("<!-- CURATION:" not in template, "unexpected template marker")
     parser = vs.Site()
     parser.feed(template)
