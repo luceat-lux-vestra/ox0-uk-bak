@@ -253,6 +253,34 @@ class LocaleTest(unittest.TestCase):
                 self.assertEqual(check.call_count, 3)
                 self.assertIn(url, reads)
 
+        import github_source as gh
+        import subprocess
+        api = gh.GitHub(self.p)
+        for revoked in (False, True):
+            reads.clear()
+            def run(*args, **kwargs):
+                request = core.decode_json(kwargs["input"], "worker request")
+                if request["eligibility_only"]:
+                    self.assertIn(url, reads)
+                    return subprocess.CompletedProcess([], 3 if revoked else 0, b'{}', b"")
+                self.assertNotIn(url, reads)
+                return subprocess.CompletedProcess([], 0, b'{"english":"en"}', b"")
+
+            with self.subTest(bounded=True, revoked=revoked), patch.object(
+                    bl.subprocess, "run", side_effect=run) as worker:
+                if revoked:
+                    with self.assertRaises(core.VisibilityError) as raised:
+                        publications.collect_latest(Feed(), self.p, NOW, api)
+                    self.assertIs(type(raised.exception), core.VisibilityError)
+                else:
+                    rows, coverage = publications.collect_latest(Feed(), self.p, NOW, api)
+                    self.assertEqual([row["url"] for row in rows], [url])
+                    self.assertEqual(coverage[self.source["name"]]["status"], "complete")
+                requests = [core.decode_json(call.kwargs["input"], "worker request")
+                            for call in worker.call_args_list]
+                self.assertEqual([request["eligibility_only"] for request in requests], [False, True])
+                self.assertIn(url, reads)
+
     def test_eligibility_worker_reads_metadata_only(self):
         from io import BytesIO
         import github_source as gh
