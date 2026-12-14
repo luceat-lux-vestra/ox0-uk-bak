@@ -1381,24 +1381,30 @@ class ImpactTest(unittest.TestCase):
 
     def test_collector_requires_coherent_merged_pr_state(self):
         p = ac.load()
+        p["owner"] = "fixture-author"
         p["advanced"]["impact"].update(recent_fix_days=2, max_title_chars=64,
                                        outcome_slots=1)
         repo = "upstream/product"
         item = {"repository_url": contributions.gh.API + "/repos/" + repo,
-                "number": 12, "user": {"login": p["owner"]}, "state": "closed",
+                "number": 1, "user": {"login": p["owner"]}, "state": "closed",
                 "closed_at": PAST}
-        detail = dict(item, html_url="https://github.com/" + repo + "/pull/12",
+        detail = dict(item, html_url="https://github.com/" + repo + "/pull/1",
                       title="Fix product behavior", created_at="2025-01-01T00:00:00Z",
                       merged=True, merged_at=PAST)
-        for state, count in (("open", 0), ("closed", 1)):
-            with self.subTest(state=state), patch.object(contributions.gh, "search_history",
+        for state, number, count in (("open", 1, 0), ("closed", 1, 1),
+                                     ("closed", True, None), ("closed", 1.0, None)):
+            with self.subTest(state=state, number=number), patch.object(contributions.gh, "search_history",
                     side_effect=[[], [item]]), patch.object(contributions.gh, "get_object",
-                    return_value=dict(detail, state=state)), patch.object(contributions.repositories,
+                    return_value=dict(detail, state=state, number=number)), patch.object(contributions.repositories,
                     "repo_meta", return_value={"id": 1, "fork": False, "archived": False}):
-                rows, _ = contributions.collect_impact(None, p, NOW)
-                self.assertEqual(len(rows), count)
-                if count:
-                    self.assertEqual(rows[0]["kind"], "merged_pr")
+                if count is None:
+                    with self.assertRaisesRegex(core.CollectionError, "external contribution identity mismatch"):
+                        contributions.collect_impact(None, p, NOW)
+                else:
+                    rows, _ = contributions.collect_impact(None, p, NOW)
+                    self.assertEqual(len(rows), count)
+                    if count:
+                        self.assertEqual(rows[0]["kind"], "merged_pr")
 
     def test_merged_pr_is_distinguished_from_report(self):
         rows = [{"repo": "a/project", "url": "a/1", "kind": "merged_pr",

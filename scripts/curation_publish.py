@@ -147,7 +147,7 @@ def revalidate_prior(p, api, client, state, now, *, started=None, publication_de
         route = "pulls" if row["kind"] == "merged_pr" else "issues"
         item = gh.get_object(api, "/repos/" + row["repo"] + "/" + route + "/" + str(row["number"]))
         title = publics.english_title(item.get("title"), p["advanced"]["impact"]["max_title_chars"])
-        if (item.get("number") != row["number"] or
+        if (type(item.get("number")) is not int or item["number"] != row["number"] or
                 item.get("html_url", "").casefold() != row["url"].casefold() or
                 (item.get("user") or {}).get("login") != p["owner"] or
                 title != row["title"] or core.utc(item["created_at"]) != core.utc(row["created"])):

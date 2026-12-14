@@ -98,8 +98,13 @@ def decode_json(raw, context):
 
 def utc(value):
     try:
-        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        normalized = value.replace("Z", "+00:00")
+        result = datetime.fromisoformat(normalized)
         need(result.tzinfo is not None, "timezone required")
+        # fromisoformat can normalize overflowing offset minutes/seconds.
+        # Check the original components rather than the resulting timedelta.
+        need(re.search(r"[+-](?:[01][0-9]|2[0-3])(?::?[0-5][0-9]){0,2}(?:[.,][0-9]+)?$",
+                       normalized) is not None, "invalid timestamp")
         return result.astimezone(timezone.utc)
     except (AttributeError, ValueError, TypeError, OverflowError) as exc:
         raise CollectionError("invalid timestamp") from exc

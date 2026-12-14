@@ -117,7 +117,8 @@ def collect_impact(api, p, now):
                 continue
             route = "pulls" if kind == "pr" else "issues"
             raw = gh.get_object(api, "/repos/" + repo + "/" + route + "/" + str(number))
-            core.need(raw.get("number") == number and (raw.get("user") or {}).get("login") == owner and
+            core.need(type(raw.get("number")) is int and raw["number"] == number and
+                    (raw.get("user") or {}).get("login") == owner and
                     (raw.get("html_url") or "").casefold() ==
                     ("https://github.com/" + repo + ("/pull/" if kind == "pr" else "/issues/") +
                      str(number)).casefold(), "external contribution identity mismatch")

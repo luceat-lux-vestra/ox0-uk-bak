@@ -527,7 +527,7 @@ class PublicationTest(unittest.TestCase):
         row = self.s["sections"]["notable"][0]
         days = self.p["advanced"]["impact"]["recent_fix_days"]
         merged = NOW - timedelta(days=days) + timedelta(hours=1)
-        row.update(kind="merged_pr", url="https://github.com/upstream/project/pull/12",
+        row.update(kind="merged_pr", number=1, url="https://github.com/upstream/project/pull/1",
                    fix_url=None, created=(merged - timedelta(days=1)).isoformat(),
                    outcome_at=merged.isoformat())
         self.s["content_sha256"] = cp.digest(self.s["sections"])
@@ -554,6 +554,9 @@ class PublicationTest(unittest.TestCase):
                 self.assertEqual(pub.revalidate_prior(self.p, API(), None, state, NOW + age), expected)
                 with patch.dict(item, state="open"):
                     self.assertFalse(pub.revalidate_prior(self.p, API(), None, state, NOW + age))
+                for malformed in (True, 1.0):
+                    with patch.dict(item, number=malformed):
+                        self.assertFalse(pub.revalidate_prior(self.p, API(), None, state, NOW + age))
 
     def test_invalid_cache_is_not_authority(self):
         self.state.parent.mkdir()

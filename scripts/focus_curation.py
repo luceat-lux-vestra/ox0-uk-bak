@@ -120,7 +120,11 @@ def collect(api, policy, as_of, releases=None):
                 at = utc(stamp)
                 if mode == "merged":
                     need(utc(pr.get("created_at")) <= at, "PR merge precedes creation")
-                if not start <= at <= as_of or pr["base"]["ref"] != base:
+                if not start <= at <= as_of:
+                    continue
+                base_ref = pr["base"].get("ref")
+                need(isinstance(base_ref, str) and base_ref, "invalid PR base ref")
+                if base_ref != base:
                     continue
                 if mode == "open" and pr.get("draft") is not False:
                     continue

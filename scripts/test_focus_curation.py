@@ -85,8 +85,8 @@ class PaginationTest(unittest.TestCase):
         self.assertEqual(Scripted([search_page(0)]).search("q"), [])
 
     def test_incomplete_search_fails(self):
-        with self.assertRaisesRegex(core.CollectionError, "incomplete search"):
-            Scripted([search_page(2, 1, incomplete=True)]).search("q")
+        with self.assertRaisesRegex(core.CollectionError, "incomplete search response"):
+            Scripted([search_page(1, 1, incomplete=True)]).search("q")
 
     def test_search_cap_fails(self):
         with self.assertRaisesRegex(core.CollectionError, "supported bounds"):
@@ -212,6 +212,24 @@ class PolicyTest(unittest.TestCase):
              self.assertRaisesRegex(SystemExit, "invalid timestamp"):
             fc.main()
         collect.assert_not_called()
+
+    def test_cli_validates_observation_offset_before_collection(self):
+        for stamp in ("2026-12-10T12:00:00+00:60", "2026-12-10T12:00:00-00:60",
+                      "2026-12-10T12:00:00+01:00:60", "2026-12-10T12:00:00+24:00"):
+            with self.subTest(stamp=stamp), patch("sys.argv", ["focus_curation.py", "--as-of", stamp]), \
+                 patch.object(fc, "policy_load", return_value=fixture_policy()), \
+                 patch.object(fc, "collect") as collect, \
+                 self.assertRaisesRegex(SystemExit, "invalid timestamp"):
+                fc.main()
+            collect.assert_not_called()
+        for stamp in ("2026-12-10T13:00:00+01:00", "2026-12-10T06:30:00-05:30",
+                      "2026-12-10T12:00:00Z"):
+            with self.subTest(stamp=stamp), patch("sys.argv", ["focus_curation.py", "--as-of", stamp]), \
+                 patch.object(fc, "policy_load", return_value=fixture_policy()), \
+                 patch.object(fc, "collect", side_effect=core.CollectionError("collection reached")) as collect, \
+                 self.assertRaisesRegex(SystemExit, "collection reached"):
+                fc.main()
+            self.assertEqual(collect.call_args.args[2], NOW)
 
     def test_previous_cli_checks_full_observation_timestamp(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -443,6 +461,24 @@ class CollectorTest(unittest.TestCase):
                     self.assertNotIn("/repos/example/alpha/pulls/7/files", api.calls)
                 else:
                     self.assertIn("merged", {event.kind for event in fc.collect(api, self.p, NOW)[1]})
+
+    def test_base_ref_must_be_confirmed_before_branch_filter(self):
+        for ref in (None, "", 1, "other", "main"):
+            api = CollectorFixture(self.p)
+            original = api.get
+            def get(path, **query):
+                value = original(path, **query)
+                if path.endswith("/pulls/7"):
+                    value["base"]["ref"] = ref
+                return value
+            with self.subTest(ref=ref), patch.object(api, "get", side_effect=get):
+                if ref in (None, "", 1):
+                    with self.assertRaisesRegex(core.CollectionError, "invalid PR base ref"):
+                        fc.collect(api, self.p, NOW)
+                else:
+                    kinds = {event.kind for event in fc.collect(api, self.p, NOW)[1]}
+                    self.assertEqual("merged" in kinds, ref == "main")
+                self.assertEqual("/repos/example/alpha/pulls/7/files" in api.calls, ref == "main")
 
     def test_release_observation_shared_by_real_focus_and_featured_collectors(self):
         row = self.p["projects"][0]
