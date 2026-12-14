@@ -514,6 +514,23 @@ class SnapshotTest(unittest.TestCase):
             self.assertEqual((parent / staging.name / "artifact").read_text(encoding="utf-8"), "untouched")
             self.assertFalse((parent / "preview").exists())
 
+    @unittest.skipUnless(sys.platform.startswith("linux") and hasattr(cp.os, "O_PATH"),
+                         "Linux O_PATH required")
+    def test_staging_parent_uses_search_only_open(self):
+        with tempfile.TemporaryDirectory() as root:
+            parent = Path(root).resolve()
+            original = cp.os.open
+            flags = []
+            def observe(path, mode, *args, **kwargs):
+                if path == parent:
+                    flags.append(mode)
+                return original(path, mode, *args, **kwargs)
+            with patch.object(cp.os, "open", side_effect=observe):
+                with cp.staged_directory(parent / "preview") as staging:
+                    (staging / "artifact").write_text("content", encoding="utf-8")
+            self.assertEqual(flags, [cp.os.O_PATH | cp.os.O_DIRECTORY])
+            self.assertEqual((parent / "preview" / "artifact").read_text(encoding="utf-8"), "content")
+
     def test_successful_staging_commit_does_not_delete_reused_path(self):
         with tempfile.TemporaryDirectory() as root:
             target = Path(root) / "preview"

@@ -598,7 +598,8 @@ def staged_directory(target):
             # On POSIX, keep the owning directory open for failure cleanup even
             # if its original pathname is moved or replaced.
             if os.name == "posix" and hasattr(os, "O_DIRECTORY"):
-                parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+                access = getattr(os, "O_PATH", os.O_RDONLY) if sys.platform.startswith("linux") else os.O_RDONLY
+                parent_fd = os.open(parent, access | os.O_DIRECTORY)
             # Linux procfs exposes the opened directory as a stable Path, so
             # all staging I/O and both rename operands use the same parent.
             anchored = parent_fd is not None and sys.platform.startswith("linux")

@@ -23,6 +23,23 @@ class PagesWorkflowTest(unittest.TestCase):
         self.assertIn('--job-started "$REFRESH_JOB_STARTED"', refresh)
         self.assertIn("path: ${{ steps.refresh.outputs.public_path }}", refresh)
 
+    @unittest.skipUnless(shutil.which("sh"), "POSIX shell required for runner guard")
+    def test_production_guards_require_exact_main_ref(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        for name in ("Verify current main", "Reject stale refresh and superseded main revision",
+                     "Check publication gate"):
+            step = workflow.split("      - name: " + name + "\n", 1)[1]
+            script = textwrap.dedent(step.split("        run: |\n", 1)[1].split("      - name:", 1)[0])
+            for ref in ("refs/heads/main", "refs/heads/Main", "refs/tags/main", ""):
+                env = dict(os.environ, GITHUB_REF=ref, GITHUB_SHA="a" * 40,
+                           GITHUB_REPOSITORY="example/repo", REFRESH_ATTEMPT="2", GITHUB_RUN_ATTEMPT="2",
+                           REFRESH_RESULT="success", DEPLOY_RESULT="success", DEPLOY_REQUIRED="true")
+                with self.subTest(step=name, ref=ref):
+                    result = subprocess.run(["sh", "-e", "-c",
+                        'gh() { printf "%s\\n" "$GITHUB_SHA"; }\n' + script],
+                        env=env, capture_output=True, timeout=5, check=False)
+                    self.assertEqual(result.returncode == 0, ref == "refs/heads/main", result.stderr)
+
     def test_refresh_attempt_is_captured_and_wired_to_deploy(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         refresh, deploy = workflow.split("  deploy:\n", 1)
@@ -45,10 +62,10 @@ class PagesWorkflowTest(unittest.TestCase):
                 ("2", "b" * 40, False), ("2", "", False), ("2", sha, True)):
             with self.subTest(attempt=attempt, current_main=current_main):
                 env = dict(os.environ, REFRESH_ATTEMPT=attempt, GITHUB_RUN_ATTEMPT="2",
-                           GITHUB_SHA=sha, GITHUB_REPOSITORY="example/repo",
+                           GITHUB_SHA=sha, GITHUB_REPOSITORY="example/repo", GITHUB_REF="refs/heads/main",
                            TEST_MAIN_SHA=current_main)
                 # Stub the only external command, without network or credentials.
-                result = subprocess.run(["sh", "-c",
+                result = subprocess.run(["sh", "-e", "-c",
                                          'gh() { printf "%s\\n" "$TEST_MAIN_SHA"; }\n' + script],
                                         env=env, capture_output=True, timeout=5, check=False)
                 self.assertEqual(result.returncode == 0, expected, result.stderr)
@@ -66,7 +83,8 @@ class PagesWorkflowTest(unittest.TestCase):
                 ("2", "true", "success", True)):
             with self.subTest(attempt=attempt, required=required):
                 env = dict(os.environ, REFRESH_ATTEMPT=attempt, GITHUB_RUN_ATTEMPT="2",
-                           REFRESH_RESULT="success", DEPLOY_RESULT=result, DEPLOY_REQUIRED=required)
+                           REFRESH_RESULT="success", DEPLOY_RESULT=result, DEPLOY_REQUIRED=required,
+                           GITHUB_REF="refs/heads/main")
                 run = subprocess.run(["sh", "-e", "-c", script], env=env,
                                      capture_output=True, timeout=5, check=False)
                 self.assertEqual(run.returncode == 0, expected, run.stderr)

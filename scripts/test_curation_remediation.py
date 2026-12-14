@@ -125,7 +125,8 @@ class MarketplaceTest(unittest.TestCase):
         depth = core.MAX_JSON_DEPTH + 1
         nested = b'{"unused":' + b"[" * depth + b"0" + b"]" * depth + b"}"
         self.cfg["max_bytes"] = len(nested)
-        for raw in (b"\xff", b"{broken", nested):
+        for raw in (b"\xff", b"{broken", nested, b'{"isHidden":true,"isHidden":false}',
+                    b'[{"hidden":true,"hidden":false}]'):
             client.raw = raw
             with self.subTest(payload_length=len(raw)), self.assertRaisesRegex(core.CollectionError, "invalid Marketplace JSON"):
                 mp.read_json(client, "https://plugins.jetbrains.com/api/plugins/123", self.cfg)

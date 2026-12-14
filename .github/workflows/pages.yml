@@ -58,7 +58,9 @@ jobs:
       - name: Verify current main
         env:
           GH_TOKEN: ${{ github.token }}
-        run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
       - name: Record refresh attempt
         id: attempt
         run: printf 'value=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
@@ -112,6 +114,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REFRESH_ATTEMPT: ${{ needs.refresh.outputs.attempt }}
         run: |
+          test "$GITHUB_REF" = refs/heads/main
           if [ "$REFRESH_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
             echo 'A fresh refresh job is required; dispatch Pages from main, or rerun all jobs only for the current main SHA.' >&2
             exit 1
@@ -139,6 +142,7 @@ jobs:
           DEPLOY_REQUIRED: ${{ needs.refresh.outputs.deploy }}
           REFRESH_ATTEMPT: ${{ needs.refresh.outputs.attempt }}
         run: |
+          test "$GITHUB_REF" = refs/heads/main
           test "$REFRESH_RESULT" = success
           test "$REFRESH_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
           if [ "$DEPLOY_REQUIRED" = true ]; then

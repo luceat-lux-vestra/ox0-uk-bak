@@ -644,6 +644,10 @@ class TransportTest(unittest.TestCase):
                 else:
                     with self.assertRaises(core.CollectionError):
                         transport.read_bounded(res, 3)
+        with HTTPResponse(Socket(header.replace(b"chunked\r\n", b"chunked \t\r\n") +
+                                 b"3\r\nabc\r\n0\r\n\r\n")) as res:
+            res.begin()
+            self.assertEqual(transport.read_bounded(res, 3), b"abc")
         for fields in (b"Content-Length: 3\r\n", b"Transfer-Encoding: chunked\r\n"):
             with HTTPResponse(Socket(header[:-2] + fields + b"\r\n0\r\n\r\n")) as res:
                 res.begin()

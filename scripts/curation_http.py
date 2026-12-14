@@ -60,17 +60,18 @@ def read_bounded(response, limit):
     need(len(lengths) <= 1, "ambiguous response length")
     if transfers:
         need(not lengths and len(transfers) == 1 and
-             transfers[0].strip().lower() == "chunked", "invalid response framing")
+             transfers[0].strip(" \t").lower() == "chunked", "invalid response framing")
         # urllib exposes the HTTPResponse's buffered wire stream; its normal
         # read() discards chunk framing and accepts EOF before the trailer CRLF.
         # Fail closed if a different response implementation hides that stream.
         stream = getattr(response, "fp", None)
-        need(stream is not None and getattr(response, "chunked", False) is True,
+        need(stream is not None and callable(getattr(stream, "readline", None)) and
+             callable(getattr(stream, "read", None)),
              "chunk framing unavailable")
         return read_chunked(stream, limit)
     declared = None
     if lengths:
-        value = lengths[0].strip()
+        value = lengths[0].strip(" \t")
         need(re.fullmatch(r"[0-9]{1,20}", value) is not None, "invalid response framing")
         declared = int(value)
         need(declared <= limit, "response too large")

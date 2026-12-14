@@ -38,7 +38,7 @@ def collect_locales(api, policy, source, repo_meta):
     entries = api.get(root + "/contents/" + c["directory"], ref=sha)
     core.need(isinstance(entries, list) and len(entries) < c["max_entries"],
             "Blog locale listing unavailable or capped")
-    locales = {}
+    locales, directories = {}, set()
     output_bytes = 2  # JSON object delimiters
     for entry in entries:
         core.need(isinstance(entry, dict) and entry.get("type") in
@@ -46,8 +46,10 @@ def collect_locales(api, policy, source, repo_meta):
         if entry.get("type") != "dir":
             continue
         name = entry.get("name")
-        core.need(isinstance(name, str) and name not in {".", ".."} and "/" not in name,
+        core.need(isinstance(name, str) and bool(name) and name not in {".", ".."} and "/" not in name,
                 "invalid Blog article directory")
+        core.need(name not in directories, "duplicate Blog article directory")
+        directories.add(name)
         obj = gh.get_object(api, root + "/contents/" + c["directory"] + "/" +
                             quote(name, safe="") + "/" + c["manifest"], ref=sha)
         core.need(obj.get("encoding") == "base64" and isinstance(obj.get("content"), str),

@@ -459,6 +459,7 @@ class CollectorFixture:
 class CollectorTest(unittest.TestCase):
     def setUp(self):
         self.p = fixture_policy()
+        self.p["focus"].update(lookback_days=30, recent_days=14)
         self.p["projects"] = [self.p["projects"][0], self.p["projects"][-1]]
         self.api = CollectorFixture(self.p)
 
@@ -547,6 +548,21 @@ class CollectorTest(unittest.TestCase):
                         fc.collect(api, self.p, NOW)
                 self.assertEqual(len(reads), 2 if read is None else read)
                 self.assertEqual("/repos/example/alpha/pulls/1/files" in api.calls, read != 1)
+
+    def test_release_tag_must_identify_literal_ref(self):
+        original = self.api.pages
+        for tag in ("..", ".", "v1..v2", "release//v1", "v1", "release/v1"):
+            def pages(path, **query):
+                rows = original(path, **query)
+                if path.endswith("/releases"):
+                    rows[0]["tag_name"] = tag
+                return rows
+            with self.subTest(tag=tag), patch.object(self.api, "pages", side_effect=pages):
+                if tag in ("v1", "release/v1"):
+                    self.assertTrue(any(e.kind == "release" for e in fc.collect(self.api, self.p, NOW)[1]))
+                else:
+                    with self.assertRaisesRegex(core.CollectionError, "invalid release tag"):
+                        fc.collect(self.api, self.p, NOW)
 
     def test_release_observation_shared_by_real_focus_and_featured_collectors(self):
         row = self.p["projects"][0]

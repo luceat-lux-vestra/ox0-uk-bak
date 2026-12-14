@@ -106,7 +106,11 @@ def collect_impact(api, p, now):
                 raise core.CollectionError("external author mismatch")
             score, reasons = ranking.evidence_score(item.get("body"), cfg)
             closed = item.get("closed_at")
-            recent_closed = (item.get("state") == "closed" and closed and
+            state = item.get("state")
+            core.need(state in ("open", "closed"), "invalid external search state")
+            if state == "closed":
+                core.need(isinstance(closed, str) and bool(closed), "missing external closure timestamp")
+            recent_closed = (state == "closed" and
                              ranking.recent_outcome(core.utc(closed), now, cfg))
             if score < cfg["min_score"] and not recent_closed:
                 continue

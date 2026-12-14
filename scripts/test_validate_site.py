@@ -101,6 +101,15 @@ class SiteValidationTest(unittest.TestCase):
                          'aria-labelledby="&#x4E2D;">English</span>')
         site.validate()
 
+    def test_table_header_abbreviation_is_display_text(self):
+        original = self.html.read_text(encoding="utf-8")
+        self.insert_html('<table><tr><th abbr="&#x4E2D;">Status</th></tr></table>')
+        with self.assertRaisesRegex(SystemExit, "invalid public attribute characters"):
+            site.validate()
+        self.html.write_text(original, encoding="utf-8")
+        self.insert_html('<table><tr><th abbr="Status" headers="&#x4E2D;">Status</th></tr></table>')
+        site.validate()
+
     def test_extended_hangul_decoded_text_and_attributes(self):
         original = self.html.read_text(encoding="utf-8")
         for char in ("&#xA960;", "&#xD7B0;", "&#xFFA1;", "&#x302E;", "&#x3200;", "&#x3260;"):

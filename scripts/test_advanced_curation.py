@@ -290,7 +290,7 @@ class PublicationTest(unittest.TestCase):
                     self.assertEqual(reason, None if accepted else "invalid_article_representation")
 
     def test_stylesheet_filename_is_not_encoding_declaration(self):
-        for filename in ("encoding.css", "theme.css", "theme.css?encoding=light"):
+        for filename in ("encoding.css", "theme.css", "theme.css?encoding=light", "theme.css?encoding="):
             html = '<?xml-stylesheet type="text/css" href="' + filename + '"?>' + self.html()
             with self.subTest(filename=filename):
                 result, reason = publications.verify_publication(
@@ -300,6 +300,7 @@ class PublicationTest(unittest.TestCase):
 
     def test_xml_stylesheet_quoted_incompatible_encoding_still_rejected(self):
         for declaration in ('<?xml-stylesheet encoding="windows-1252" href="theme.css"?>',
+                            '<?xml-stylesheet href="theme.css?encoding=" encoding="windows-1252"?>',
                             '<?xml version="1.0" encoding=windows-1252?>'):
             with self.subTest(declaration=declaration):
                 result, reason = publications.verify_publication(
@@ -843,7 +844,9 @@ else:
                     "<rss><channel><title>Title</title>stray</channel></rss>",
                     "<rss><channel/><wrapper><item/></wrapper></rss>",
                     "<rss><channel><items><item/></items></channel></rss>",
-                    "<rss><channel><image><item/></image></channel></rss>"):
+                    "<rss><channel><image><item/></image></channel></rss>",
+                    "<rss><channel><item><item/></item></channel></rss>",
+                    "<rss><channel><item><item><title>Article</title><link>https://ek.ox0.uk/article</link></item></item></channel></rss>"):
             with self.subTest(xml=xml), self.assertRaisesRegex(core.CollectionError, "unexpected RSS structure"):
                 publications.parse_feed(xml.encode(), self.source, self.cfg, NOW)
         valid = b'<rss xmlns:ext="urn:example"><channel>\n<title>Feed</title><image><title>Logo</title></image><ext:items><ext:item/></ext:items></channel><ext:item/></rss>'
@@ -1494,6 +1497,17 @@ class ImpactTest(unittest.TestCase):
                     self.assertEqual(len(rows), count)
                     if count:
                         self.assertEqual(rows[0]["kind"], "merged_pr")
+
+    def test_closed_search_requires_closure_timestamp_before_exclusion(self):
+        p = ac.load()
+        p["owner"] = "fixture-author"
+        item = {"repository_url": contributions.gh.API + "/repos/upstream/product",
+                "number": 1, "user": {"login": p["owner"]}, "state": "closed", "body": ""}
+        for fields in ({}, {"closed_at": None}, {"closed_at": ""}):
+            with self.subTest(fields=fields), patch.object(contributions.gh, "search_history",
+                    side_effect=[[], [dict(item, **fields)]]), self.assertRaisesRegex(
+                    core.CollectionError, "missing external closure timestamp"):
+                contributions.collect_impact(None, p, NOW)
 
     def test_merged_pr_is_distinguished_from_report(self):
         rows = [{"repo": "a/project", "url": "a/1", "kind": "merged_pr",

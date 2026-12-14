@@ -174,7 +174,7 @@ def collect(api, policy, as_of, releases=None):
                 at = release.published
                 if start <= at <= as_of:
                     tag = release.tag
-                    need(isinstance(tag, str) and tag, "missing release tag")
+                    need(branch_name_valid(tag), "missing or invalid release tag")
                     events.append(Activity(identity, row["family"], "release", release.identity, "release",
                                            at.isoformat(), "https://github.com/" + repo +
                                            "/releases/tag/" + quote(tag, safe="")))

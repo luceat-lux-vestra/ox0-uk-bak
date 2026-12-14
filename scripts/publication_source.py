@@ -63,21 +63,29 @@ def compatible_prescan_encoding(data):
         if end < 0:
             return False
         declaration = data[:end]
-        assignment = re.search(rb"encoding[\x00-\x20]*=", declaration)
-        if assignment is not None:
-            offset = assignment.start()
+        # A quoted href may contain an unquoted encoding query value, including
+        # an empty value immediately followed by the closing href quote.
+        # Consume complete attributes so href-like text inside another value
+        # cannot mask a real encoding assignment.
+        href_ranges = []
+        if re.match(rb"<\?xml-stylesheet[ \t\r\n\f]", declaration):
+            attributes = re.finditer(rb"""[ \t\r\n\f]+([A-Za-z_:][A-Za-z0-9_.:-]*)[ \t\r\n\f]*=[ \t\r\n\f]*(?:"([^"]*)"|'([^']*)')""",
+                                     declaration)
+            href_ranges = [attribute.span(2 if attribute.group(2) is not None else 3)
+                           for attribute in attributes if attribute.group(1) == b"href"]
+        for assignment in re.finditer(rb"encoding[\x00-\x20]*=", declaration):
+            query = any(lo < assignment.start() and assignment.end() <= hi and
+                        declaration[assignment.start()-1:assignment.start()] in (b"?", b"&") and
+                        (assignment.end() == hi or
+                         declaration[assignment.end():hi].lstrip(bytes(range(33)))[:1] not in (b'"', b"'"))
+                        for lo, hi in href_ranges)
+            if query:
+                continue
             match = re.match(rb"""encoding[ \t\r\n\f]*=[ \t\r\n\f]*(?:"([^"]*)"|'([^']*)')""",
-                             declaration[offset:])
-            # A stylesheet PI can contain an unquoted query value such as
-            # ?encoding=light inside href. The XML sniffing fallback cannot
-            # obtain an encoding from an unquoted value. Still reject quoted
-            # incompatible labels, even in a stylesheet PI.
-            stylesheet = re.match(rb"<\?xml-stylesheet[ \t\r\n\f]", declaration)
-            value_start = declaration[assignment.end():].lstrip(bytes(range(33)))
-            if not (stylesheet and value_start and value_start[:1] not in (b'"', b"'")):
-                if not match or not utf8_label(next(value for value in match.groups()
-                                                   if value is not None).decode("utf-8")):
-                    return False
+                             declaration[assignment.start():])
+            if not match or not utf8_label(next(value for value in match.groups()
+                                               if value is not None).decode("utf-8")):
+                return False
     pos, size = 0, len(data)
     while True:
         token = RAW_MARKUP.search(data, pos)
@@ -540,6 +548,8 @@ def parse_feed(data, source, cfg, now):
                   for child in channel), "unexpected RSS structure")
     items = channel.findall("item")
     core.need(len(items) <= cfg["max_items_per_feed"], "feed item cap")
+    core.need(all(next(item.iterfind(".//item"), None) is None for item in items),
+              "unexpected RSS structure")
     result, seen = [], {}
     for item in items:
         title = english_title(scalar_rss_field(item, "title"), cfg["max_title_chars"])

@@ -222,6 +222,16 @@ class LocaleTest(unittest.TestCase):
         self.assertEqual([row["url"] for row in rows], [url])
         self.assertEqual(coverage[self.source["name"]]["status"], "complete")
 
+    def test_duplicate_draft_directory_is_incomplete(self):
+        self.api.variants = []
+        original = self.api.get
+        def get(path, **query):
+            data = original(path, **query)
+            return data + data if path == self.api.directory_path else data
+        with patch.object(self.api, "get", side_effect=get), self.assertRaisesRegex(
+                core.CollectionError, "duplicate Blog article directory"):
+            bl.collect_locales(self.api, self.p, self.source, self.metadata)
+
     def test_draft_only_catalogue_is_complete_but_authorizes_no_article(self):
         self.api.variants = []
         self.assertEqual(bl.collect_locales(self.api, self.p, self.source, self.metadata), {})

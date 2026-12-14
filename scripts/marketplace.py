@@ -17,7 +17,7 @@ def update_url_allowed(url, cfg):
 def read_json(client, url, cfg):
     raw = client.get(url, cfg["host"], cfg["max_bytes"], "application/json")
     core.need(len(raw) <= cfg["max_bytes"], "Marketplace response too large")
-    return core.decode_json(raw, "Marketplace")
+    return core.decode_json(raw, "Marketplace", reject_duplicate_members=True)
 
 
 def project_metadata(data, xml_id, plugin_id):

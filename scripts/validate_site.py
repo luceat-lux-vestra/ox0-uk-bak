@@ -91,7 +91,7 @@ class Site(HTMLParser):
                 # HTMLParser has decoded character references. All attribute
                 # values share the public character contract, including ARIA.
                 require(public_characters_allowed(value), f"invalid public attribute characters: {key}")
-                display = key in DISPLAY_ATTRIBUTES or (key == "value" and tag == "input" and
+                display = key in DISPLAY_ATTRIBUTES or (key == "abbr" and tag == "th") or (key == "value" and tag == "input" and
                     not non_display_input) or (
                     key == "content" and tag == "meta" and
                     ((attrs.get("name") or "").lower() in DISPLAY_META_NAMES or
