@@ -88,13 +88,16 @@ class SiteValidationTest(unittest.TestCase):
 
     def test_human_readable_aria_attributes(self):
         original = self.html.read_text(encoding="utf-8")
-        for field in ("aria-valuetext", "aria-roledescription"):
+        for field in ("aria-valuetext", "aria-roledescription", "aria-placeholder",
+                      "aria-braillelabel", "aria-brailleroledescription"):
             self.html.write_text(original, encoding="utf-8")
             self.insert_html('<span ' + field + '="&#x4E2D;">English</span>')
             with self.assertRaisesRegex(SystemExit, "invalid public attribute characters"):
                 site.validate()
         self.html.write_text(original, encoding="utf-8")
         self.insert_html('<span aria-valuetext="Caf&#233;" aria-roledescription="Progress" '
+                         'aria-placeholder="Search" aria-braillelabel="Label" '
+                         'aria-brailleroledescription="Progress" '
                          'aria-labelledby="&#x4E2D;">English</span>')
         site.validate()
 

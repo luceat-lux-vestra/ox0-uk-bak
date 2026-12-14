@@ -45,7 +45,8 @@ def public_display_allowed(value):
 
 
 DISPLAY_ATTRIBUTES = frozenset({"alt", "title", "aria-label", "aria-description",
-                                "aria-valuetext", "aria-roledescription",
+                                "aria-valuetext", "aria-roledescription", "aria-placeholder",
+                                "aria-braillelabel", "aria-brailleroledescription",
                                 "placeholder", "label", "summary"})
 NON_DISPLAY_INPUT_TYPES = frozenset({"hidden", "checkbox", "radio", "file", "image", "range", "color"})
 SOCIAL_DISPLAY_METADATA = frozenset({"og:title", "og:description", "og:site_name",

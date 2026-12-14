@@ -524,7 +524,8 @@ def scalar_rss_field(item, name):
 def parse_feed(data, source, cfg, now):
     root = parse_public_xml(data, cfg["max_feed_bytes"])
     channels = root.findall("channel")
-    core.need(root.tag == "rss" and len(channels) == 1, "unexpected RSS structure")
+    core.need(root.tag == "rss" and len(channels) == 1 and root.find("item") is None,
+              "unexpected RSS structure")
     items = channels[0].findall("item")
     core.need(len(items) <= cfg["max_items_per_feed"], "feed item cap")
     result, seen = [], {}
@@ -584,6 +585,12 @@ def parse_feed(data, source, cfg, now):
     return result
 
 
+def xml_element_only_content(element):
+    """Allow XML whitespace between children, but not mixed character data."""
+    return all(not (text or "").strip(" \t\r\n")
+               for text in (element.text, *(child.tail for child in element)))
+
+
 def parse_sitemap(data, host, cfg):
     root = parse_public_xml(data, cfg["max_feed_bytes"])
     ns = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
@@ -591,15 +598,21 @@ def parse_sitemap(data, host, cfg):
     def extension(element):
         return element.tag.startswith("{") and not element.tag.startswith(ns)
 
-    core.need(all(child.tag == ns + "url" or extension(child) for child in root),
+    core.need(xml_element_only_content(root) and
+              all(child.tag == ns + "url" or extension(child) for child in root),
               "invalid sitemap root child")
     items = list(root.findall(ns + "url"))
     core.need(len(items) <= cfg["max_sitemap_urls"], "sitemap URL cap")
     urls = set()
     allowed = {ns + name for name in ("loc", "lastmod", "changefreq", "priority")}
     for item in items:
-        core.need(all(child.tag in allowed or extension(child) for child in item),
+        core.need(xml_element_only_content(item) and
+                  all(child.tag in allowed or extension(child) for child in item),
                   "invalid sitemap entry child")
+        for tag in allowed - {ns + "loc"}:
+            fields = item.findall(tag)
+            core.need(len(fields) <= 1 and all(not len(field) for field in fields),
+                      "invalid sitemap metadata structure")
         locs = item.findall(ns + "loc")
         core.need(len(locs) == 1 and not len(locs[0]) and locs[0].text is not None,
                   "invalid sitemap entry")

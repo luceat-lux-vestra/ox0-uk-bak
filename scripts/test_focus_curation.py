@@ -310,6 +310,36 @@ class PolicyTest(unittest.TestCase):
                     fc.main()
                 collect.assert_not_called()
 
+    def test_policy_requires_all_classification_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "policy.json"
+            for key in fixture_policy()["classification"]:
+                p = fixture_policy()
+                del p["classification"][key]
+                path.write_text(json.dumps(p), encoding="utf-8")
+                with self.subTest(key=key), self.assertRaisesRegex(core.CollectionError,
+                                                                  "missing Focus classification rules"):
+                    core.policy_load(path)
+            p = fixture_policy()
+            p["classification"]["product_path"] = r"custom/.*"
+            path.write_text(json.dumps(p), encoding="utf-8")
+            self.assertEqual(core.policy_load(path)["classification"]["product_path"], r"custom/.*")
+
+    def test_policy_family_requires_exact_positive_integer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "policy.json"
+            for family in (True, 1.0, 0, -1, 1):
+                p = fixture_policy()
+                p["projects"][0].update(id=1, family=1)
+                p["projects"][3]["family"] = family
+                path.write_text(json.dumps(p), encoding="utf-8")
+                with self.subTest(family=family):
+                    if type(family) is int and family == 1:
+                        self.assertEqual(core.policy_load(path)["projects"][3]["family"], 1)
+                    else:
+                        with self.assertRaisesRegex(core.CollectionError, "invalid project catalogue"):
+                            core.policy_load(path)
+
     def test_duplicate_identity_rejected(self):
         for duplicate in ({"name": "distinct-name"}, {"id": 999, "family": 999, "name": "ALPHA"}):
             p = fixture_policy()

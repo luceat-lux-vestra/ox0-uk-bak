@@ -157,7 +157,13 @@ def policy_load(path=POLICY):
          "PR-file pagination budget too small")
     need(c["max_pages"] * c["page_size"] >= c["max_search_results"],
          "search pagination budget too small")
-    for pattern in p["classification"].values():
+    classification = p.get("classification")
+    required_rules = {"noise_title", "proof_title", "proof_noise_title", "product_path",
+                      "proof_path", "excluded_path", "support_path"}
+    need(isinstance(classification, dict) and required_rules <= classification.keys(),
+         "missing Focus classification rules")
+    for pattern in classification.values():
+        need(isinstance(pattern, str), "invalid Focus classification pattern")
         re.compile(pattern, re.IGNORECASE)
     rows = p["projects"]
     ids = {row["id"]: row for row in rows}
@@ -165,7 +171,7 @@ def policy_load(path=POLICY):
          len({row["name"].casefold() for row in rows}) == len(rows),
          "duplicate project identity")
     for row in rows:
-        need(positive(row["id"]) and SLUG.fullmatch(row["name"]) and
+        need(positive(row["id"]) and positive(row["family"]) and SLUG.fullmatch(row["name"]) and
              row["name"] not in {".", ".."} and type(row["focus"]) is bool and
              row["role"] in {"product", "support"}, "invalid project catalogue")
         parent = ids.get(row["family"])

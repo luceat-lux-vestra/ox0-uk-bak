@@ -129,6 +129,16 @@ retain the existing scalar/character policy.
 The historical design/probe sections below document evolution, not additional
 live services or active alternative implementations.
 
+### Scheduled refresh recovery
+
+GitHub may disable scheduled workflows in an inactive public repository. A
+missing daily run does not itself create a failed freshness check. If refresh
+runs stop, inspect the Pages workflow under Actions, re-enable it if disabled,
+and use its existing Run workflow action with branch `main`. Confirm the
+`Verify publication and freshness` job succeeds and that daily runs resume.
+Until then, do not assume that the deployed cards are current or that revoked
+evidence has been removed. No second deployment workflow is needed.
+
 ## Public source and eligibility
 
 `config/curation.json` is the reviewable public-facing editorial policy.

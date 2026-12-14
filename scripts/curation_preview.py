@@ -578,7 +578,11 @@ def staged_directory(target):
     require_new_destination(target)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = Path(tempfile.mkdtemp(prefix=".curation-", dir=target.parent))
+        # Pin the parent, not the destination leaf (which must not exist).
+        parent = target.parent.resolve(strict=True)
+        target = parent / target.name
+        require_new_destination(target)
+        tmp = Path(tempfile.mkdtemp(prefix=".curation-", dir=parent))
         try:
             yield tmp
             commit_directory(tmp, target)

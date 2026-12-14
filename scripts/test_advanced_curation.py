@@ -799,13 +799,15 @@ else:
         with self.assertRaisesRegex(core.CollectionError, "invalid public XML encoding or size"):
             publications.parse_feed(data + b" ", self.source, self.cfg, NOW)
         self.cfg["max_feed_bytes"] = 4096
-        for malformed in (b"<rss/>", b"<rss><channel/><channel/></rss>"):
+        for malformed in (b"<rss/>", b"<rss><channel/><channel/></rss>",
+                          b"<rss><channel/><item><title>Misplaced</title></item></rss>"):
             with self.assertRaisesRegex(core.CollectionError, "unexpected RSS structure"):
                 publications.parse_feed(malformed, self.source, self.cfg, NOW)
 
     def test_empty_feed_is_not_parse_error(self):
-        self.assertEqual(publications.parse_feed(b"<rss><channel/></rss>", self.source,
-                                       self.cfg, NOW), [])
+        for data in (b"<rss><channel/></rss>",
+                     b'<rss xmlns:ext="urn:example"><channel/><ext:item/></rss>'):
+            self.assertEqual(publications.parse_feed(data, self.source, self.cfg, NOW), [])
 
     def test_active_meta_refresh_rejects_only_article(self):
         base = self.html()
@@ -1061,6 +1063,13 @@ else:
                         (start + "<loc>" + self.url + "</loc></urlset>").encode(),
                         data.replace(b"</urlset>", b"<loc>https://ek.ox0.uk/other</loc></urlset>"),
                         data.replace(b"</url>", b"<url/><extra/></url>"),
+                        (start + "temporarily unavailable</urlset>").encode(),
+                        data.replace(b"<url>", b"<url>unexpected"),
+                        data.replace(b"</url>", b"unexpected</url>"),
+                        data.replace(b"</urlset>", b"unexpected</urlset>"),
+                        data.replace(b"</url>", b"<lastmod><extra/></lastmod></url>"),
+                        data.replace(b"</url>", b"<priority>1</priority><priority>0</priority></url>"),
+                        data.replace(b"<url>", b"&#160;<url>"),
                         data.replace(b"</urlset>", b'<url xmlns=""/></urlset>'),
                         data.replace(b"ek.ox0.uk", b"evil.example"),
                         data.replace(b"</loc>", b"<extra/>tail</loc>"),
@@ -1323,7 +1332,7 @@ class ImpactTest(unittest.TestCase):
                 with patch.object(api, "issue_closure", return_value=data):
                     result = contributions.verified_fix(api, "upstream/product", self.issue, NOW, self.cfg)
                 self.assertEqual(result is not None, kind == "delayed_event")
-        for kind in ("reopened", "stale_event", "ambiguous", "changed_state", "wrong_issue",
+        for kind in ("reopened", "stale_event", "ambiguous", "changed_state", "wrong_issue", "float_issue",
                      "private_repository", "private_pr", "bad_sha", "wrong_url"):
             with self.subTest(kind=kind):
                 data = deepcopy(original)
@@ -1338,6 +1347,8 @@ class ImpactTest(unittest.TestCase):
                     data["issue"]["closedAt"] = "2026-12-08T10:00:00Z"
                 elif kind == "wrong_issue":
                     data["issue"]["number"] = True
+                elif kind == "float_issue":
+                    data["issue"]["number"] = 12.0
                 elif kind == "private_repository":
                     data["visibility"] = "PRIVATE"
                 elif kind == "private_pr":

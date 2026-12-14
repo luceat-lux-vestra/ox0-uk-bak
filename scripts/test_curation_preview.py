@@ -419,6 +419,37 @@ class SnapshotTest(unittest.TestCase):
             with self.assertRaisesRegex(core.CollectionError, "already exists"):
                 cp.build(self.p, None, None, NOW, target)
 
+    def test_staging_pins_parent_across_symlink_retarget(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as root:
+                root = Path(root).resolve()
+                first, second, alias = root / "first", root / "second", root / "alias"
+                first.mkdir()
+                second.mkdir()
+                try:
+                    alias.symlink_to(first, target_is_directory=True)
+                except OSError as exc:
+                    if getattr(exc, "winerror", None) != 1314:
+                        raise
+                    self.skipTest("Windows symlink privilege unavailable")
+                def build():
+                    with cp.staged_directory(alias / "preview") as staging:
+                        self.assertEqual(staging.parent, first)
+                        (staging / "artifact").write_text("content", encoding="utf-8")
+                        alias.unlink()
+                        alias.symlink_to(second, target_is_directory=True)
+                        if fail:
+                            (first / "preview").mkdir()
+                if fail:
+                    with self.assertRaises(cp.PreviewCommitError):
+                        build()
+                    self.assertEqual(list((first / "preview").iterdir()), [])
+                else:
+                    build()
+                    self.assertEqual((first / "preview" / "artifact").read_text(encoding="utf-8"), "content")
+                self.assertEqual(list(first.glob(".curation-*")), [])
+                self.assertEqual(list(second.iterdir()), [])
+
     def test_successful_staging_commit_does_not_delete_reused_path(self):
         with tempfile.TemporaryDirectory() as root:
             target = Path(root) / "preview"
