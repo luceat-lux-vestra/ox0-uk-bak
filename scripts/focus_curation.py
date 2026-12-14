@@ -144,8 +144,10 @@ def collect(api, policy, as_of, releases=None):
                 need(branch_name_valid(base_ref), "invalid PR base ref")
                 if base_ref != base:
                     continue
-                if mode == "open" and pr.get("draft") is not False:
-                    continue
+                if mode == "open":
+                    need(type(pr.get("draft")) is bool, "unconfirmed PR draft state")
+                    if pr["draft"]:
+                        continue
                 title = pr.get("title")
                 need(isinstance(title, str), "missing PR title")
                 if re.search(policy["classification"]["noise_title"], title, re.IGNORECASE):

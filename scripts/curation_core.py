@@ -85,13 +85,20 @@ def read_bounded_file(path, limit, context):
     return data
 
 
-def decode_json(raw, context):
+def decode_json(raw, context, *, reject_duplicate_members=False):
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON member")
+            result[key] = value
+        return result
     try:
         # Public network JSON and stored files use UTF-8. Retain optional
         # UTF-8 BOM handling for bytes; never guess an alternate wire encoding.
         text = raw.decode("utf-8-sig") if isinstance(raw, bytes) else raw
         check_json_depth(text)
-        return json.loads(text)
+        return json.loads(text, object_pairs_hook=unique_object if reject_duplicate_members else None)
     except (ValueError, UnicodeError, RecursionError):
         raise CollectionError("invalid " + context + " JSON") from None
 

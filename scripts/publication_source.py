@@ -543,7 +543,7 @@ def parse_feed(data, source, cfg, now):
     result, seen = [], {}
     for item in items:
         title = english_title(scalar_rss_field(item, "title"), cfg["max_title_chars"])
-        link = public_url((scalar_rss_field(item, "link") or "").strip(), source["host"])
+        link = public_url((scalar_rss_field(item, "link") or "").strip(" \t\r\n"), source["host"])
         if not title or not link:
             continue
         try:
@@ -628,7 +628,7 @@ def parse_sitemap(data, host, cfg):
         locs = item.findall(ns + "loc")
         core.need(len(locs) == 1 and not len(locs[0]) and locs[0].text is not None,
                   "invalid sitemap entry")
-        url = public_url(locs[0].text.strip(), host, root=True)
+        url = public_url(locs[0].text.strip(" \t\r\n"), host, root=True)
         core.need(url and url not in urls, "invalid or duplicate sitemap URL")
         urls.add(url)
     return urls

@@ -30,6 +30,7 @@ def snapshot_test_policy():
             (102, "fixture-engine", "Fixture Engine", {}),
         )
     ]
+    p["publication"]["max_state_bytes"] = 65536
     p["focus"].update(slots=2, lookback_days=30, recent_days=14)
     p["advanced"]["portfolio"].update(slots=2, max_name_chars=240, max_description_chars=240)
     p["advanced"]["publications"].update(max_items=3, sources=publication_sources(),
@@ -449,6 +450,26 @@ class SnapshotTest(unittest.TestCase):
                     self.assertEqual((first / "preview" / "artifact").read_text(encoding="utf-8"), "content")
                 self.assertEqual(list(first.glob(".curation-*")), [])
                 self.assertEqual(list(second.iterdir()), [])
+
+    @unittest.skipUnless(sys.platform.startswith("linux") or
+                         (sys.platform == "darwin" and sys.version_info >= (3, 11)),
+                         "stable directory handle cleanup unavailable")
+    def test_failed_staging_cleanup_follows_moved_parent(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root).resolve()
+            parent, moved = root / "parent", root / "moved"
+            parent.mkdir()
+            with self.assertRaises(cp.PreviewCommitError):
+                with cp.staged_directory(parent / "preview") as staging:
+                    (staging / "artifact").write_text("content", encoding="utf-8")
+                    parent.rename(moved)
+                    parent.mkdir()
+                    unrelated = parent / staging.name
+                    unrelated.mkdir()
+                    (unrelated / "sentinel").write_text("untouched", encoding="utf-8")
+            self.assertEqual(list(moved.iterdir()), [])
+            self.assertFalse((parent / "preview").exists())
+            self.assertEqual((unrelated / "sentinel").read_text(encoding="utf-8"), "untouched")
 
     def test_successful_staging_commit_does_not_delete_reused_path(self):
         with tempfile.TemporaryDirectory() as root:

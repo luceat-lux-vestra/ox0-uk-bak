@@ -593,14 +593,39 @@ def staged_directory(target):
         parent = target.parent.resolve(strict=True)
         target = parent / target.name
         require_new_destination(target)
-        tmp = Path(tempfile.mkdtemp(prefix=".curation-", dir=parent))
+        parent_fd = None
         try:
-            yield tmp
-            commit_directory(tmp, target)
-        except BaseException:
-            if tmp.exists():
-                shutil.rmtree(tmp)
-            raise
+            # On POSIX, keep the owning directory open for failure cleanup even
+            # if its original pathname is moved or replaced.
+            if os.name == "posix" and hasattr(os, "O_DIRECTORY"):
+                parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+            tmp = Path(tempfile.mkdtemp(prefix=".curation-", dir=parent))
+            identity = tmp.stat()
+            try:
+                yield tmp
+                if parent_fd is not None and not os.path.samestat(parent.stat(), os.fstat(parent_fd)):
+                    raise PreviewCommitError("staging parent moved")
+                commit_directory(tmp, target)
+            except BaseException:
+                # Linux supports the descriptor path even on Python < 3.11.
+                if parent_fd is not None and sys.platform.startswith("linux"):
+                    cleanup = Path("/proc/self/fd") / str(parent_fd) / tmp.name
+                    if cleanup.exists() and os.path.samestat(cleanup.lstat(), identity):
+                        shutil.rmtree(cleanup)
+                elif parent_fd is not None and sys.version_info >= (3, 11) and shutil.rmtree.avoids_symlink_attacks:
+                    try:
+                        current = os.stat(tmp.name, dir_fd=parent_fd, follow_symlinks=False)
+                    except FileNotFoundError:
+                        pass
+                    else:
+                        if os.path.samestat(current, identity):
+                            shutil.rmtree(tmp.name, dir_fd=parent_fd)
+                elif tmp.exists() and os.path.samestat(tmp.lstat(), identity):
+                    shutil.rmtree(tmp)
+                raise
+        finally:
+            if parent_fd is not None:
+                os.close(parent_fd)
     except OSError as exc:
         raise PreviewCommitError("local output staging failed") from exc
 

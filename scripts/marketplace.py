@@ -69,9 +69,9 @@ def collect_marketplace(client, policy, xml_id, plugin_id, now):
     update = stable_update(read_json(client, updates_url, cfg), cfg, now)
     downloads = project_metadata(read_json(client, url, cfg), xml_id, plugin_id)
     if update is None:
-        return None
+        return None, downloads
     date, update_id, version = update
     return {"channel": "JetBrains Marketplace", "version": version,
             "published": date.isoformat(), "update_id": update_id,
-            "downloads": downloads, "evidence_url": updates_url,
-            "plugin_id": plugin_id, "xml_id": xml_id}
+            "evidence_url": updates_url,
+            "plugin_id": plugin_id, "xml_id": xml_id}, downloads

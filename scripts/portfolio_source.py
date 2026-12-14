@@ -33,7 +33,10 @@ def collect_featured(api, p, now, focus=(), marketplace_client=None, releases=No
             continue
         stable = [release.published for release in releases.get(row["id"], repo)
                   if release.published <= now]
-        marketplace = collect_marketplace(marketplace_client, p, row["marketplace_xml_id"], row["marketplace_id"], now) if row.get("marketplace_xml_id") else None
+        marketplace, downloads = (None, None)
+        if row.get("marketplace_xml_id"):
+            marketplace, downloads = collect_marketplace(
+                marketplace_client, p, row["marketplace_xml_id"], row["marketplace_id"], now)
         final = repositories.repo_meta(api, repo, row["id"])
         if final["fork"] != meta["fork"] or final["archived"] != meta["archived"]:
             raise core.VisibilityError("portfolio eligibility changed")
@@ -43,7 +46,7 @@ def collect_featured(api, p, now, focus=(), marketplace_client=None, releases=No
         candidates.append({"id": row["id"], "name": row["display_name"],
                            "description": row["description"], "url": "https://github.com/" + repo,
                            "documented": True, "stable_release": bool(stable), "marketplace": marketplace,
-                           "stars": stars,
+                           "stars": stars, "marketplace_downloads": downloads,
                            "latest_release": max(stable).isoformat() if stable else None})
     selected = ranking.featured_rank(p, candidates, focus)
     for row in selected:

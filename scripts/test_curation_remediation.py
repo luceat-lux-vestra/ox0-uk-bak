@@ -166,9 +166,9 @@ class MarketplaceTest(unittest.TestCase):
             return publics.request_public(opener, url, host, limit, accept, timeout)
 
         with patch.object(publics, "run_public_worker", side_effect=worker):
-            result = mp.collect_marketplace(client, self.policy, self.ID, 123, self.NOW)
+            result, downloads = mp.collect_marketplace(client, self.policy, self.ID, 123, self.NOW)
         self.assertEqual(result["version"], "1.2.3")
-        self.assertEqual(result["downloads"], 321)
+        self.assertEqual(downloads, 321)
         self.assertEqual(len(calls), 3)
         self.assertEqual(calls[0], calls[2])
         calls.clear()

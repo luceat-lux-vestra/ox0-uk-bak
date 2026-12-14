@@ -200,6 +200,17 @@ class SiteValidationTest(unittest.TestCase):
         path.write_text(original, encoding="utf-8")
         site.validate()
 
+    def test_sitemap_rejects_non_xml_whitespace(self):
+        path = self.root / "sitemap.xml"
+        original = path.read_text(encoding="utf-8")
+        for tag in ("<url>", "</loc>", "</url>"):
+            with self.subTest(tag=tag):
+                path.write_text(original.replace(tag, tag + "&#160;"), encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, "sitemap mismatch"):
+                    site.validate()
+        path.write_text(original.replace("<url>", "<url> \t\n"), encoding="utf-8")
+        site.validate()
+
     def test_stage_only_public_files(self):
         (self.root / "README.md").write_text("not public", encoding="utf-8")
         stage = self.root / "output"

@@ -624,6 +624,22 @@ class CollectorTest(unittest.TestCase):
         _, events, _ = fc.collect(self.api, self.p, NOW)
         self.assertEqual(events, [])
 
+    def test_open_pr_requires_confirmed_draft_state(self):
+        self.api.open_only = True
+        original = self.api.get
+        for draft in (None, 0, "false", "missing"):
+            def get(path, **query):
+                row = original(path, **query)
+                if path.endswith("/pulls/7"):
+                    if draft == "missing":
+                        row.pop("draft", None)
+                    else:
+                        row["draft"] = draft
+                return row
+            with self.subTest(draft=draft), patch.object(self.api, "get", side_effect=get), \
+                    self.assertRaisesRegex(core.CollectionError, "unconfirmed PR draft state"):
+                fc.collect(self.api, self.p, NOW)
+
     def test_open_pr_rejects_conflicting_merge_state(self):
         self.api.open_only = True
         original = self.api.get

@@ -247,6 +247,7 @@ class BoundaryTest(unittest.TestCase):
         self.assertEqual([x["id"] for x in selected], [row["id"]])
         self.assertEqual(cp.featured_cards(p, selected)[0]["channels"], ["GitHub Release"])
         self.assertIsNone(selected[0]["marketplace"])
+        self.assertEqual(selected[0]["marketplace_downloads"], fixtures.MarketplaceTest.META["downloads"])
         self.assertEqual(len(calls), 3)
         self.assertEqual(calls[0], calls[-1])
 

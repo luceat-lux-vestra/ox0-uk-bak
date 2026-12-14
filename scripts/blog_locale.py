@@ -56,7 +56,7 @@ def collect_locales(api, policy, source, repo_meta):
             raw = base64.b64decode("".join(obj["content"].split()), validate=True)
         except (ValueError, UnicodeError):
             raise core.CollectionError("invalid Blog manifest encoding") from None
-        manifest = core.decode_json(raw, "Blog manifest")
+        manifest = core.decode_json(raw, "Blog manifest", reject_duplicate_members=True)
         core.need(isinstance(manifest, dict), "invalid Blog manifest object")
         variants = manifest.get("variants")
         core.need(isinstance(variants, list), "missing Blog locale variants")

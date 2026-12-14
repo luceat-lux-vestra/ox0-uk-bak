@@ -341,7 +341,9 @@ class LocaleTest(unittest.TestCase):
                         base64.b64encode(nested).decode(),
                         base64.b64encode(b"{broken").decode(),
                         base64.b64encode(b"[]").decode(),
-                        base64.b64encode(b'{"variants":[null]}').decode()):
+                        base64.b64encode(b'{"variants":[null]}').decode(),
+                        base64.b64encode(b'{"variants":[{"slug":"english","locale":"ko-KR","locale":"en"}]}').decode(),
+                        base64.b64encode(b'{"variants":[],"variants":[]}').decode()):
             def get(path, **query):
                 if path == self.api.manifest_path:
                     return {"encoding": "base64", "content": payload}

@@ -113,7 +113,7 @@ jobs:
           REFRESH_ATTEMPT: ${{ needs.refresh.outputs.attempt }}
         run: |
           if [ "$REFRESH_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
-            echo 'A fresh refresh job is required; dispatch Pages or rerun all jobs.' >&2
+            echo 'A fresh refresh job is required; dispatch Pages from main, or rerun all jobs only for the current main SHA.' >&2
             exit 1
           fi
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"

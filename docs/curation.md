@@ -475,8 +475,10 @@ before deploying, the workflow checks the current main ref; a superseded
 run cannot intentionally deploy. Refresh also emits its actual run attempt;
 Deploy and Verify reject outputs from a different attempt even when the main SHA is
 unchanged. A deploy-only or failed-jobs rerun that reuses an earlier successful
-Refresh is therefore rejected. Dispatch a new Pages run or rerun all jobs to
-collect current evidence instead. Each attempt uses its own Pages artifact
+Refresh is therefore rejected. Dispatch a new Pages run from `main`, or rerun all
+jobs only if the original SHA is still the current `main` SHA. Never rerun an
+obsolete main run: even with cancellation disabled for running jobs, it can
+replace a pending current-main run in GitHub's concurrency group. Each attempt uses its own Pages artifact
 name, so a retained artifact from an earlier attempt cannot conflict with the
 new upload or be chosen by deployment. Main concurrency serializes these fresh
 observations; no Actions history permission or deployment ledger is required.

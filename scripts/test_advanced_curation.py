@@ -94,6 +94,14 @@ class PublicationTest(unittest.TestCase):
         self.assertIsNone(rows[1]["feed_date"])
         self.assertNotIn("RAW BODY", str(rows))
 
+    def test_rss_url_trims_only_xml_whitespace(self):
+        for whitespace, valid in ((" \t\r\n", True), ("&#160;", False), ("&#x2003;", False)):
+            with self.subTest(whitespace=whitespace):
+                xml = (f"<rss><channel><item><title>Concurrency</title>"
+                       f"<link>{whitespace}{self.url}{whitespace}</link></item></channel></rss>").encode()
+                rows = publications.parse_feed(xml, self.source, self.cfg, NOW)
+                self.assertEqual([row["url"] for row in rows], [self.url] if valid else [])
+
     def test_rss_numeric_zone_is_validated_before_normalization(self):
         for zone, expected in (("+0060", None), ("-1260", None), ("+2400", None),
                                ("+100", None), ("0100", None), ("0000", None),
@@ -1090,6 +1098,8 @@ else:
         entry = '<url><loc>' + self.url + '</loc></url>'
         data = (start + entry + '</urlset>').encode()
         self.assertEqual(publications.parse_sitemap(data, "ek.ox0.uk", self.cfg), {self.url})
+        indented = data.replace(b"<loc>", b"<loc> \t\n").replace(b"</loc>", b" \r\n</loc>")
+        self.assertEqual(publications.parse_sitemap(indented, "ek.ox0.uk", self.cfg), {self.url})
         extended = data.replace(b"</url>", b"<lastmod>2026-12-10</lastmod>"
                                 b'<image:image xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">'
                                 b"<image:loc>https://example.org/image.jpg</image:loc></image:image></url>")
@@ -1107,6 +1117,8 @@ else:
                         data.replace(b"</url>", b"<lastmod><extra/></lastmod></url>"),
                         data.replace(b"</url>", b"<priority>1</priority><priority>0</priority></url>"),
                         data.replace(b"<url>", b"&#160;<url>"),
+                        data.replace(b"</loc>", b"&#160;</loc>"),
+                        data.replace(b"<loc>", b"<loc>&#x2003;"),
                         data.replace(b"</urlset>", b'<url xmlns=""/></urlset>'),
                         data.replace(b"ek.ox0.uk", b"evil.example"),
                         data.replace(b"</loc>", b"<extra/>tail</loc>"),
@@ -1251,11 +1263,19 @@ class PortfolioTest(unittest.TestCase):
     def test_adoption_uses_max_band_not_sum(self):
         p = self.policy()
         row = {"id": 1, "documented": True, "stable_release": True,
-               "stars": 10, "marketplace": {"downloads": 1632}}
+               "stars": 10, "marketplace_downloads": 1632}
         result = ranking.featured_rank(p, [row])[0]
         self.assertEqual(result["score"], 9)  # 2 documentation + 4 maturity + max(2, 3)
         row["stars"] = 100
         self.assertEqual(ranking.featured_rank(p, [row])[0]["score"], 10)
+
+    def test_marketplace_downloads_do_not_require_or_establish_stable_distribution(self):
+        p = self.policy()
+        row = {"id": 1, "documented": True, "stable_release": True,
+               "stars": 0, "marketplace": None, "marketplace_downloads": 1632}
+        self.assertEqual(ranking.featured_rank(p, [row])[0]["score"], 9)
+        row["stable_release"] = False
+        self.assertEqual(ranking.featured_rank(p, [row]), [])
 
     def test_focus_only_breaks_ties(self):
         p = self.policy()
