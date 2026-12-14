@@ -226,7 +226,10 @@ def recover_after_collection_failure(p, api, client, now, target, state, exc, *,
         safe_shell(p, now, tmp / "public")
         validate_public(tmp / "public")
         cp.require_live_readable(p, tmp / "public")
-    return publication_decision(p, "safe_shell", manifest(target / "public"))
+        files = manifest(tmp / "public")
+    if manifest(target / "public") != files:
+        raise cp.PreviewCommitError("committed artifact changed")
+    return publication_decision(p, "safe_shell", files)
 
 
 def require_separate_state(target, state_path):

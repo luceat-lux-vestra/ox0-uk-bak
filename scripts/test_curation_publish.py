@@ -1,4 +1,5 @@
 """Independent publication-decision fixtures; never contact the live site."""
+from contextlib import contextmanager
 from datetime import timedelta
 import json
 from pathlib import Path
@@ -111,6 +112,32 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(html.count("Automatic updates are temporarily unavailable."), 4)
         self.assertNotIn("upstream/project", html)
         self.assertEqual(set(result["files"]), set(vs.PUBLIC))
+
+    def test_safe_shell_rejects_post_commit_replacement_before_decision(self):
+        parent = self.root / "parent"
+        target = parent / "preview"
+        moved = self.root / "moved"
+        parent.mkdir()
+        staged = cp.staged_directory
+
+        @contextmanager
+        def replace_after_commit(destination):
+            with staged(destination) as staging:
+                yield staging
+            parent.rename(moved)
+            pub.safe_shell(self.p, NOW, target / "public")
+            (target / "public" / "index.html").write_text("unvalidated replacement", encoding="utf-8")
+
+        with patch.object(cp, "build", side_effect=core.CollectionError("source")), \
+             patch.object(cp, "staged_directory", side_effect=replace_after_commit), \
+             patch.object(pub, "live_matches") as live, \
+             self.assertRaisesRegex(cp.PreviewCommitError, "committed artifact changed"):
+            pub.refresh(self.p, None, None, NOW, target, self.state)
+        live.assert_not_called()
+        self.assertFalse(self.state.exists())
+        pub.validate_public(moved / "preview" / "public")
+        self.assertEqual((target / "public" / "index.html").read_text(encoding="utf-8"),
+                         "unvalidated replacement")
 
     def test_refresh_pins_output_and_state_for_fresh_and_safe_shell(self):
         for failure in (False, True):
