@@ -112,7 +112,7 @@ class PublicationTest(unittest.TestCase):
         self.assertNotIn("upstream/project", html)
         self.assertEqual(set(result["files"]), set(vs.PUBLIC))
 
-    def test_refresh_pins_output_for_fresh_and_safe_shell(self):
+    def test_refresh_pins_output_and_state_for_fresh_and_safe_shell(self):
         for failure in (False, True):
             with self.subTest(failure=failure):
                 root = self.root.resolve() / str(failure)
@@ -126,7 +126,11 @@ class PublicationTest(unittest.TestCase):
                         raise
                     self.skipTest("Windows symlink privilege unavailable")
                 target = alias / "preview"
-                state = root / "state.json"
+                state = alias / "state" / "state.json"
+                (first / "state").mkdir()
+                (second / "state").mkdir()
+                sentinel = second / "state" / "state.json"
+                sentinel.write_text("unrelated state", encoding="utf-8")
                 pub.safe_shell(self.p, NOW, second / "preview" / "public")
                 (second / "preview" / "public" / "index.html").write_text("wrong artifact", encoding="utf-8")
                 wrong = pub.manifest(second / "preview" / "public")
@@ -144,9 +148,13 @@ class PublicationTest(unittest.TestCase):
                 self.assertTrue(decision["deploy"])
                 self.assertEqual(decision["files"], pub.manifest(first / "preview" / "public"))
                 self.assertEqual(pub.manifest(second / "preview" / "public"), wrong)
-                self.assertEqual(state.exists(), not failure)
+                pinned_state = first / "state" / "state.json"
+                self.assertEqual(pinned_state.exists(), not failure)
+                self.assertEqual(sentinel.read_text(encoding="utf-8"), "unrelated state")
+                self.assertEqual(list((first / "state").glob(".state-*")), [])
+                self.assertEqual(list((second / "state").glob(".state-*")), [])
                 if not failure:
-                    self.assertEqual(pub.load_state(self.p, state, NOW)["files"], decision["files"])
+                    self.assertEqual(pub.load_state(self.p, pinned_state, NOW)["files"], decision["files"])
 
     def test_transient_failure_retains_only_verified_live_bytes(self):
         first = self.fresh(False)

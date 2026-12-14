@@ -245,6 +245,7 @@ def require_separate_state(target, state_path):
         if state_path.parent.is_symlink() or (state_path.parent.exists() and
                                              not state_path.parent.is_dir()):
             raise cp.PreviewCommitError("invalid state parent")
+        return state_entry
     except cp.PreviewCommitError:
         raise
     except (OSError, RuntimeError) as exc:
@@ -289,7 +290,9 @@ def refresh(p, api, client, now, target, state_path, *, job_started=None):
     cp.snapshot_policy(p)
     require_observation_capacity(p, now)
     target = cp.pin_output_destination(target)
-    require_separate_state(target, state_path)
+    # Keep the validated parent path for observation loading, preparation,
+    # replacement and cleanup; replace the state leaf rather than following it.
+    state_path = require_separate_state(target, state_path)
     state = load_state(p, state_path, now)
     prepared = {}
 
