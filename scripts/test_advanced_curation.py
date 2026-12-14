@@ -293,7 +293,13 @@ class PublicationTest(unittest.TestCase):
         for filename in ("encoding.css", "theme.css", "theme.css?encoding=light", "theme.css?encoding=",
                          "theme.css?v=1&amp;encoding=light", "theme.css?v=1&#38;encoding=light",
                          "theme.css?v=1&#x26;encoding=", "theme.css&#63;encoding=light",
-                         "theme.css&#x3F;encoding=light"):
+                         "theme.css&#x3F;encoding=light",
+                         "theme.css?output_encoding=light",
+                         "theme.css?v=1&amp;output_encoding=light",
+                         "theme.css?output_encoding=",
+                         "theme.css?option=output_encoding=light",
+                         "encoding=light/theme.css",
+                         "theme.css?encoding=light&amp;output_encoding=light"):
             html = '<?xml-stylesheet type="text/css" href="' + filename + '"?>' + self.html()
             with self.subTest(filename=filename):
                 result, reason = publications.verify_publication(
@@ -322,6 +328,9 @@ class PublicationTest(unittest.TestCase):
         for declaration in ('<?xml-stylesheet encoding="windows-1252" href="theme.css"?>',
                             '<?xml-stylesheet href="theme.css?encoding=" encoding="windows-1252"?>',
                             '<?xml-stylesheet href="theme.css?v=1&amp;encoding=light" encoding="windows-1252"?>',
+                            '<?xml-stylesheet href="theme.css?output_encoding=light" encoding="windows-1252"?>',
+                            """<?xml-stylesheet href='theme.css?encoding="windows-1252"'?>""",
+                            """<?xml-stylesheet href='theme.css?output_encoding="windows-1252"'?>""",
                             '<?xml version="1.0" encoding=windows-1252?>'):
             with self.subTest(declaration=declaration):
                 result, reason = publications.verify_publication(

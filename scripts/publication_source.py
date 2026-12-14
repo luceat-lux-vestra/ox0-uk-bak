@@ -65,18 +65,16 @@ def compatible_prescan_encoding(data):
         if end < 0:
             return False
         declaration = data[:end]
-        # Consume complete quoted attributes in forward order. Only href
-        # query assignments can be exempted, never standalone declarations.
+        # Consume complete quoted attributes in forward order. An unquoted
+        # encoding-like substring inside a stylesheet href is URL data, not
+        # a standalone declaration. Still check raw quoted labels inside href
+        # conservatively, since the byte-level encoding sniff can see them.
         href_ranges = []
         if re.match(rb"<\?xml-stylesheet[ \t\r\n\f]", declaration):
             attributes = re.finditer(rb"""(?<![ \t\r\n\f])[ \t\r\n\f]+([A-Za-z_:][A-Za-z0-9_.:-]*)[ \t\r\n\f]*=[ \t\r\n\f]*(?:"([^"]*)"|'([^']*)')""",
                                      declaration)
             href_ranges = [attribute.span(2 if attribute.group(2) is not None else 3)
                            for attribute in attributes if attribute.group(1) == b"href"]
-        # Record separator endpoints once; XML character references for
-        # ampersand and question mark are valid within stylesheet href values.
-        separators = {match.end() for match in re.finditer(
-            rb"&(?:amp|#0*38|#x0*26|#0*63|#x0*3[fF]);|[?&]", declaration)}
         ranges = iter(href_ranges)
         active = next(ranges, None)
         for assignment in re.finditer(rb"encoding[\x00-\x20]*=", declaration):
@@ -84,8 +82,7 @@ def compatible_prescan_encoding(data):
                 active = next(ranges, None)
             if active is not None:
                 lo, hi = active
-                if (lo < assignment.start() and assignment.end() <= hi and
-                        assignment.start() in separators):
+                if lo <= assignment.start() and assignment.end() <= hi:
                     value = assignment.end()
                     while value < hi and declaration[value] <= 32:
                         value += 1
