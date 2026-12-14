@@ -49,6 +49,8 @@ def compatible_meta_encoding(attrs):
 RAW_MARKUP = re.compile(rb"<!--|</?[A-Za-z]|<[!?/]")
 RAW_SPACE = b" \t\r\n\f"
 RAW_UTF8_BOM = b"\xef\xbb\xbf"
+# HTML-only prescan resource limit; not the XML feed parser or editorial policy.
+MAX_LEADING_XML_DECLARATION_BYTES = 8192
 RAW_ENCODING_FIELDS = frozenset((b"charset", b"http-equiv", b"content"))
 
 
@@ -59,30 +61,34 @@ def compatible_prescan_encoding(data):
         return False
     # HTML encoding sniffing may fall back to a leading XML declaration.
     if data.startswith(b"<?xml"):
-        end = data.find(b">")
+        end = data.find(b">", 0, MAX_LEADING_XML_DECLARATION_BYTES)
         if end < 0:
             return False
         declaration = data[:end]
-        # A quoted href may contain an unquoted encoding query value, including
-        # an empty value immediately followed by the closing href quote.
-        # Consume complete attributes so href-like text inside another value
-        # cannot mask a real encoding assignment.
+        # Consume complete quoted attributes in forward order. Only href
+        # query assignments can be exempted, never standalone declarations.
         href_ranges = []
         if re.match(rb"<\?xml-stylesheet[ \t\r\n\f]", declaration):
-            attributes = re.finditer(rb"""[ \t\r\n\f]+([A-Za-z_:][A-Za-z0-9_.:-]*)[ \t\r\n\f]*=[ \t\r\n\f]*(?:"([^"]*)"|'([^']*)')""",
+            attributes = re.finditer(rb"""(?<![ \t\r\n\f])[ \t\r\n\f]+([A-Za-z_:][A-Za-z0-9_.:-]*)[ \t\r\n\f]*=[ \t\r\n\f]*(?:"([^"]*)"|'([^']*)')""",
                                      declaration)
             href_ranges = [attribute.span(2 if attribute.group(2) is not None else 3)
                            for attribute in attributes if attribute.group(1) == b"href"]
+        ranges = iter(href_ranges)
+        active = next(ranges, None)
         for assignment in re.finditer(rb"encoding[\x00-\x20]*=", declaration):
-            query = any(lo < assignment.start() and assignment.end() <= hi and
-                        declaration[assignment.start()-1:assignment.start()] in (b"?", b"&") and
-                        (assignment.end() == hi or
-                         declaration[assignment.end():hi].lstrip(bytes(range(33)))[:1] not in (b'"', b"'"))
-                        for lo, hi in href_ranges)
-            if query:
-                continue
-            match = re.match(rb"""encoding[ \t\r\n\f]*=[ \t\r\n\f]*(?:"([^"]*)"|'([^']*)')""",
-                             declaration[assignment.start():])
+            while active is not None and active[1] <= assignment.start():
+                active = next(ranges, None)
+            if active is not None:
+                lo, hi = active
+                if (lo < assignment.start() and assignment.end() <= hi and
+                        declaration[assignment.start()-1:assignment.start()] in (b"?", b"&")):
+                    value = assignment.end()
+                    while value < hi and declaration[value] <= 32:
+                        value += 1
+                    if value == hi or declaration[value] not in (34, 39):
+                        continue
+            match = re.compile(rb"""encoding[ \t\r\n\f]*=[ \t\r\n\f]*(?:"([^"]*)"|'([^']*)')""").match(
+                declaration, assignment.start())
             if not match or not utf8_label(next(value for value in match.groups()
                                                if value is not None).decode("utf-8")):
                 return False

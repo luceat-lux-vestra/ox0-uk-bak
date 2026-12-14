@@ -223,6 +223,7 @@ class LocaleTest(unittest.TestCase):
         self.assertEqual(coverage[self.source["name"]]["status"], "complete")
 
     def test_duplicate_draft_directory_is_incomplete(self):
+        self.source["locale_catalogue"]["max_entries"] = 3
         self.api.variants = []
         original = self.api.get
         def get(path, **query):

@@ -298,6 +298,23 @@ class PublicationTest(unittest.TestCase):
                 self.assertIsNotNone(result)
                 self.assertIsNone(reason)
 
+    def test_html_prescan_bounds_leading_xml_declaration(self):
+        prefix = '<?xml-stylesheet href="theme.css?'
+        suffix = '"?>'
+        limit = publications.MAX_LEADING_XML_DECLARATION_BYTES
+        filler = "encoding=light&" * (limit // len("encoding=light&"))
+        exact = prefix + filler[:limit - len(prefix) - len(suffix)] + suffix
+        self.assertEqual(len(exact), limit)
+        for declaration, accepted in ((exact, True), (exact[:-3] + "x" + suffix, False),
+                                      (prefix + "encoding=light&" * limit + suffix, False)):
+            with self.subTest(size=len(declaration)):
+                html = declaration + self.html()
+                cfg = dict(self.cfg, max_page_bytes=len(html.encode("utf-8")))
+                result, reason = publications.verify_publication(
+                    Client(html), self.row, self.source, cfg, NOW)
+                self.assertEqual(result is not None, accepted)
+                self.assertEqual(reason, None if accepted else "invalid_article_representation")
+
     def test_xml_stylesheet_quoted_incompatible_encoding_still_rejected(self):
         for declaration in ('<?xml-stylesheet encoding="windows-1252" href="theme.css"?>',
                             '<?xml-stylesheet href="theme.css?encoding=" encoding="windows-1252"?>',
