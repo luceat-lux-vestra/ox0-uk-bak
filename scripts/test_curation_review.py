@@ -513,7 +513,9 @@ class TransportTest(unittest.TestCase):
                                  ('application/xml; note="a,b"; charset=utf-8', True),
                                  ("text/plain, application/xml; charset=utf-8", False),
                                  ("application/xml, text/plain", False),
-                                 ("application", False), ("application /xml", False)):
+                                 ("application", False), ("application /xml", False),
+                                 ("application/*", False), ("*/xml", False), ("*/*", False),
+                                 (" Application/* ; charset=UTF-8", False)):
                 with self.subTest(url=url, accept=accept, media=media):
                     res = response(length=2, url=url)
                     res.headers["Content-Type"] = media
