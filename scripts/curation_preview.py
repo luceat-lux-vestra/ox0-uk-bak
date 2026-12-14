@@ -676,12 +676,45 @@ def commit_directory(source, target):
         raise PreviewCommitError("atomic no-replace directory commit failed") from exc
 
 
+def ensure_private_parents(path):
+    """Create only missing parents; never chmod an existing directory."""
+    if path.is_dir():
+        return
+    if path.parent != path:
+        ensure_private_parents(path.parent)
+    try:
+        path.mkdir(mode=0o700)
+    except FileExistsError:
+        if not path.is_dir():
+            raise
+    else:
+        if os.name == "posix":
+            path.chmod(0o700)
+
+
 def make_public_directory(path, *, parents=False):
-    path.mkdir(mode=0o700, parents=parents)
+    if parents:
+        ensure_private_parents(path.parent)
+    path.mkdir(mode=0o700)
     if os.name == "posix":
         # The owning process must be able to populate, validate and remove
         # this private tree regardless of the caller's restrictive umask.
         path.chmod(0o700)
+
+
+def private_file(path):
+    if os.name == "posix":
+        path.chmod(0o600)
+
+
+def write_staged_file(path, data):
+    path.write_bytes(data)
+    private_file(path)
+
+
+def copy_staged_file(source, target):
+    shutil.copyfile(source, target)
+    private_file(target)
 
 
 def remove_staging(path, **kwargs):
@@ -699,7 +732,7 @@ def staged_directory(target):
     """Build privately; commit only on successful exit, clean up on failure."""
     require_new_destination(target)
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
+        ensure_private_parents(target.parent)
         # Pin the parent, not the destination leaf (which must not exist).
         parent = target.parent.resolve(strict=True)
         target = parent / target.name
@@ -808,10 +841,10 @@ def build(p, api, client, now, target, previous=None, *, isolate=False, before_c
     with staged_directory(target) as tmp:
         public = tmp / "public"
         make_public_directory(public)
-        (public / "index.html").write_bytes(html.encode("utf-8"))
+        write_staged_file(public / "index.html", html.encode("utf-8"))
         for name in vs.PUBLIC:
             if name != "index.html":
-                shutil.copyfile(ROOT / name, public / name)
+                copy_staged_file(ROOT / name, public / name)
         try:
             core.need({path.name for path in public.iterdir()} == set(vs.PUBLIC),
                     "unexpected preview files")
@@ -822,9 +855,9 @@ def build(p, api, client, now, target, previous=None, *, isolate=False, before_c
         serialized = snapshot_bytes(snapshot)
         if len(serialized) > p["publication"]["max_state_bytes"]:
             raise PreviewCommitError("snapshot state size exceeded")
-        (tmp / "snapshot.json").write_bytes(serialized)
-        (tmp / "coverage.json").write_text(json.dumps(coverage, indent=2, sort_keys=True,
-                                      ensure_ascii=True, allow_nan=False) + "\n", encoding="utf-8")
+        write_staged_file(tmp / "snapshot.json", serialized)
+        write_staged_file(tmp / "coverage.json", (json.dumps(coverage, indent=2, sort_keys=True,
+                                      ensure_ascii=True, allow_nan=False) + "\n").encode("utf-8"))
         if before_commit is not None:
             before_commit(snapshot, public)
     return snapshot

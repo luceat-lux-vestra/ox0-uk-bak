@@ -193,9 +193,9 @@ def safe_shell(p, now, public):
     cp.make_public_directory(public, parents=True)
     for name in vs.PUBLIC:
         if name == "index.html":
-            (public / name).write_bytes(html.encode("utf-8"))
+            cp.write_staged_file(public / name, html.encode("utf-8"))
         else:
-            shutil.copyfile(cp.ROOT / name, public / name)
+            cp.copy_staged_file(cp.ROOT / name, public / name)
 
 
 def validate_public(public):
@@ -256,12 +256,14 @@ def require_separate_state(target, state_path):
 
 
 def prepare_observation(state_path, data):
-    state_path.parent.mkdir(parents=True, exist_ok=True)
+    cp.ensure_private_parents(state_path.parent)
     core.need(not state_path.parent.is_symlink(), "invalid state parent")
     fd, name = tempfile.mkstemp(prefix=".state-", dir=state_path.parent)
     path = Path(name)
     try:
         with os.fdopen(fd, "wb") as out:
+            if os.name == "posix":
+                os.fchmod(out.fileno(), 0o600)
             out.write(data.encode("utf-8"))
     except BaseException:
         path.unlink(missing_ok=True)

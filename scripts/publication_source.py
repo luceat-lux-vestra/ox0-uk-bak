@@ -297,6 +297,8 @@ class PageMeta(HTMLParser):
         self.html_ancestors = []
         self.html_positions = {}
         self.scope_positions = []
+        self.has_itemref = False
+        self.microdata_dates = []
         self.foreign_integration = 0
         self.plaintext = False
         self.time_text = None
@@ -349,6 +351,25 @@ class PageMeta(HTMLParser):
         if not self.foreign_contexts and (not self.plaintext or tag == "plaintext"):
             super().set_cdata_mode(tag, *args, **kwargs)
 
+    def pop_html_ancestors(self, index):
+        while self.scope_positions and self.scope_positions[-1] >= index:
+            self.scope_positions.pop()
+        while len(self.html_ancestors) > index:
+            closed = self.html_ancestors.pop()
+            positions = self.html_positions[closed]
+            positions.pop()
+            if not positions:
+                del self.html_positions[closed]
+
+    def close_implied(self, names, barriers):
+        for index in range(len(self.html_ancestors) - 1, -1, -1):
+            tag = self.html_ancestors[index]
+            if tag in names:
+                self.pop_html_ancestors(index)
+                return
+            if tag in barriers:
+                return
+
     def handle_endtag(self, tag):
         if self.plaintext:
             return
@@ -356,7 +377,7 @@ class PageMeta(HTMLParser):
             index, chunks = self.time_text
             self.time_text = None
             if tag == "time":
-                self.published[index] = ("time", "".join(chunks).strip(" \t\r\n\f"))
+                self.microdata_dates[index] = ("time", "".join(chunks).strip(" \t\r\n\f"))
         if self.foreign_contexts:
             if tag in {"p", "br"} or (tag in self.html_positions and
                                       tag not in self.foreign_counts):
@@ -375,14 +396,7 @@ class PageMeta(HTMLParser):
             index = self.html_positions[tag][-1]
             # Each tracked element is removed at most once, including
             # mismatched closes that implicitly discard intervening tags.
-            while self.scope_positions and self.scope_positions[-1] >= index:
-                self.scope_positions.pop()
-            while len(self.html_ancestors) > index:
-                closed = self.html_ancestors.pop()
-                positions = self.html_positions[closed]
-                positions.pop()
-                if not positions:
-                    del self.html_positions[closed]
+            self.pop_html_ancestors(index)
         if tag == "template" and self.template_depth:
             self.template_depth -= 1
 
@@ -434,6 +448,18 @@ class PageMeta(HTMLParser):
                 self.push_foreign_context(tag)
                 self.foreign_integration += 1
             return
+        # Close common optional-end-tag scopes before attributing dates.
+        # Never infer a closure across a nested list, table or template.
+        if tag == "li":
+            self.close_implied({"li"}, {"ul", "ol", "menu", "table", "template", "html"})
+        if tag in {"dt", "dd"}:
+            self.close_implied({"dt", "dd"}, {"dl", "table", "template", "html"})
+        if tag in {"address", "article", "aside", "blockquote", "details", "dialog", "div", "dl",
+                   "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4",
+                   "h5", "h6", "header", "hgroup", "hr", "main", "menu", "nav", "ol", "p",
+                   "pre", "search", "section", "table", "ul", "li", "dt", "dd"}:
+            self.close_implied({"p"}, {"button", "table", "template", "html", "td", "th", "caption",
+                                       "applet", "marquee", "object"})
         if tag not in {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
                        "meta", "param", "source", "track", "wbr"}:
             if any(key == "itemscope" for key, _ in attrs):
@@ -507,14 +533,26 @@ class PageMeta(HTMLParser):
         # URL, its dates are not document-level publication evidence.
         # Fall back to the origin's existing date authority instead.
         document_date = not self.scope_positions and "itemscope" not in data
-        if document_date and tag == "meta" and (
-                data.get("property") in {"article:published_time", "datePublished"} or
-                any(prop in {"article:published_time", "datePublished"} for prop in properties)):
+        # itemref can attach a distant subtree (including a forward reference)
+        # to another item. Without a browser-grade ownership graph, do not use
+        # Microdata dates from such a document. Open Graph is independent.
+        if "itemscope" in data and (data.get("itemref") or "").strip(" \t\r\n\f"):
+            self.has_itemref = True
+        if tag == "meta" and data.get("property") in {"article:published_time", "datePublished"}:
             self.published.append(("meta", data.get("content")))
+        elif document_date and tag == "meta" and any(
+                prop in {"article:published_time", "datePublished"} for prop in properties):
+            self.microdata_dates.append(("meta", data.get("content")))
         if document_date and tag == "time" and "datePublished" in properties:
             if "datetime" not in data:
-                self.time_text = (len(self.published), [])
-            self.published.append(("time", data.get("datetime")))
+                self.time_text = (len(self.microdata_dates), [])
+            self.microdata_dates.append(("time", data.get("datetime")))
+
+    def close(self):
+        super().close()
+        if not self.has_itemref:
+            self.published.extend(self.microdata_dates)
+        self.microdata_dates.clear()
 
 
 def decode_public_text(data, encoding):

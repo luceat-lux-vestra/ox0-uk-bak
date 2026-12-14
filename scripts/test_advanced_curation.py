@@ -978,6 +978,42 @@ else:
                     self.assertIsNone(reason)
                     self.assertEqual(result["date_source"], "page_publication_metadata")
 
+    def test_open_graph_date_independent_of_microdata_scope(self):
+        html = self.html().replace('<html lang="en">', '<html lang="en" itemscope itemref="related">')
+        result, reason = publications.verify_publication(Client(html), self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(reason)
+        self.assertEqual(result["published"], "2026-12-09T10:00:00+00:00")
+
+    def test_itemref_prevents_unverified_microdata_date_ownership(self):
+        prefix = self.html(date=None).replace("</html>", "<body>")
+        owner = '<aside itemscope itemref="related"></aside>'
+        for date in (f'<time id="related" itemprop="datePublished" datetime="{PAST}"></time>',
+                     f'<div id="related"><meta itemprop="datePublished" content="{PAST}"></div>'):
+            for fragment in (owner + date, date + owner):
+                with self.subTest(fragment=fragment):
+                    result, reason = publications.verify_publication(
+                        Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+                    self.assertIsNone(reason)
+                    self.assertEqual(result["date_source"], "feed_order_only")
+                    self.assertIsNone(result["published"])
+
+    def test_implied_end_tags_close_local_microdata_scopes(self):
+        prefix = self.html(date=None).replace("</html>", "<body>")
+        date = f'<time itemprop="datePublished" datetime="{PAST}"></time>'
+        for fragment in (f'<ul><li itemscope>Related<li>{date}</ul>',
+                         f'<p itemscope>Related<div>{date}</div>',
+                         f'<dl><dt itemscope>Related<dd>{date}</dl>'):
+            with self.subTest(fragment=fragment):
+                result, reason = publications.verify_publication(
+                    Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(reason)
+                self.assertEqual(result["date_source"], "page_publication_metadata")
+        fragment = f'<ul><li itemscope>Related<ul><li>{date}</li></ul></li></ul>'
+        result, reason = publications.verify_publication(
+            Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(reason)
+        self.assertEqual(result["date_source"], "feed_order_only")
+
     def test_time_text_publication_evidence_requires_absent_datetime(self):
         prefix = self.html(date=None).replace("</html>", "<body>")
         for fragment in (f'<time itemprop="datePublished"> {PAST} </time>',

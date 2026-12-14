@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from datetime import timedelta
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -66,6 +67,31 @@ class PublicationTest(unittest.TestCase):
         state = pub.load_state(self.p, self.state, NOW)
         self.assertEqual(state["snapshot"], self.s)
         self.assertEqual(state["files"], result["files"])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file modes required")
+    def test_refresh_artifacts_and_state_readable_under_restrictive_umask(self):
+        for mask in (0o400, 0o777):
+            with self.subTest(mask=mask):
+                self.target = self.root / str(mask) / "fresh"
+                self.state = self.root / str(mask) / "cache" / "state.json"
+                old = os.umask(mask)
+                try:
+                    result = self.fresh(False)
+                    self.assertTrue(result["fresh"])
+                    state = pub.load_state(self.p, self.state, NOW)
+                    self.assertEqual(state["files"], result["files"])
+                    for path in [self.state, self.target / "snapshot.json", self.target / "coverage.json",
+                                 *(self.target / "public" / name for name in vs.PUBLIC)]:
+                        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                        self.assertTrue(path.read_bytes())
+                    shell = self.root / str(mask) / "shell"
+                    pub.safe_shell(self.p, NOW, shell)
+                    pub.validate_public(shell)
+                    for path in shell.iterdir():
+                        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                        self.assertTrue(path.read_bytes())
+                finally:
+                    os.umask(old)
 
     def test_rendered_html_bytes_match_retention_hash_on_every_platform(self):
         self.fresh(False)
