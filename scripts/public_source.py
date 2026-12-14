@@ -43,8 +43,11 @@ def publication_language(value, allowed):
     primary, *subtags = value.lower().split("-")
     if primary not in allowed:
         return False
-    # Application subset: optional script and region, distinct variants,
-    # followed by distinct extension singletons and optional private use.
+    return language_tag_tail(subtags)
+
+
+def language_tag_tail(subtags):
+    """Optional script/region, distinct variants/extensions, and private use."""
     index = 0
     if index < len(subtags) and re.fullmatch(r"[a-z]{4}", subtags[index]):
         index += 1
@@ -118,8 +121,41 @@ HTTP_DISPOSITION = re.compile(HTTP_TOKEN)
 DISPOSITION_PARAMETER = re.compile(HTTP_PARAMETER.pattern.replace(")=", r")[ \t]*=[ \t]*", 1))
 EMPTY_MEDIA_PARAMETER = re.compile(r"[ \t]*;[ \t]*(?=;|$)")
 EXTENDED_DISPOSITION_VALUE = re.compile(
-    r"(?:UTF-8|ISO-8859-1)'(?:[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*)?'"
+    r"(?:UTF-8|ISO-8859-1)'([A-Za-z0-9-]*)'"
     r"(?:[A-Za-z0-9!#$&+\-.^_`|~]|%[0-9A-Fa-f]{2})*", re.IGNORECASE | re.ASCII)
+
+# Fixed grandfathered tags from RFC 5646 section 2.1, not a mutable registry.
+GRANDFATHERED_LANGUAGE_TAGS = frozenset((
+    "en-gb-oed", "i-ami", "i-bnn", "i-default", "i-enochian", "i-hak",
+    "i-klingon", "i-lux", "i-mingo", "i-navajo", "i-pwn", "i-tao",
+    "i-tay", "i-tsu", "sgn-be-fr", "sgn-be-nl", "sgn-ch-de",
+    "art-lojban", "cel-gaulish", "no-bok", "no-nyn", "zh-guoyu",
+    "zh-hakka", "zh-min", "zh-min-nan", "zh-xiang",
+))
+
+
+def extended_disposition_valid(token):
+    """Check RFC 8187 syntax, including RFC 5646 structural language tags."""
+    match = EXTENDED_DISPOSITION_VALUE.fullmatch(token)
+    if match is None:
+        return False
+    language = match.group(1).lower()
+    if not language or language in GRANDFATHERED_LANGUAGE_TAGS:
+        return True
+    primary, *subtags = language.split("-")
+    if any(re.fullmatch(r"[a-z0-9]{1,8}", part) is None for part in subtags):
+        return False
+    if primary == "x":
+        return bool(subtags)
+    if re.fullmatch(r"[a-z]{2,8}", primary) is None:
+        return False
+    if len(primary) <= 3:
+        # Up to three extlang subtags may precede script and region.
+        index = 0
+        while index < min(3, len(subtags)) and re.fullmatch(r"[a-z]{3}", subtags[index]):
+            index += 1
+        subtags = subtags[index:]
+    return language_tag_tail(subtags)
 
 
 def unambiguous_header(values, primary_pattern):
@@ -147,7 +183,7 @@ def unambiguous_header(values, primary_pattern):
         if name in seen:
             return None
         if disposition and name.endswith("*") and (
-                token is None or EXTENDED_DISPOSITION_VALUE.fullmatch(token) is None):
+                token is None or not extended_disposition_valid(token)):
             return None
         seen.add(name)
         offset = match.end()

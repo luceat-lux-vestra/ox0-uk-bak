@@ -204,6 +204,12 @@ class TransportTest(unittest.TestCase):
                 (["text/html"], ["attachment; filename*=UTF-8''bad%XZ"]),
                 (["text/html"], ['attachment; filename*="UTF-8\'\'report.pdf"']),
                 (["text/html"], ["attachment; filename*=UTF-8''bad*name"]),
+                (["text/html"], ["attachment; filename*=UTF-8'x'report.pdf"]),
+                (["text/html"], ["attachment; filename*=UTF-8'e'report.pdf"]),
+                (["text/html"], ["attachment; filename*=UTF-8'en-x'report.pdf"]),
+                (["text/html"], ["attachment; filename*=UTF-8'en-US-US'report.pdf"]),
+                (["text/html"], ["attachment; filename*=UTF-8'en-u-ca-u-nu'report.pdf"]),
+                (["text/html"], ["attachment; filename*=UTF-8'en-1901-1901'report.pdf"]),
                 (["application/octet-stream"], ["attachment; broken"]),
                 (["text/plain; broken"], ["attachment"])):
             with self.subTest(types=types, dispositions=dispositions):
@@ -217,6 +223,24 @@ class TransportTest(unittest.TestCase):
                     publics.request_public(opener, "https://ek.ox0.uk/test", "ek.ox0.uk",
                                            10, "text/html", 1)
                 self.assertIs(type(raised.exception), core.CollectionError)
+
+    def test_extended_disposition_language_grammar(self):
+        for tag in ("", "en", "ko-KR", "zh-cmn-Hans-CN", "es-419",
+                    "de-CH-1901", "en-u-ca-gregory-x-local", "x-example",
+                    "i-klingon", "en-GB-oed", "sgn-BE-FR"):
+            with self.subTest(tag=tag):
+                value = "UTF-8'" + tag + "'report%20name.pdf"
+                self.assertTrue(publics.extended_disposition_valid(value))
+                self.assertEqual(publics.unambiguous_header(
+                    ["inline; filename*=" + value], publics.HTTP_DISPOSITION), "inline")
+        for tag in ("x", "i", "e", "en-", "en--US", "en-x", "en-1234-1234",
+                    "en-US-US", "en-u", "en-u-ca-u-nu", "en-abcdefghi",
+                    "en-cmn-hak-nan-yue"):
+            with self.subTest(tag=tag):
+                value = "UTF-8'" + tag + "'report.pdf"
+                self.assertFalse(publics.extended_disposition_valid(value))
+                self.assertIsNone(publics.unambiguous_header(
+                    ["inline; filename*=" + value], publics.HTTP_DISPOSITION))
 
     def test_complete_non_document_preserves_healthy_article(self):
         source = publication_sources()[0]
