@@ -85,10 +85,12 @@ def pr_revision(pr):
              re.fullmatch(r"[0-9a-f]{40}", ref["sha"]) is not None and
              branch_name_valid(ref.get("ref")), "invalid PR revision")
         revisions.append((ref["sha"], ref["ref"]))
-    return (tuple(revisions), pr_identity(pr),
-            pr.get("user", {}).get("login"), pr.get("state"), pr.get("merged"),
-            pr.get("draft"), pr.get("created_at"), pr.get("merged_at"),
-            pr.get("title"), pr.get("changed_files"), pr.get("updated_at"))
+    # Preserve field presence and exact JSON scalar types: Python equality
+    # otherwise equates True, 1 and 1.0 (and False, 0 and 0.0).
+    fields = ("state", "merged", "draft", "created_at", "merged_at",
+              "title", "changed_files", "updated_at")
+    classification = tuple((key in pr, type(pr.get(key)), pr.get(key)) for key in fields)
+    return (tuple(revisions), pr_identity(pr), pr.get("user", {}).get("login"), classification)
 
 
 def collect(api, policy, as_of, releases=None):
@@ -131,7 +133,7 @@ def collect(api, policy, as_of, releases=None):
                 need(bool(stamp) and ((mode == "merged" and pr.get("state") == "closed" and
                      pr.get("merged") is True) or
                      (mode == "open" and pr.get("state") == "open" and
-                      pr.get("merged") is False and pr.get("merged_at") is None)),
+                      pr.get("merged") is False and "merged_at" in pr and pr["merged_at"] is None)),
                      "PR state changed during collection")
                 at = utc(stamp)
                 if mode == "merged":

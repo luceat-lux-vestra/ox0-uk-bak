@@ -597,11 +597,15 @@ class CollectorTest(unittest.TestCase):
     def test_open_pr_rejects_conflicting_merge_state(self):
         self.api.open_only = True
         original = self.api.get
-        for field, value in (("merged", True), ("merged", None), ("merged_at", "")):
+        for field, value in (("merged", True), ("merged", None), ("merged_at", ""),
+                             ("merged_at", None)):
             def get(path, **query):
                 row = original(path, **query)
                 if path.endswith("/pulls/7"):
-                    row[field] = value
+                    if field == "merged_at" and value is None:
+                        row.pop(field)
+                    else:
+                        row[field] = value
                 return row
             with self.subTest(field=field, value=value), patch.object(
                     self.api, "get", side_effect=get), self.assertRaisesRegex(
@@ -631,6 +635,40 @@ class CollectorTest(unittest.TestCase):
                 fc.collect(self.api, self.p, NOW)
             self.assertEqual(len(reads), 2)
         self.assertEqual([e.kind for e in fc.collect(self.api, self.p, NOW)[1]], ["open"])
+
+    def test_revision_comparison_preserves_classification_types_and_presence(self):
+        for open_only, field, value in (
+                (True, "changed_files", True), (True, "changed_files", 1.0),
+                (False, "changed_files", True), (False, "changed_files", 1.0),
+                (True, "merged", 0), (True, "merged", 0.0),
+                (False, "merged", 1), (False, "merged", 1.0),
+                (True, "draft", 0), (True, "draft", 0.0),
+                (False, "draft", 0), (True, "merged_at", None)):
+            api = CollectorFixture(self.p)
+            api.open_only = open_only
+            original = api.get
+            reads = []
+            def get(path, **query):
+                row = original(path, **query)
+                if path.endswith("/pulls/7"):
+                    reads.append(path)
+                    if len(reads) == 2:
+                        if field == "merged_at":
+                            row.pop(field)
+                        else:
+                            row[field] = value
+                return row
+            with self.subTest(open_only=open_only, field=field, value=value), \
+                 patch.object(api, "get", side_effect=get), \
+                 self.assertRaisesRegex(core.CollectionError, "PR revision changed"):
+                fc.collect(api, self.p, NOW)
+            self.assertEqual(len(reads), 2)
+            self.assertIn("/repos/example/alpha/pulls/7/files", api.calls)
+        for open_only in (True, False):
+            api = CollectorFixture(self.p)
+            api.open_only = open_only
+            kinds = {event.kind for event in fc.collect(api, self.p, NOW)[1]}
+            self.assertIn("open" if open_only else "merged", kinds)
 
     def test_genuine_empty_distinct_from_failure(self):
         self.api.empty = True
