@@ -66,6 +66,8 @@ class PublicMetadataTest(unittest.TestCase):
         with self.assertRaises(core.VisibilityError):
             repositories.repo_meta(self.API(private=True, visibility="private"), "example/product", 100)
         with self.assertRaises(core.VisibilityError):
+            repositories.repo_meta(self.API(private=True, visibility="public"), "example/product", 100)
+        with self.assertRaises(core.VisibilityError):
             repositories.repo_meta(self.API(visibility="internal"), "example/product", 100)
         with self.assertRaisesRegex(core.VisibilityError, "ID changed"):
             repositories.repo_meta(api, "example/product", 200)

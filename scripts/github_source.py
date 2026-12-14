@@ -14,6 +14,18 @@ from curation_http import NoRedirect, read_bounded
 
 API = "https://api.github.com"
 
+
+def author_login(item):
+    user = item.get("user")
+    login = user.get("login") if isinstance(user, dict) else None
+    return login.casefold() if isinstance(login, str) and login else None
+
+
+def repository_url_matches(value, repo):
+    prefix = API + "/repos/"
+    return (isinstance(value, str) and value.startswith(prefix) and
+            value[len(prefix):].casefold() == repo.casefold())
+
 # Fixed read-only query: fetch only the latest close/reopen event and its
 # provider-identified closer, not arbitrary GraphQL operations or issue text.
 ISSUE_CLOSURE_QUERY = """query IssueClosure($owner: String!, $name: String!, $number: Int!) {

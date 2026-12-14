@@ -989,7 +989,8 @@ else:
         owner = '<aside itemscope itemref="related"></aside>'
         for date in (f'<time id="related" itemprop="datePublished" datetime="{PAST}"></time>',
                      f'<div id="related"><meta itemprop="datePublished" content="{PAST}"></div>'):
-            for fragment in (owner + date, date + owner):
+            for fragment in (owner + date, date + owner,
+                             owner.replace('itemref="related"', 'itemref="related" itemref=""') + date):
                 with self.subTest(fragment=fragment):
                     result, reason = publications.verify_publication(
                         Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
@@ -1002,7 +1003,10 @@ else:
         date = f'<time itemprop="datePublished" datetime="{PAST}"></time>'
         for fragment in (f'<ul><li itemscope>Related<li>{date}</ul>',
                          f'<p itemscope>Related<div>{date}</div>',
-                         f'<dl><dt itemscope>Related<dd>{date}</dl>'):
+                         f'<dl><dt itemscope>Related<dd>{date}</dl>',
+                         f'<table><tr><td itemscope>Related<td>{date}</tr></table>',
+                         f'<table><tr itemscope><td>Related<tr><td>{date}</table>',
+                         f'<table><tbody itemscope><tr><td>Related<tbody><tr><td>{date}</table>'):
             with self.subTest(fragment=fragment):
                 result, reason = publications.verify_publication(
                     Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
@@ -1013,6 +1017,30 @@ else:
             Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
         self.assertIsNone(reason)
         self.assertEqual(result["date_source"], "feed_order_only")
+
+    def test_scoped_rdfa_dates_do_not_supply_article_evidence(self):
+        html = self.html(date=None).replace("</html>", "<body>")
+        for prop in ("datePublished", "article:published_time"):
+            fragment = f'<aside itemscope vocab="https://schema.org/" about="/related"><meta property="{prop}" content="{PAST}"></aside>'
+            result, reason = publications.verify_publication(
+                Client(html + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+            self.assertIsNone(reason)
+            self.assertEqual(result["date_source"], "feed_order_only")
+        nested = f'<table><tr><td itemscope><table><tr><td><time itemprop="datePublished" datetime="{PAST}"></time></table></table>'
+        result, reason = publications.verify_publication(
+            Client(html + nested + "</body></html>"), self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(reason)
+        self.assertEqual(result["date_source"], "feed_order_only")
+
+    def test_implied_closure_uses_index_not_ancestor_scan(self):
+        parser = publications.PageMeta()
+        parser.feed("<div>" * 10000)
+        class NoIndex(list):
+            def __getitem__(self, index):
+                raise AssertionError("ancestor scan")
+        parser.html_ancestors = NoIndex(parser.html_ancestors)
+        parser.close_implied({"p"}, {"html"})
+        self.assertEqual(len(parser.html_ancestors), 10000)
 
     def test_time_text_publication_evidence_requires_absent_datetime(self):
         prefix = self.html(date=None).replace("</html>", "<body>")
@@ -1602,6 +1630,11 @@ class ImpactTest(unittest.TestCase):
                       merged=True, merged_at=PAST)
         for changes, count, error in (
                 ({"state": "open"}, 0, None),
+                ({"state": None}, None, "invalid external detail state"),
+                ({"state": "unknown"}, None, "invalid external detail state"),
+                ({"user": {"login": "FIXTURE-AUTHOR"}}, 1, None),
+                ({"user": [1]}, None, "external contribution identity mismatch"),
+                ({"html_url": 1}, None, "external contribution identity mismatch"),
                 ({}, 1, None),
                 ({"number": True}, None, "external contribution identity mismatch"),
                 ({"number": 1.0}, None, "external contribution identity mismatch"),
@@ -1623,6 +1656,30 @@ class ImpactTest(unittest.TestCase):
                     self.assertEqual(len(rows), count)
                     if count:
                         self.assertEqual(rows[0]["kind"], "merged_pr")
+
+    def test_external_search_identity_types_and_casing(self):
+        p = ac.load()
+        p["owner"] = "FIXTURE-AUTHOR"
+        repo = "upstream/product"
+        item = {"repository_url": contributions.gh.API + "/repos/" + repo,
+                "number": 1, "user": {"login": "fixture-author"}, "state": "closed",
+                "closed_at": PAST}
+        detail = dict(item, html_url="https://github.com/" + repo + "/pull/1",
+                      title="Fix product behavior", created_at="2025-01-01T00:00:00Z",
+                      merged=True, merged_at=PAST)
+        for changes, error in (({}, None), ({"repository_url": 1}, "invalid external source host"),
+                               ({"user": [1]}, "external author mismatch"),
+                               ({"user": {"login": "other"}}, "external author mismatch")):
+            with self.subTest(changes=changes), patch.object(contributions.gh, "search_history",
+                    side_effect=[[], [dict(item, **changes)]]), patch.object(contributions.gh, "get_object",
+                    return_value=detail), patch.object(contributions.repositories, "repo_meta",
+                    return_value={"id": 1, "fork": False, "archived": False}):
+                if error:
+                    with self.assertRaisesRegex(core.CollectionError, error):
+                        contributions.collect_impact(None, p, NOW)
+                else:
+                    rows, _ = contributions.collect_impact(None, p, NOW)
+                    self.assertEqual(len(rows), 1)
 
     def test_closed_search_requires_closure_timestamp_before_exclusion(self):
         p = ac.load()

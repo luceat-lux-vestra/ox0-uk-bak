@@ -297,6 +297,7 @@ class PageMeta(HTMLParser):
         self.html_ancestors = []
         self.html_positions = {}
         self.scope_positions = []
+        self.subject_positions = []
         self.has_itemref = False
         self.microdata_dates = []
         self.foreign_integration = 0
@@ -354,6 +355,8 @@ class PageMeta(HTMLParser):
     def pop_html_ancestors(self, index):
         while self.scope_positions and self.scope_positions[-1] >= index:
             self.scope_positions.pop()
+        while self.subject_positions and self.subject_positions[-1] >= index:
+            self.subject_positions.pop()
         while len(self.html_ancestors) > index:
             closed = self.html_ancestors.pop()
             positions = self.html_positions[closed]
@@ -362,13 +365,13 @@ class PageMeta(HTMLParser):
                 del self.html_positions[closed]
 
     def close_implied(self, names, barriers):
-        for index in range(len(self.html_ancestors) - 1, -1, -1):
-            tag = self.html_ancestors[index]
-            if tag in names:
-                self.pop_html_ancestors(index)
-                return
-            if tag in barriers:
-                return
+        # Indexed nearest positions; stack entries are popped at most once.
+        nearest = max((self.html_positions[tag][-1] for tag in names
+                       if tag in self.html_positions), default=-1)
+        barrier = max((self.html_positions[tag][-1] for tag in barriers
+                       if tag in self.html_positions), default=-1)
+        if nearest > barrier:
+            self.pop_html_ancestors(nearest)
 
     def handle_endtag(self, tag):
         if self.plaintext:
@@ -460,10 +463,18 @@ class PageMeta(HTMLParser):
                    "pre", "search", "section", "table", "ul", "li", "dt", "dd"}:
             self.close_implied({"p"}, {"button", "table", "template", "html", "td", "th", "caption",
                                        "applet", "marquee", "object"})
+        if tag in {"td", "th", "tr", "thead", "tbody", "tfoot"}:
+            self.close_implied({"td", "th"}, {"table", "template", "html"})
+        if tag in {"tr", "thead", "tbody", "tfoot"}:
+            self.close_implied({"tr"}, {"table", "template", "html"})
+        if tag in {"thead", "tbody", "tfoot"}:
+            self.close_implied({"thead", "tbody", "tfoot"}, {"table", "template", "html"})
         if tag not in {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
                        "meta", "param", "source", "track", "wbr"}:
             if any(key == "itemscope" for key, _ in attrs):
                 self.scope_positions.append(len(self.html_ancestors))
+            if any(key in {"about", "resource", "typeof", "rel", "rev"} for key, _ in attrs):
+                self.subject_positions.append(len(self.html_ancestors))
             self.html_positions.setdefault(tag, []).append(len(self.html_ancestors))
             self.html_ancestors.append(tag)
         if tag == "plaintext":
@@ -536,9 +547,16 @@ class PageMeta(HTMLParser):
         # itemref can attach a distant subtree (including a forward reference)
         # to another item. Without a browser-grade ownership graph, do not use
         # Microdata dates from such a document. Open Graph is independent.
-        if "itemscope" in data and (data.get("itemref") or "").strip(" \t\r\n\f"):
+        if "itemscope" in data and any(key == "itemref" and (value or "").strip(" \t\r\n\f")
+                                       for key, value in attrs):
             self.has_itemref = True
-        if tag == "meta" and data.get("property") in {"article:published_time", "datePublished"}:
+        # Open Graph is independent of Microdata, but an explicit RDFa
+        # subject or a scoped generic property is not document evidence.
+        rdfa_document = not self.subject_positions and not (
+            {"about", "resource", "typeof", "rel", "rev"} & data.keys())
+        if tag == "meta" and rdfa_document and (
+                data.get("property") == "article:published_time" or
+                (document_date and data.get("property") == "datePublished")):
             self.published.append(("meta", data.get("content")))
         elif document_date and tag == "meta" and any(
                 prop in {"article:published_time", "datePublished"} for prop in properties):

@@ -248,6 +248,15 @@ class PublicationTest(unittest.TestCase):
                 self.assertEqual(list(self.root.glob(".curation-*")), [])
                 self.assertFalse(self.state.exists())
 
+    def test_dotdot_state_leaf_rejected_before_collection(self):
+        state = self.root / "cache" / "missing" / ".."
+        with patch.object(cp, "collect") as collect, self.assertRaisesRegex(
+                cp.PreviewCommitError, "invalid state destination"):
+            pub.refresh(self.p, None, None, NOW, self.target, state)
+        collect.assert_not_called()
+        self.assertFalse(self.target.exists())
+        self.assertFalse((self.root / "cache").exists())
+
     def test_invalid_state_destinations_fail_before_collection(self):
         directory = self.root / "directory"
         directory.mkdir()

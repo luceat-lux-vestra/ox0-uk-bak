@@ -91,7 +91,8 @@ def collect_impact(api, p, now):
         query = "author:" + owner + " is:" + kind + " is:public -user:" + owner
         for item in gh.search_history(api, query, now, p):
             repo_url = item.get("repository_url") or ""
-            core.need(repo_url.startswith(gh.API + "/repos/"), "invalid external source host")
+            core.need(isinstance(repo_url, str) and repo_url.startswith(gh.API + "/repos/"),
+                      "invalid external source host")
             repo = repo_url.removeprefix(gh.API + "/repos/")
             core.need(repositories.REPO.fullmatch(repo) and all(s not in {".", ".."} for s in repo.split("/")),
                     "invalid external repository source")
@@ -102,7 +103,7 @@ def collect_impact(api, p, now):
             key = repo.casefold(), number
             core.need(key not in seen, "duplicate external thread")
             seen.add(key)
-            if (item.get("user") or {}).get("login") != owner:
+            if gh.author_login(item) != owner.casefold():
                 raise core.CollectionError("external author mismatch")
             score, reasons = ranking.evidence_score(item.get("body"), cfg)
             closed = item.get("closed_at")
@@ -122,10 +123,11 @@ def collect_impact(api, p, now):
             route = "pulls" if kind == "pr" else "issues"
             raw = gh.get_object(api, "/repos/" + repo + "/" + route + "/" + str(number))
             core.need(type(raw.get("number")) is int and raw["number"] == number and
-                    (raw.get("user") or {}).get("login") == owner and
-                    (raw.get("html_url") or "").casefold() ==
+                    gh.author_login(raw) == owner.casefold() and
+                    isinstance(raw.get("html_url"), str) and raw["html_url"].casefold() ==
                     ("https://github.com/" + repo + ("/pull/" if kind == "pr" else "/issues/") +
                      str(number)).casefold(), "external contribution identity mismatch")
+            core.need(raw.get("state") in ("open", "closed"), "invalid external detail state")
             title = english_title(raw.get("title"), cfg["max_title_chars"])
             if not title:
                 continue

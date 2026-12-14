@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 from curation_core import (POLICY, CollectionError, VisibilityError, decode_json,
                            need, policy_load, positive, read_bounded_file, utc)
-from github_source import API, GitHub, get_object
+from github_source import API, GitHub, get_object, author_login, repository_url_matches
 from curation_rank import focus_rank, focus_select, validate_previous_selection
 from repository_source import ReleaseEvidence, repo_meta
 
@@ -94,7 +94,9 @@ def pr_revision(pr):
     fields = ("state", "merged", "draft", "created_at", "merged_at",
               "title", "changed_files", "updated_at")
     classification = tuple((key in pr, type(pr.get(key)), pr.get(key)) for key in fields)
-    return (tuple(revisions), pr_identity(pr), pr.get("user", {}).get("login"), classification)
+    login = author_login(pr)
+    need(login is not None, "PR identity mismatch")
+    return (tuple(revisions), pr_identity(pr), login, classification)
 
 
 def collect(api, policy, as_of, releases=None):
@@ -130,9 +132,9 @@ def collect(api, policy, as_of, releases=None):
                 seen.add(number)
                 need("pull_request" in item, "search returned non-PR")
                 pr = get_object(api, root + "/pulls/" + str(number))
-                need(item.get("repository_url") == API + root and
+                need(repository_url_matches(item.get("repository_url"), repo) and
                      pr_identity(pr)[1:] == (number, identity) and
-                     pr.get("user", {}).get("login") == owner, "PR identity mismatch")
+                     author_login(pr) == owner.casefold(), "PR identity mismatch")
                 stamp = pr.get("merged_at") if mode == "merged" else pr.get("created_at")
                 need(bool(stamp) and ((mode == "merged" and pr.get("state") == "closed" and
                      pr.get("merged") is True) or

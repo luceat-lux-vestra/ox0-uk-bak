@@ -520,6 +520,8 @@ class CollectorTest(unittest.TestCase):
                                        (1, "number", 1.0), (2, "number", 1.0),
                                        (1, "id", 999.0), (2, "id", 999.0),
                                        (1, "repo", 101.0), (2, "repo", 101.0),
+                                       (1, "user", None), (2, "user", None),
+                                       (1, "user", [1]), (2, "user", [1]),
                                        (None, "number", None)):
             api = CollectorFixture(self.p)
             original_get, original_search = api.get, api.search
@@ -629,6 +631,21 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual((eligible, events), (set(), []))
         self.assertEqual(coverage, {"101": {"eligible": False, "default_branch": "main"}})
         self.assertEqual(self.api.meta_count, 2)
+
+    def test_focus_accepts_equivalent_github_identity_casing(self):
+        original_get, original_search = self.api.get, self.api.search
+        def get(path, **query):
+            value = original_get(path, **query)
+            if path.endswith("/pulls/7"):
+                value["user"]["login"] = value["user"]["login"].upper()
+            return value
+        def search(query):
+            return [dict(item, repository_url=fc.API + "/repos/" +
+                         item["repository_url"].split("/repos/", 1)[1].upper())
+                    for item in original_search(query)]
+        with patch.object(self.api, "get", side_effect=get), patch.object(self.api, "search", side_effect=search):
+            _, events, _ = fc.collect(self.api, self.p, NOW)
+            self.assertTrue(events)
 
     def test_wrong_pr_author_rejected(self):
         self.api.wrong_pr = True

@@ -148,8 +148,9 @@ def revalidate_prior(p, api, client, state, now, *, started=None, publication_de
         item = gh.get_object(api, "/repos/" + row["repo"] + "/" + route + "/" + str(row["number"]))
         title = publics.english_title(item.get("title"), p["advanced"]["impact"]["max_title_chars"])
         if (type(item.get("number")) is not int or item["number"] != row["number"] or
-                item.get("html_url", "").casefold() != row["url"].casefold() or
-                (item.get("user") or {}).get("login") != p["owner"] or
+                not isinstance(item.get("html_url"), str) or
+                item["html_url"].casefold() != row["url"].casefold() or
+                gh.author_login(item) != p["owner"].casefold() or
                 title != row["title"] or core.utc(item["created_at"]) != core.utc(row["created"])):
             return False
         if row["kind"] == "upstream_fix":
@@ -235,6 +236,8 @@ def recover_after_collection_failure(p, api, client, now, target, state, exc, *,
 def require_separate_state(target, state_path):
     """Reject overlapping or non-replaceable state destinations before output."""
     try:
+        if state_path.name in {"", ".", ".."}:
+            raise cp.PreviewCommitError("invalid state destination")
         output = target.resolve()
         state_entry = state_path.parent.resolve() / state_path.name
         # The state leaf is replaced, not followed, but may not alias output.
