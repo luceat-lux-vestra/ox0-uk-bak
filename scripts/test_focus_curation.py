@@ -463,7 +463,11 @@ class CollectorTest(unittest.TestCase):
                     self.assertIn("merged", {event.kind for event in fc.collect(api, self.p, NOW)[1]})
 
     def test_base_ref_must_be_confirmed_before_branch_filter(self):
-        for ref in (None, "", 1, "other", "main"):
+        invalid = (None, "", 1, " ", "feature bad", "foo..bar", "foo//bar", ".hidden",
+                   "foo/.hidden", "foo.lock/bar", "foo/bar.lock", "foo.", "foo/", "/foo",
+                   "-foo", "HEAD", "foo@{bar", "foo~bar", "foo^bar", "foo:bar", "foo?bar",
+                   "foo*bar", "foo[bar", "foo\\bar", "foo\x7fbar", "foo\tbar")
+        for ref in (*invalid, "other", "feature/valid", "feature/한글", "@", "main"):
             api = CollectorFixture(self.p)
             original = api.get
             def get(path, **query):
@@ -472,13 +476,47 @@ class CollectorTest(unittest.TestCase):
                     value["base"]["ref"] = ref
                 return value
             with self.subTest(ref=ref), patch.object(api, "get", side_effect=get):
-                if ref in (None, "", 1):
+                if ref in invalid:
                     with self.assertRaisesRegex(core.CollectionError, "invalid PR base ref"):
                         fc.collect(api, self.p, NOW)
                 else:
                     kinds = {event.kind for event in fc.collect(api, self.p, NOW)[1]}
                     self.assertEqual("merged" in kinds, ref == "main")
                 self.assertEqual("/repos/example/alpha/pulls/7/files" in api.calls, ref == "main")
+
+    def test_pr_identity_types_checked_on_both_detail_reads(self):
+        for read, field, malformed in ((1, "number", True), (2, "number", True),
+                                       (1, "number", 1.0), (2, "number", 1.0),
+                                       (1, "id", 999.0), (2, "id", 999.0),
+                                       (1, "repo", 101.0), (2, "repo", 101.0),
+                                       (None, "number", None)):
+            api = CollectorFixture(self.p)
+            original_get, original_search = api.get, api.search
+            reads = []
+            def search(query):
+                return [dict(item, number=1) for item in original_search(query)]
+            def get(path, **query):
+                if not path.endswith("/pulls/1"):
+                    return original_get(path, **query)
+                value = original_get(path.removesuffix("/1") + "/7", **query)
+                value["number"] = 1
+                reads.append(path)
+                if len(reads) == read:
+                    if field == "repo":
+                        value["base"]["repo"]["id"] = malformed
+                    else:
+                        value[field] = malformed
+                return value
+            with self.subTest(read=read, field=field, malformed=malformed), \
+                 patch.object(api, "get", side_effect=get), patch.object(api, "search", side_effect=search):
+                if read is None:
+                    events = fc.collect(api, self.p, NOW)[1]
+                    self.assertEqual([event.number for event in events if event.kind == "merged"], [1])
+                else:
+                    with self.assertRaisesRegex(core.CollectionError, "PR identity mismatch"):
+                        fc.collect(api, self.p, NOW)
+                self.assertEqual(len(reads), 2 if read is None else read)
+                self.assertEqual("/repos/example/alpha/pulls/1/files" in api.calls, read != 1)
 
     def test_release_observation_shared_by_real_focus_and_featured_collectors(self):
         row = self.p["projects"][0]

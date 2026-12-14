@@ -46,15 +46,33 @@ def classify(title, paths, policy, role):
     return None
 
 
+def branch_name_valid(value):
+    """Validate a literal Git branch name without revision shorthand expansion."""
+    return (isinstance(value, str) and bool(value) and value != "HEAD" and
+            not value.startswith("-") and not value.endswith(".") and
+            ".." not in value and "@{" not in value and
+            not any(ord(c) <= 32 or ord(c) == 127 or c in "~^:?*[\\\\" for c in value) and
+            all(part and not part.startswith(".") and not part.endswith(".lock")
+                for part in value.split("/")))
+
+
 def metadata(api, policy, row):
     # Same narrowly scoped public-read credential as the activity collector.
     # Explicit visibility and immutable identity, not anonymous transport, gate access.
     data = repo_meta(api, policy["owner"] + "/" + row["name"], row["id"])
     branch = data.get("default_branch")
-    need(isinstance(branch, str) and branch, "missing default branch")
+    need(branch_name_valid(branch), "missing or invalid default branch")
     return (not data["archived"] and not data["fork"], branch)
 
 
+
+
+def pr_identity(pr):
+    base = pr.get("base")
+    repo = base.get("repo") if isinstance(base, dict) else None
+    identity = (pr.get("id"), pr.get("number"), repo.get("id") if isinstance(repo, dict) else None)
+    need(all(positive(value) for value in identity), "PR identity mismatch")
+    return identity
 
 
 def pr_revision(pr):
@@ -65,10 +83,9 @@ def pr_revision(pr):
         ref = pr.get(side)
         need(isinstance(ref, dict) and isinstance(ref.get("sha"), str) and
              re.fullmatch(r"[0-9a-f]{40}", ref["sha"]) is not None and
-             isinstance(ref.get("ref"), str) and ref["ref"], "invalid PR revision")
+             branch_name_valid(ref.get("ref")), "invalid PR revision")
         revisions.append((ref["sha"], ref["ref"]))
-    return (tuple(revisions), pr.get("id"), pr.get("number"),
-            pr.get("base", {}).get("repo", {}).get("id"),
+    return (tuple(revisions), pr_identity(pr),
             pr.get("user", {}).get("login"), pr.get("state"), pr.get("merged"),
             pr.get("draft"), pr.get("created_at"), pr.get("merged_at"),
             pr.get("title"), pr.get("changed_files"), pr.get("updated_at"))
@@ -107,9 +124,8 @@ def collect(api, policy, as_of, releases=None):
                 seen.add(number)
                 need("pull_request" in item, "search returned non-PR")
                 pr = get_object(api, root + "/pulls/" + str(number))
-                need(item.get("repository_url") == API + root and positive(pr.get("id")) and
-                     pr.get("number") == number and
-                     pr.get("base", {}).get("repo", {}).get("id") == identity and
+                need(item.get("repository_url") == API + root and
+                     pr_identity(pr)[1:] == (number, identity) and
                      pr.get("user", {}).get("login") == owner, "PR identity mismatch")
                 stamp = pr.get("merged_at") if mode == "merged" else pr.get("created_at")
                 need(bool(stamp) and ((mode == "merged" and pr.get("state") == "closed" and
@@ -123,7 +139,7 @@ def collect(api, policy, as_of, releases=None):
                 if not start <= at <= as_of:
                     continue
                 base_ref = pr["base"].get("ref")
-                need(isinstance(base_ref, str) and base_ref, "invalid PR base ref")
+                need(branch_name_valid(base_ref), "invalid PR base ref")
                 if base_ref != base:
                     continue
                 if mode == "open" and pr.get("draft") is not False:
