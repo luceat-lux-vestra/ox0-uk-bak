@@ -86,7 +86,15 @@ def compatible_prescan_encoding(data):
                     value = assignment.end()
                     while value < hi and declaration[value] <= 32:
                         value += 1
-                    if value == hi or declaration[value] not in (34, 39):
+                    if value == hi:
+                        # The closing href quote is also visible to the raw
+                        # encoding sniffer. Exempt an empty URL value only
+                        # when the quote ends an attribute normally.
+                        if not re.compile(rb"""(?:[ \t\r\n\f]*\?$|[ \t\r\n\f]+[A-Za-z_:][A-Za-z0-9_.:-]*[ \t\r\n\f]*=[ \t\r\n\f]*["'])""").match(
+                                declaration, hi + 1):
+                            return False
+                        continue
+                    if declaration[value] not in (34, 39):
                         continue
             match = re.compile(rb"""encoding[ \t\r\n\f]*=[ \t\r\n\f]*(?:"([^"]*)"|'([^']*)')""").match(
                 declaration, assignment.start())

@@ -324,6 +324,22 @@ class PublicationTest(unittest.TestCase):
                 self.assertEqual(result is not None, accepted)
                 self.assertEqual(reason, None if accepted else "invalid_article_representation")
 
+    def test_xml_stylesheet_empty_encoding_href_boundary(self):
+        for declaration, accepted in (
+                ('<?xml-stylesheet href="theme.css?output_encoding="?>', True),
+                ('<?xml-stylesheet href="theme.css?output_encoding=" type="text/css"?>', True),
+                ("<?xml-stylesheet href='theme.css?encoding=' type='text/css'?>", True),
+                ('<?xml-stylesheet href="theme.css?encoding= " ?>', True),
+                ('<?xml-stylesheet href="theme.css?output_encoding="windows-1252"?>', False),
+                ('<?xml-stylesheet href="theme.css?output_encoding=" windows-1252"?>', False),
+                ("<?xml-stylesheet href='theme.css?encoding='windows-1252'?>", False),
+                ('<?xml-stylesheet href="theme.css?encoding= "windows-1252"?>', False)):
+            with self.subTest(declaration=declaration):
+                result, reason = publications.verify_publication(
+                    Client(declaration + self.html()), self.row, self.source, self.cfg, NOW)
+                self.assertEqual(result is not None, accepted)
+                self.assertEqual(reason, None if accepted else "invalid_article_representation")
+
     def test_xml_stylesheet_quoted_incompatible_encoding_still_rejected(self):
         for declaration in ('<?xml-stylesheet encoding="windows-1252" href="theme.css"?>',
                             '<?xml-stylesheet href="theme.css?encoding=" encoding="windows-1252"?>',
