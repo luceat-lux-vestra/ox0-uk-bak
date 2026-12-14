@@ -73,6 +73,10 @@ def compatible_prescan_encoding(data):
                                      declaration)
             href_ranges = [attribute.span(2 if attribute.group(2) is not None else 3)
                            for attribute in attributes if attribute.group(1) == b"href"]
+        # Record separator endpoints once; XML character references for
+        # ampersand and question mark are valid within stylesheet href values.
+        separators = {match.end() for match in re.finditer(
+            rb"&(?:amp|#0*38|#x0*26|#0*63|#x0*3[fF]);|[?&]", declaration)}
         ranges = iter(href_ranges)
         active = next(ranges, None)
         for assignment in re.finditer(rb"encoding[\x00-\x20]*=", declaration):
@@ -81,7 +85,7 @@ def compatible_prescan_encoding(data):
             if active is not None:
                 lo, hi = active
                 if (lo < assignment.start() and assignment.end() <= hi and
-                        declaration[assignment.start()-1:assignment.start()] in (b"?", b"&")):
+                        assignment.start() in separators):
                     value = assignment.end()
                     while value < hi and declaration[value] <= 32:
                         value += 1

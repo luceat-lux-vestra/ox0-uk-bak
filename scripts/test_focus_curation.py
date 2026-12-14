@@ -551,15 +551,18 @@ class CollectorTest(unittest.TestCase):
 
     def test_release_tag_must_identify_literal_ref(self):
         original = self.api.pages
-        for tag in ("..", ".", "v1..v2", "release//v1", "v1", "release/v1"):
+        for tag in ("..", ".", "v1..v2", "release//v1", "foo.lock", "a b", "x@{y",
+                    "v1", "release/v1", "HEAD", "-v1", "@"):
             def pages(path, **query):
                 rows = original(path, **query)
                 if path.endswith("/releases"):
                     rows[0]["tag_name"] = tag
                 return rows
             with self.subTest(tag=tag), patch.object(self.api, "pages", side_effect=pages):
-                if tag in ("v1", "release/v1"):
-                    self.assertTrue(any(e.kind == "release" for e in fc.collect(self.api, self.p, NOW)[1]))
+                if tag in ("v1", "release/v1", "HEAD", "-v1", "@"):
+                    release, = [e for e in fc.collect(self.api, self.p, NOW)[1] if e.kind == "release"]
+                    self.assertEqual(release.url, "https://github.com/example/alpha/releases/tag/" +
+                                     fc.quote(tag, safe=""))
                 else:
                     with self.assertRaisesRegex(core.CollectionError, "invalid release tag"):
                         fc.collect(self.api, self.p, NOW)

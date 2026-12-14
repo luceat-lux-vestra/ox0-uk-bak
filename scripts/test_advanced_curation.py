@@ -290,7 +290,10 @@ class PublicationTest(unittest.TestCase):
                     self.assertEqual(reason, None if accepted else "invalid_article_representation")
 
     def test_stylesheet_filename_is_not_encoding_declaration(self):
-        for filename in ("encoding.css", "theme.css", "theme.css?encoding=light", "theme.css?encoding="):
+        for filename in ("encoding.css", "theme.css", "theme.css?encoding=light", "theme.css?encoding=",
+                         "theme.css?v=1&amp;encoding=light", "theme.css?v=1&#38;encoding=light",
+                         "theme.css?v=1&#x26;encoding=", "theme.css&#63;encoding=light",
+                         "theme.css&#x3F;encoding=light"):
             html = '<?xml-stylesheet type="text/css" href="' + filename + '"?>' + self.html()
             with self.subTest(filename=filename):
                 result, reason = publications.verify_publication(
@@ -318,6 +321,7 @@ class PublicationTest(unittest.TestCase):
     def test_xml_stylesheet_quoted_incompatible_encoding_still_rejected(self):
         for declaration in ('<?xml-stylesheet encoding="windows-1252" href="theme.css"?>',
                             '<?xml-stylesheet href="theme.css?encoding=" encoding="windows-1252"?>',
+                            '<?xml-stylesheet href="theme.css?v=1&amp;encoding=light" encoding="windows-1252"?>',
                             '<?xml version="1.0" encoding=windows-1252?>'):
             with self.subTest(declaration=declaration):
                 result, reason = publications.verify_publication(

@@ -46,14 +46,18 @@ def classify(title, paths, policy, role):
     return None
 
 
-def branch_name_valid(value):
-    """Validate a literal Git branch name without revision shorthand expansion."""
-    return (isinstance(value, str) and bool(value) and value != "HEAD" and
-            not value.startswith("-") and not value.endswith(".") and
+def ref_suffix_valid(value):
+    """Validate the suffix of a literal refs/heads/ or refs/tags/ ref."""
+    return (isinstance(value, str) and bool(value) and not value.endswith(".") and
             ".." not in value and "@{" not in value and
             not any(ord(c) <= 32 or ord(c) == 127 or c in "~^:?*[\\\\" for c in value) and
             all(part and not part.startswith(".") and not part.endswith(".lock")
                 for part in value.split("/")))
+
+
+def branch_name_valid(value):
+    """Preserve branch-specific restrictions without revision expansion."""
+    return ref_suffix_valid(value) and value != "HEAD" and not value.startswith("-")
 
 
 def metadata(api, policy, row):
@@ -174,7 +178,7 @@ def collect(api, policy, as_of, releases=None):
                 at = release.published
                 if start <= at <= as_of:
                     tag = release.tag
-                    need(branch_name_valid(tag), "missing or invalid release tag")
+                    need(ref_suffix_valid(tag), "missing or invalid release tag")
                     events.append(Activity(identity, row["family"], "release", release.identity, "release",
                                            at.isoformat(), "https://github.com/" + repo +
                                            "/releases/tag/" + quote(tag, safe="")))
