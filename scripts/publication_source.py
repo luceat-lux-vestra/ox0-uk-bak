@@ -588,10 +588,18 @@ def parse_sitemap(data, host, cfg):
     root = parse_public_xml(data, cfg["max_feed_bytes"])
     ns = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
     core.need(root.tag == ns + "urlset", "unexpected sitemap structure")
+    def extension(element):
+        return element.tag.startswith("{") and not element.tag.startswith(ns)
+
+    core.need(all(child.tag == ns + "url" or extension(child) for child in root),
+              "invalid sitemap root child")
     items = list(root.findall(ns + "url"))
     core.need(len(items) <= cfg["max_sitemap_urls"], "sitemap URL cap")
     urls = set()
+    allowed = {ns + name for name in ("loc", "lastmod", "changefreq", "priority")}
     for item in items:
+        core.need(all(child.tag in allowed or extension(child) for child in item),
+                  "invalid sitemap entry child")
         locs = item.findall(ns + "loc")
         core.need(len(locs) == 1 and not len(locs[0]) and locs[0].text is not None,
                   "invalid sitemap entry")

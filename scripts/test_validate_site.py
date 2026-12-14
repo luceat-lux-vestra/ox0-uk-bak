@@ -186,6 +186,17 @@ class SiteValidationTest(unittest.TestCase):
         path.write_text(original, encoding="utf-8")
         site.validate()
 
+    def test_sitemap_rejects_unexpected_url_content(self):
+        path = self.root / "sitemap.xml"
+        original = path.read_text(encoding="utf-8")
+        for extra in ("<extra/>", "<lastmod>2026-12-10</lastmod>", "unexpected text"):
+            with self.subTest(extra=extra):
+                path.write_text(original.replace("</url>", extra + "</url>"), encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, "sitemap mismatch"):
+                    site.validate()
+        path.write_text(original, encoding="utf-8")
+        site.validate()
+
     def test_stage_only_public_files(self):
         (self.root / "README.md").write_text("not public", encoding="utf-8")
         stage = self.root / "output"

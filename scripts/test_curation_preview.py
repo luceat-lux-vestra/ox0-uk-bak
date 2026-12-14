@@ -31,7 +31,7 @@ def snapshot_test_policy():
         )
     ]
     p["focus"].update(slots=2, lookback_days=30, recent_days=14)
-    p["advanced"]["portfolio"]["slots"] = 2
+    p["advanced"]["portfolio"].update(slots=2, max_name_chars=240, max_description_chars=240)
     p["advanced"]["publications"].update(max_items=3, sources=publication_sources(),
                                          max_title_chars=240, max_feed_bytes=4096,
                                          max_page_bytes=4096, max_items_per_feed=10,

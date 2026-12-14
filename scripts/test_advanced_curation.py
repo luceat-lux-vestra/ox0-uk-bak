@@ -1051,7 +1051,17 @@ else:
         entry = '<url><loc>' + self.url + '</loc></url>'
         data = (start + entry + '</urlset>').encode()
         self.assertEqual(publications.parse_sitemap(data, "ek.ox0.uk", self.cfg), {self.url})
+        extended = data.replace(b"</url>", b"<lastmod>2026-12-10</lastmod>"
+                                b'<image:image xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">'
+                                b"<image:loc>https://example.org/image.jpg</image:loc></image:image></url>")
+        self.assertEqual(publications.parse_sitemap(extended, "ek.ox0.uk", self.cfg), {self.url})
+        self.assertEqual(publications.parse_sitemap((start + "</urlset>").encode(),
+                                                    "ek.ox0.uk", self.cfg), set())
         for invalid in ((start + entry + entry + '</urlset>').encode(),
+                        (start + "<loc>" + self.url + "</loc></urlset>").encode(),
+                        data.replace(b"</urlset>", b"<loc>https://ek.ox0.uk/other</loc></urlset>"),
+                        data.replace(b"</url>", b"<url/><extra/></url>"),
+                        data.replace(b"</urlset>", b'<url xmlns=""/></urlset>'),
                         data.replace(b"ek.ox0.uk", b"evil.example"),
                         data.replace(b"</loc>", b"<extra/>tail</loc>"),
                         b'<!DOCTYPE urlset>' + data):

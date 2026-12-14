@@ -152,7 +152,10 @@ def validate(root=None):
     entries = sitemap.findall("s:url", ns)
     require(len(entries) == 1 and len(sitemap) == 1, "sitemap mismatch")
     locs = entries[0].findall("s:loc", ns)
-    require(len(locs) == 1 and not len(locs[0]) and locs[0].text == CANONICAL,
+    require(len(entries[0]) == 1 and len(locs) == 1 and not len(locs[0]) and
+            locs[0].text == CANONICAL and not entries[0].attrib and not locs[0].attrib and
+            not (entries[0].text or "").strip() and not (locs[0].tail or "").strip() and
+            not (sitemap.text or "").strip() and not (entries[0].tail or "").strip(),
             "sitemap mismatch")
     robots = (root / "robots.txt").read_text(encoding="utf-8").splitlines()
     require([line for line in robots if line.startswith("Sitemap:")] ==
