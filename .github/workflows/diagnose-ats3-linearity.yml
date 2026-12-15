@@ -1,0 +1,108 @@
+name: ATS3 separate linear checker diagnostic
+on:
+  push:
+    branches: [diagnostics/ats3-capability]
+    paths: [.github/workflows/diagnose-ats3-linearity.yml]
+permissions:
+  contents: read
+jobs:
+  linearity:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/ATS-Xanadu
+          ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/XATSHOME
+          ref: 0dd32fde0ec1ae11ba48cdc4663bac3b6e00ff4d
+          path: distribution
+          persist-credentials: false
+      - name: Build official XSYNCPY tool with pinned compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          dist="$GITHUB_WORKSPACE/distribution"
+          cd "$XATSHOME"
+          node --version
+          git rev-parse HEAD
+          git ls-files 'xassets/JS/*/bin/*' | grep -E '(jsemit00|tcheck00)' || true
+          # Prefer the compiler assets selected by upstream's own Makefiles.
+          emitter="$XATSHOME/xassets/JS/xats2js/bin/xats2js_jsemit00_ats2_opt1.js"
+          checker="$XATSHOME/xassets/JS/xatsopt/bin/xatsopt_tcheck00_ats2_opt1.js"
+          if [ ! -s "$emitter" ]; then
+            emitter="$dist/xassets/JS/xats2js/bin/xats2js_jsemit00_ats3_opt1.js"
+          fi
+          if [ ! -s "$checker" ]; then
+            checker="$dist/xassets/JS/xatsopt/bin/xatsopt_tcheck00_ats3_opt1.js"
+          fi
+          test -s "$emitter"
+          test -s "$checker"
+          sha256sum "$emitter" "$checker"
+          # Sequential upstream build: generated symbol prefixes depend on make order.
+          mkdir -p srcgen2/BUILD/JS srcgen2/lib srcgen2/xsyncpy/srcgen1/BUILD/JS srcgen2/xsyncpy/srcgen1/lib
+          make -j1 -C srcgen2 -f Makefile_xjsemit lib2xatsopt XATS2JS_JSEMIT00="$emitter" XATSOPT_TCHECK00="$checker" > "$RUNNER_TEMP/xatsopt.log" 2>&1 || { tail -c 16000 "$RUNNER_TEMP/xatsopt.log"; exit 1; }
+          make -j1 -C srcgen2/xsyncpy/srcgen1 -f Makefile_xjsemit lib2xsyncpy XATS2JS_JSEMIT00="$emitter" XATSOPT_TCHECK00="$checker" > "$RUNNER_TEMP/xsyncpy.log" 2>&1 || { tail -c 16000 "$RUNNER_TEMP/xsyncpy.log"; exit 1; }
+          make -j1 -C srcgen2/xsyncpy/srcgen1/UTIL -f Makefile_xjsemit xsyncpy_output01 XATS2JS_JSEMIT00="$emitter" XATSOPT_TCHECK00="$checker" > "$RUNNER_TEMP/xsyncpy-util.log" 2>&1 || { tail -c 16000 "$RUNNER_TEMP/xsyncpy-util.log"; exit 1; }
+          for f in "$RUNNER_TEMP/xatsopt.log" "$RUNNER_TEMP/xsyncpy.log" "$RUNNER_TEMP/xsyncpy-util.log"; do
+            if grep -Eq 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$f"; then
+              grep -E 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$f" | cut -c1-500 | sed -n '1,15p'
+              exit 1
+            fi
+          done
+          tool=srcgen2/xsyncpy/srcgen1/UTIL/xsyncpy_output01_ats3.js
+          test -s "$tool"
+          node --check "$tool"
+          sha256sum "$tool"
+      - name: Test upstream positive and negative linear controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          tool="$XATSHOME/srcgen2/xsyncpy/srcgen1/UTIL/xsyncpy_output01_ats3.js"
+          cd "$RUNNER_TEMP"
+          # Match the exact upstream test06 comment pairs instead of speculative syntax.
+          cat > generic_ok.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun<a:t0> discard(x: a): void = ()
+          fun<a:t0> duplicate(x: a): (a,a) = (x,x)
+          fun<a:vt> identity(x: a): a = x
+          ATS
+          cat > generic_leak.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun<a:vt> discard(x: a): void = ()
+          ATS
+          cat > generic_double.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun<a:vt> duplicate(x: a): (a,a) = (x,x)
+          ATS
+          cat > list_ok.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun consume(xs: ~list_vt(sint)): void = list_vt_free<sint>(xs)
+          ATS
+          sed 's/= list_vt_free<sint>(xs)/= let val () = list_vt_free<sint>(xs) in list_vt_free<sint>(xs) end/' list_ok.dats > list_double.dats
+          sed 's/= list_vt_free<sint>(xs)/= ()/' list_ok.dats > list_leak.dats
+          for f in "$XATSHOME/srcgen2/xsyncpy/srcgen1/TEST/test06_xsyncpy.dats" generic_ok.dats generic_leak.dats generic_double.dats list_ok.dats list_double.dats list_leak.dats; do
+            n=$(basename "$f" .dats)
+            echo "=== XSYNCPY $n ==="
+            set +e
+            timeout 90s node --stack-size=8802 "$tool" "$f" > "$n.out" 2> "$n.err"
+            rc=$?
+            set -e
+            echo "EXIT[$n]=$rc"
+            echo "LINEAR_CHECK_REACHED[$n]=$(grep -c 'FPELTCK_D3PARSED1:' "$n.err" || true)"
+            echo "FRONTEND_ERRORS[$n]=$(grep -Ec 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$n.err" || true)"
+            echo "LINEAR_ERRORS[$n]=$(grep -c 'FPELTCK-ERROR:' "$n.err" || true)"
+            grep -E 'FPELTCK-ERROR:|PREAD00-ERROR|F[23]PERR0-ERROR|Error:|Exception' "$n.err" | cut -c1-1200 | sed -n '1,15p' || true
+            if [ "$rc" -ne 0 ]; then tail -c 1800 "$n.err"; fi
+          done
+          echo 'Interpret per control; tool exit 0 is not evidence of linear soundness.'
