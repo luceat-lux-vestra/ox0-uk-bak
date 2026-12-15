@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   features:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v7.0.1
@@ -72,12 +72,13 @@ jobs:
             | optn_cons(a) => (case+ y of | optn_nil() => false | optn_cons(b) => a = b)
           fun f(x: sint): optn(sint) = if x > 0 then pure<sint>(x+1) else optn_nil_()
           fun g(x: sint): optn(sint) = if x > 2 then pure<sint>(x*2) else optn_nil_()
+          fun both(x: bool, y: bool): bool = if x then y else false
           fun check(m: optn(sint), x: sint): bool =
-            same(bind<sint><sint>(pure<sint>(x),f),f(x)) &&
-            same(bind<sint><sint>(m,lam(a: sint) => pure<sint>(a)),m) &&
+            both(same(bind<sint><sint>(pure<sint>(x),f),f(x)),
+            both(same(bind<sint><sint>(m,lam(a: sint) => pure<sint>(a)),m),
             same(bind<sint><sint>(bind<sint><sint>(m,f),g),
-                 bind<sint><sint>(m,lam(a: sint) => bind<sint><sint>(f(a),g)))
-          val ok = check(optn_nil_(),0) && check(pure<sint>(1),1) && check(pure<sint>(3),3)
+                 bind<sint><sint>(m,lam(a: sint) => bind<sint><sint>(f(a),g)))))
+          val ok = both(check(optn_nil_(),0),both(check(pure<sint>(1),1),check(pure<sint>(3),3)))
           val () = if ok then printsln("OPTION_LAWS=PASS") else printsln("OPTION_LAWS=FAIL")
           val () = console_log(the_print_store_flush((*void*)))
           ATS
@@ -111,4 +112,9 @@ jobs:
           probe exception 'DIRECT_EXCEPTION=42'
           probe effect_ok 'PURE_ANNOTATION=42'
           probe effect_bad 'PURE_ANNOTATION=42'
+          if [ -f effect_bad.out ] && grep -Fxq SIDE_EFFECT effect_bad.out; then
+            echo EFFECT_ENFORCEMENT=FAIL_SIDE_EFFECT_EXECUTED
+          else
+            echo EFFECT_ENFORCEMENT=INSPECT_DIAGNOSTICS
+          fi
           echo 'Option laws are finite runtime checks, not formal proof; effect syntax exploratory, inspect paired outcomes.'
