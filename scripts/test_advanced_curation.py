@@ -1080,6 +1080,41 @@ else:
         self.assertIsNone(reason)
         self.assertEqual(result["date_source"], "feed_order_only")
 
+    def test_after_head_metadata_retains_original_owner(self):
+        for owner, evidence in (
+                ("itemscope", f'<meta itemprop="datePublished" content="{PAST}">'),
+                ('about="/related"', f'<meta property="article:published_time" content="{PAST}">')):
+            head = f'<html lang="en"><head {owner}><link rel="canonical" href="{self.url}"></head>'
+            for gap in ("", " \n<!-- comment -->", "<template><div>Inert</div></template>"):
+                with self.subTest(owner=owner, gap=gap):
+                    result, reason = publications.verify_publication(
+                        Client(head + gap + evidence + "</html>"), self.row, self.source, self.cfg, NOW)
+                    self.assertIsNone(reason)
+                    self.assertEqual(result["date_source"], "feed_order_only")
+            for body in ("<body>", "<main>", "Article text"):
+                result, reason = publications.verify_publication(
+                    Client(head + body + evidence + "</html>"), self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(reason)
+                self.assertEqual(result["date_source"], "page_publication_metadata")
+
+    def test_generic_end_tag_cannot_cross_special_element(self):
+        prefix = self.html(date=None).replace("</html>", "<body>")
+        for owner, evidence in (
+                ("itemscope", f'<time itemprop="datePublished" datetime="{PAST}"></time>'),
+                ('about="/related"', f'<meta property="article:published_time" content="{PAST}">')):
+            for opening, closing in (("<div>", "</div>"), ("<section>", "</section>")):
+                for suffix in ("</span>", "</span>" + closing):
+                    result, reason = publications.verify_publication(
+                        Client(prefix + f"<span {owner}>" + opening + suffix + evidence + "</body></html>"),
+                        self.row, self.source, self.cfg, NOW)
+                    self.assertIsNone(result)
+                    self.assertEqual(reason, "ambiguous_page_metadata")
+                result, reason = publications.verify_publication(
+                    Client(prefix + f"<span {owner}>" + opening + closing + "</span>" + evidence + "</body></html>"),
+                    self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(reason)
+                self.assertEqual(result["date_source"], "page_publication_metadata")
+
     def test_head_closes_on_body_text_but_not_head_content(self):
         head = f'<html lang="en"><head itemscope><link rel="canonical" href="{self.url}">'
         date = f'<meta itemprop="datePublished" content="{PAST}">'
@@ -2131,7 +2166,9 @@ class ImpactTest(unittest.TestCase):
                       title="Fix product behavior", created_at="2025-01-01T00:00:00Z",
                       merged=True, merged_at=PAST)
         for changes, count, error in (
-                ({"state": "open"}, 0, None),
+                ({"state": "open"}, None, "contradictory external merge evidence"),
+                ({"state": "open", "merged": False, "merged_at": None}, 0, None),
+                ({"state": "open", "merged": False}, None, "contradictory external merge evidence"),
                 ({"state": None}, None, "invalid external detail state"),
                 ({"state": "unknown"}, None, "invalid external detail state"),
                 ({"user": {"login": "FIXTURE-AUTHOR"}}, 1, None),

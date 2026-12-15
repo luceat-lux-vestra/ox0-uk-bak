@@ -284,6 +284,16 @@ class PageMeta(HTMLParser):
         "a b big code em font i nobr s small strike strong tt u".split())
     PARAGRAPH_BARRIERS = frozenset(
         "button table template html td th caption applet marquee object".split())
+    # Special elements stop the generic HTML end-tag algorithm.
+    SPECIAL = frozenset(
+        "address applet area article aside base basefont bgsound blockquote body br button "
+        "caption center col colgroup dd details dir div dl dt embed fieldset figcaption figure "
+        "footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html iframe img "
+        "input li link listing main marquee menu meta nav noembed noframes noscript object ol "
+        "p param plaintext pre script search section select source style summary table tbody "
+        "td template textarea tfoot th thead title tr track ul wbr xmp".split())
+    HEAD_TOKENS = frozenset(
+        "html head base basefont bgsound link meta title noscript noframes style script template".split())
 
     def __init__(self, *, utf8_bom=False, scripting=True, article_url=None):
         super().__init__(convert_charrefs=True)
@@ -321,6 +331,9 @@ class PageMeta(HTMLParser):
         # browser's active formatting list even without ownership attributes.
         # Bound the remembered names by RECONSTRUCTABLE, not page depth.
         self.detached_formatting = set()
+        # After-head meta tokens may still belong to the original head.
+        self.after_head_item = False
+        self.after_head_subject = False
         # Unlike reconstructed formatting, an otherwise uncomplicated
         # paragraph/table transition has a known possible owner.
         self.uncertain_table_items = set()
@@ -377,7 +390,8 @@ class PageMeta(HTMLParser):
             return
         if data.strip(" \t\r\n\f"):
             self.initial_mode_open = False
-            if not self.cdata_elem and not self.foreign_contexts:
+            if not self.cdata_elem and not self.foreign_contexts and not self.template_depth:
+                self.after_head_item = self.after_head_subject = False
                 self.close_implied({"head"}, {"template", "noscript", "html"})
         if self.time_text is not None:
             raw = self.raw_data_fragment()
@@ -502,6 +516,15 @@ class PageMeta(HTMLParser):
             if (self.template_depth and tag != "template" and
                     index < self.html_positions["template"][-1]):
                 return
+            if not self.template_depth:
+                if tag == "head":
+                    self.after_head_item = index in self.scope_positions
+                    self.after_head_subject = index in self.subject_positions
+                elif tag not in self.SPECIAL and tag not in self.RECONSTRUCTABLE:
+                    # An ignored generic close can invalidate later ownership.
+                    if any(self.html_positions[name][-1] > index
+                           for name in self.SPECIAL if name in self.html_positions):
+                        self.ambiguous = True
             # Each tracked element is removed at most once, including
             # mismatched closes that implicitly discard intervening tags.
             self.pop_html_ancestors(index, explicit=True)
@@ -553,9 +576,8 @@ class PageMeta(HTMLParser):
         # A body-content start token implicitly ends head, even when both
         # head end and body start tags are omitted. Preserve actual head
         # tokens, inert template content and noscript boundaries.
-        if not self.foreign_contexts and tag not in {
-                "html", "head", "base", "basefont", "bgsound", "link", "meta",
-                "title", "noscript", "noframes", "style", "script", "template"}:
+        if not self.foreign_contexts and not self.template_depth and tag not in self.HEAD_TOKENS:
+            self.after_head_item = self.after_head_subject = False
             self.close_implied({"head"}, {"template", "noscript", "html"})
         if tag in {"svg", "math"}:
             self.push_foreign_context(tag)
@@ -685,8 +707,10 @@ class PageMeta(HTMLParser):
             if tag == "link" and "canonical" in re.split(r"[ \t\r\n\f]+", (selected.get("rel") or "").lower()):
                 fields.add("href")
             properties = re.split(r"[ \t\r\n\f]+", selected.get("itemprop") or "")
-            document_date = not self.scope_positions and "itemscope" not in selected
-            rdfa_document = not self.subject_positions and not self.has_unverified_subject(tag, attrs)
+            document_date = (not self.scope_positions and "itemscope" not in selected
+                             and not (tag == "meta" and self.after_head_item))
+            rdfa_document = (not self.subject_positions and not self.has_unverified_subject(tag, attrs)
+                             and not (tag == "meta" and self.after_head_subject))
             deferred_fields = set()
             if tag == "meta":
                 if rdfa_document and (selected.get("property") in {"og:url", "article:published_time"} or
@@ -718,7 +742,8 @@ class PageMeta(HTMLParser):
             self.langs.append(data.get("lang") or "")
         if tag == "link" and "canonical" in re.split(r"[ \t\r\n\f]+", (data.get("rel") or "").lower()):
             self.canonicals.append(data.get("href"))
-        rdfa_document = not self.subject_positions and not self.has_unverified_subject(tag, attrs)
+        rdfa_document = (not self.subject_positions and not self.has_unverified_subject(tag, attrs)
+                         and not (tag == "meta" and self.after_head_subject))
         if tag == "meta" and rdfa_document and data.get("property") == "og:url":
             self.og_urls.append(data.get("content"))
         properties = re.split(r"[ \t\r\n\f]+", data.get("itemprop") or "")
@@ -753,7 +778,8 @@ class PageMeta(HTMLParser):
         # Without a verified mapping from a Microdata item to the candidate
         # URL, its dates are not document-level publication evidence.
         # Fall back to the origin's existing date authority instead.
-        document_date = not self.scope_positions and "itemscope" not in data
+        document_date = (not self.scope_positions and "itemscope" not in data
+                         and not (tag == "meta" and self.after_head_item))
         # itemref can attach a distant subtree (including a forward reference)
         # to another item. Without a browser-grade ownership graph, do not use
         # Microdata dates from such a document. Open Graph is independent.

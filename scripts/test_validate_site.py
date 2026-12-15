@@ -27,6 +27,20 @@ class SiteValidationTest(unittest.TestCase):
     def test_valid_site(self):
         site.validate()
 
+    def test_template_fragment_ids_are_not_active_targets(self):
+        original = self.html.read_text(encoding="utf-8")
+        for fragment in ('<template><span id="projects">Projects</span></template>',
+                         '<template><template id="projects"></template></template>'):
+            with self.subTest(fragment=fragment):
+                self.html.write_text(original.replace('id="projects"', 'id="other-projects"'),
+                                     encoding="utf-8")
+                self.insert_html(fragment)
+                with self.assertRaisesRegex(SystemExit, "broken fragment link"):
+                    site.validate()
+        self.html.write_text(original, encoding="utf-8")
+        self.insert_html('<template><span id="projects">Projects</span></template>')
+        site.validate()
+
     def test_duplicate_attributes(self):
         content = self.html.read_text(encoding="utf-8")
         self.html.write_text(content.replace('id="projects"', 'id="wrong" ID="projects"'),

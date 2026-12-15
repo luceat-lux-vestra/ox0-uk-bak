@@ -282,6 +282,7 @@ class PolicyTest(unittest.TestCase):
             previous = Path(tmp) / "previous.json"
             argv = ["focus_curation.py", "--previous", str(previous), "--as-of", "2026-12-10T09:00:00Z"]
             p = fixture_policy()
+            p["collection"]["max_response_bytes"] = 4096
             for field in ("unavailable", "partial_latest"):
                 for value in (["latest"], None, []):
                     previous.write_text(json.dumps({"schema": 1, "as_of": "2026-12-10T08:00:00Z",
@@ -538,9 +539,9 @@ class CollectorTest(unittest.TestCase):
     def test_base_ref_must_be_confirmed_before_branch_filter(self):
         invalid = (None, "", 1, " ", "feature bad", "foo..bar", "foo//bar", ".hidden",
                    "foo/.hidden", "foo.lock/bar", "foo/bar.lock", "foo.", "foo/", "/foo",
-                   "-foo", "HEAD", "foo@{bar", "foo~bar", "foo^bar", "foo:bar", "foo?bar",
+                   "foo@{bar", "foo~bar", "foo^bar", "foo:bar", "foo?bar",
                    "foo*bar", "foo[bar", "foo\\bar", "foo\x7fbar", "foo\tbar")
-        for ref in (*invalid, "other", "feature/valid", "feature/한글", "@", "main"):
+        for ref in (*invalid, "-foo", "HEAD", "other", "feature/valid", "feature/한글", "@", "main"):
             api = CollectorFixture(self.p)
             original = api.get
             def get(path, **query):
@@ -556,6 +557,20 @@ class CollectorTest(unittest.TestCase):
                     kinds = {event.kind for event in fc.collect(api, self.p, NOW)[1]}
                     self.assertEqual("merged" in kinds, ref == "main")
                 self.assertEqual("/repos/example/alpha/pulls/7/files" in api.calls, ref == "main")
+
+    def test_literal_api_branch_names_are_not_cli_shorthand(self):
+        for name in ("HEAD", "-dev"):
+            with self.subTest(name=name):
+                self.assertTrue(fc.branch_name_valid(name))
+                api = CollectorFixture(self.p)
+                original = api.get
+                def get(path, **query):
+                    value = original(path, **query)
+                    if path.endswith("/pulls/7"):
+                        value["head"]["ref"] = name
+                    return value
+                with patch.object(api, "get", side_effect=get):
+                    self.assertIn("merged", {event.kind for event in fc.collect(api, self.p, NOW)[1]})
 
     def test_pr_identity_types_checked_on_both_detail_reads(self):
         for read, field, malformed in ((1, "number", True), (2, "number", True),

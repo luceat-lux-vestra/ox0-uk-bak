@@ -406,6 +406,16 @@ class SnapshotTest(unittest.TestCase):
         with self.assertRaisesRegex(core.CollectionError, "template marker accessible heading"):
             cp.render(self.p, self.s, NOW, template)
 
+    def test_curation_heading_cannot_be_inside_disclosure(self):
+        original = '<h2 id="focus-title"><span class="bar" aria-hidden="true"></span>Current Focus</h2>'
+        self.assertIn(original, self.template)
+        for wrapper in ("<details><summary>More</summary>{}</details>",
+                        "<details open><summary>More</summary>{}</details>",
+                        "<dialog>{}</dialog>"):
+            with self.subTest(wrapper=wrapper), self.assertRaisesRegex(
+                    core.CollectionError, "template marker accessible heading"):
+                cp.render(self.p, self.s, NOW, self.template.replace(original, wrapper.format(original)))
+
     def test_template_heading_requires_visible_text(self):
         for replacement in ("", "   ", '<span aria-hidden="true">Decoration</span>',
                             "<span hidden>Hidden</span>", "<script>not text</script>",

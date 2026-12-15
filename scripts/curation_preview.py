@@ -512,7 +512,7 @@ class TemplateMarkers(HTMLParser):
                                 if name == "section"), None)
                 core.need(section is not None and heading not in self.heading_sections and
                           not self.foreign_content() and
-                          all(name not in {"template", "noscript", "textarea", "svg", "math"}
+                          all(name not in {"template", "noscript", "textarea", "svg", "math", "details", "dialog"}
                               and not ({"hidden", "inert", "popover", "style"} & owner.keys())
                               and (owner.get("aria-hidden") or "").strip().lower() != "true"
                               for name, owner in self.stack + [(tag, dict(attrs))]),

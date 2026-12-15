@@ -123,8 +123,12 @@ class Site(HTMLParser):
                 f"inline event handler on {tag}")
         if "id" in attrs:
             ident = attrs["id"]
-            require(ident and ident not in self.ids, f"duplicate or empty id: {ident}")
-            self.ids.add(ident)
+            require(ident, "duplicate or empty id")
+            # A template element itself is active, its contents are not.
+            active_id = len(self.datalist_scopes) == (2 if tag == "template" else 1)
+            if active_id:
+                require(ident not in self.ids, f"duplicate or empty id: {ident}")
+                self.ids.add(ident)
         if tag == "html":
             require(attrs.get("lang"), "missing document language")
         if tag == "h1":

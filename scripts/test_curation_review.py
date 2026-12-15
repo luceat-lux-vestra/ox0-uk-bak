@@ -555,7 +555,8 @@ class TransportTest(unittest.TestCase):
 
     def test_impact_regex_compilation_errors_are_policy_errors(self):
         p = ac.load()
-        signal = next(iter(p["advanced"]["impact"]["signals"].values()))
+        signal = {"pattern": "a{5}", "points": 1}
+        p["advanced"]["impact"]["signals"] = {"fixture": signal}
         for pattern in ("a{4294967295}", "[", 123, "a{5}"):
             signal["pattern"] = pattern
             with self.subTest(pattern=pattern), patch.object(core, "policy_load", return_value=p):
@@ -1034,6 +1035,32 @@ class SourcePolicyTest(unittest.TestCase):
                 with self.subTest(size=invalid), self.assertRaises(core.CollectionError):
                     api.size = invalid
                     portfolio.collect_featured(api, p, NOW)
+
+    def test_featured_evidence_failure_rechecks_visibility(self):
+        p = ac.load()
+        p["projects"] = [{"id": 101, "name": "fixture", "featured": True,
+                          "marketplace_xml_id": "fixture.plugin", "marketplace_id": 1}]
+        initial = {"id": 101, "fork": False, "archived": False}
+        for source in ("readme", "release", "marketplace"):
+            for revoked in (False, True):
+                failure = core.CollectionError("evidence failed")
+                with self.subTest(source=source, revoked=revoked), \
+                     patch.object(repositories, "repo_meta", side_effect=[
+                         initial, core.VisibilityError("revoked") if revoked else initial]) as meta, \
+                     patch.object(portfolio.gh, "get_object",
+                                  side_effect=failure if source == "readme" else None,
+                                  return_value={"size": 1}), \
+                     patch.object(repositories.ReleaseEvidence, "get",
+                                  side_effect=failure if source == "release" else None,
+                                  return_value=[]), \
+                     patch.object(portfolio, "collect_marketplace", side_effect=failure):
+                    with self.assertRaises(core.CollectionError) as raised:
+                        portfolio.collect_featured(None, p, NOW)
+                    self.assertEqual(meta.call_count, 2)
+                    if revoked:
+                        self.assertIsInstance(raised.exception, core.VisibilityError)
+                    else:
+                        self.assertIs(raised.exception, failure)
 
     def test_selected_featured_rechecked_after_other_candidates(self):
         p = ac.load()

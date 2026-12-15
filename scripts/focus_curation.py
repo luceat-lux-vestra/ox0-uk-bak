@@ -56,8 +56,8 @@ def ref_suffix_valid(value):
 
 
 def branch_name_valid(value):
-    """Preserve branch-specific restrictions without revision expansion."""
-    return ref_suffix_valid(value) and value != "HEAD" and not value.startswith("-")
+    """Validate a literal API branch field, not a Git CLI branch shorthand."""
+    return ref_suffix_valid(value)
 
 
 def metadata(api, policy, row):

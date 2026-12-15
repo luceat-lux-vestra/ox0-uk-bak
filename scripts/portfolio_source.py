@@ -23,23 +23,29 @@ def collect_featured(api, p, now, focus=(), marketplace_client=None, releases=No
         # README presence is an explicit documentation signal, not a quality assessment.
         # GitHub readme 404 is not distinguishable from a transport/permission failure
         # in the shared transport; do not convert it into a zero-quality metric.
-        readme = gh.get_object(api, "/repos/" + repo + "/readme")
-        size = readme.get("size")
-        core.need(type(size) is int and size >= 0, "documentation evidence unavailable")
-        if size == 0:
+        def recheck():
             final = repositories.repo_meta(api, repo, row["id"])
             if final["fork"] != meta["fork"] or final["archived"] != meta["archived"]:
                 raise core.VisibilityError("portfolio eligibility changed")
+            return final
+
+        try:
+            readme = gh.get_object(api, "/repos/" + repo + "/readme")
+            size = readme.get("size")
+            core.need(type(size) is int and size >= 0, "documentation evidence unavailable")
+            if size:
+                stable = [release.published for release in releases.get(row["id"], repo)
+                          if release.published <= now]
+                marketplace, downloads = (None, None)
+                if row.get("marketplace_xml_id"):
+                    marketplace, downloads = collect_marketplace(
+                        marketplace_client, p, row["marketplace_xml_id"], row["marketplace_id"], now)
+        except core.CollectionError:
+            recheck()
+            raise
+        final = recheck()
+        if not size:
             continue
-        stable = [release.published for release in releases.get(row["id"], repo)
-                  if release.published <= now]
-        marketplace, downloads = (None, None)
-        if row.get("marketplace_xml_id"):
-            marketplace, downloads = collect_marketplace(
-                marketplace_client, p, row["marketplace_xml_id"], row["marketplace_id"], now)
-        final = repositories.repo_meta(api, repo, row["id"])
-        if final["fork"] != meta["fork"] or final["archived"] != meta["archived"]:
-            raise core.VisibilityError("portfolio eligibility changed")
         stars = final.get("stargazers_count")
         if type(stars) is not int or stars < 0:
             stars = None
