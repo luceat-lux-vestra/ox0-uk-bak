@@ -21,6 +21,7 @@ STAMP = NOW.isoformat()
 def snapshot_test_policy():
     """Real policy schema with synthetic projects, independent of catalogue eligibility."""
     p = deepcopy(ac.load())
+    p["owner"] = "fixture-owner"
     p["projects"] = [
         {"id": identity, "family": identity, "role": "product", "name": name,
          "display_name": label, "description": "Synthetic test product.",
@@ -392,6 +393,29 @@ class SnapshotTest(unittest.TestCase):
                                                                   marker + "<!-- CURATION:LATEST -->")):
             with self.subTest(template=template[:80]), self.assertRaisesRegex(core.CollectionError, "template marker"):
                 cp.render(self.p, self.s, NOW, template)
+
+    def test_template_slot_requires_heading_in_its_own_section(self):
+        for heading, _ in cp.TemplateMarkers.SLOTS.values():
+            for replacement in ('id="wrong-' + heading + '"', 'id="' + heading + '" hidden'):
+                with self.subTest(heading=heading, replacement=replacement):
+                    template = self.template.replace('id="' + heading + '"', replacement)
+                    with self.assertRaisesRegex(core.CollectionError, "template marker accessible heading"):
+                        cp.render(self.p, self.s, NOW, template)
+        template = self.template.replace('id="focus-title"', 'id="wrong-focus"').replace(
+            'id="explore-title"', 'id="focus-title"')
+        with self.assertRaisesRegex(core.CollectionError, "template marker accessible heading"):
+            cp.render(self.p, self.s, NOW, template)
+
+    def test_datalist_display_values_in_rendered_template(self):
+        marker = "<!-- CURATION:FOCUS -->"
+        for fragment in ('<input list="topics"><datalist id="topics"><option value="&#x4E2D;"></option></datalist>',
+                         '<input list="topics"><datalist id="topics"><option value="Caf&#233;"></option></datalist>'):
+            template = self.template.replace(marker, fragment + marker)
+            if "&#x4E2D;" in fragment:
+                with self.assertRaisesRegex(SystemExit, "invalid public attribute characters"):
+                    cp.render(self.p, self.s, NOW, template)
+            else:
+                self.assertIn(fragment, cp.render(self.p, self.s, NOW, template))
 
     def test_template_marker_replacement_is_bound_to_exact_comment(self):
         for section in cp.SECTIONS:

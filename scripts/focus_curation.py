@@ -207,6 +207,8 @@ def main():
         previous = (decode_json(read_bounded_file(args.previous, limit, "previous selection"),
                                 "previous selection") if args.previous else None)
         if isinstance(previous, dict) and "selection" in previous:
+            need(all(previous.get(key, []) == [] for key in ("unavailable", "partial_latest")),
+                 "degraded prior snapshot")
             need(type(previous.get("schema")) is int and previous["schema"] == p["schema"],
                  "prior snapshot schema mismatch")
             observed = utc(previous.get("as_of"))

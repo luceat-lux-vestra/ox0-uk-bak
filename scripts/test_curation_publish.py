@@ -27,7 +27,7 @@ class PublicationTest(unittest.TestCase):
         self.s = fixture(self.p)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.target = self.root / "output"
         self.state = self.root / "state" / "state.json"
 
@@ -361,10 +361,12 @@ class PublicationTest(unittest.TestCase):
         with patch.object(Path, "exists", exists), \
              patch.object(cp, "collect", return_value=(self.s, {})) as collect, \
              patch.object(pub, "recover_after_collection_failure") as recover, \
+             patch.object(pub, "live_matches") as live, \
              self.assertRaisesRegex(cp.PreviewCommitError, "local destination check failed"):
             pub.refresh(self.p, None, None, NOW, self.target, self.state)
         collect.assert_called_once()
         recover.assert_not_called()
+        live.assert_not_called()
         self.assertFalse(self.target.exists())
         self.assertFalse(self.state.exists())
 
@@ -438,12 +440,21 @@ class PublicationTest(unittest.TestCase):
 
     def test_oversize_state_fails_before_output_commit_and_can_retry(self):
         original = self.p["publication"]["max_state_bytes"]
-        self.p["publication"]["max_state_bytes"] = 1
+        files = {name: "0" * 64 for name in vs.PUBLIC}
+        cap = max(len(cp.snapshot_bytes(self.s)),
+                  len(pub.observation_bytes(cp.empty_snapshot(self.p, NOW), files)))
+        self.assertLess(cap, len(pub.observation_bytes(self.s, files)))
+        self.p["publication"]["max_state_bytes"] = cap
         self.s = fixture(self.p)
-        with patch.object(pub, "safe_shell") as shell, self.assertRaisesRegex(
-                cp.PreviewCommitError, "state size exceeded"):
-            self.fresh(False)
+        pub.require_observation_capacity(self.p, NOW)
+        with patch.object(cp, "collect", return_value=(self.s, {})) as collect, \
+             patch.object(pub, "safe_shell") as shell, \
+             patch.object(pub, "live_matches") as live, self.assertRaisesRegex(
+                 cp.PreviewCommitError, "state size exceeded"):
+            pub.refresh(self.p, None, None, NOW, self.target, self.state)
+        collect.assert_called_once()
         shell.assert_not_called()
+        live.assert_not_called()
         self.assertFalse(self.target.exists())
         self.assertFalse(self.state.exists())
         self.assertEqual(list(self.root.glob(".curation-*")), [])

@@ -1301,11 +1301,55 @@ else:
         self.assertIsNone(reason)
         self.assertEqual(result["date_source"], "feed_order_only")
 
+    def test_template_end_cannot_remove_outer_owner(self):
+        prefix = self.html(date=None).replace("</html>", "<body>")
+        date = f'<time itemprop="datePublished" datetime="{PAST}"></time>'
+        for template in ("<template></div></template>",
+                         "<template><template></div></template></template>",
+                         "<template><div></div></div></template>"):
+            with self.subTest(template=template):
+                result, reason = publications.verify_publication(
+                    Client(prefix + '<div itemscope>' + template + date + "</div></body></html>"),
+                    self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(reason)
+                self.assertEqual(result["date_source"], "feed_order_only")
+        result, reason = publications.verify_publication(
+            Client(prefix + '<div itemscope><template></div></template></div>' + date + "</body></html>"),
+            self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(reason)
+        self.assertEqual(result["date_source"], "page_publication_metadata")
+
+    def test_table_foster_parenting_cannot_hide_scoped_date(self):
+        prefix = self.html().replace("</html>", "<body>")
+        date = '<time itemprop="datePublished" datetime="2026-12-08T10:00:00Z"></time>'
+        for fragment in ('<table itemscope>' + date + "</table>",
+                         '<table><tbody itemscope>' + date + "</tbody></table>",
+                         '<table><tr itemscope>' + date + "</tr></table>",
+                         '<table about="/related"><meta property="article:published_time" '
+                         'content="2026-12-08T10:00:00Z"></table>'):
+            with self.subTest(fragment=fragment):
+                result, reason = publications.verify_publication(
+                    Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(result)
+                self.assertEqual(reason, "ambiguous_page_metadata")
+        for fragment in ('<table itemscope><tr><td>' + date + "</td></tr></table>",
+                         '<table itemscope><caption>' + date + "</caption></table>"):
+            result, reason = publications.verify_publication(
+                Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+            self.assertIsNone(reason)
+            self.assertEqual(result["date_source"], "page_publication_metadata")
+
     def test_implied_closure_uses_index_not_ancestor_scan(self):
         parser = publications.PageMeta()
         parser.feed("<div>" * 10000)
         class NoIndex(list):
             def __getitem__(self, index):
+                raise AssertionError("ancestor scan")
+
+            def __iter__(self):
+                raise AssertionError("ancestor scan")
+
+            def __reversed__(self):
                 raise AssertionError("ancestor scan")
         parser.html_ancestors = NoIndex(parser.html_ancestors)
         parser.close_implied({"p"}, {"html"})
@@ -1821,6 +1865,21 @@ class ImpactTest(unittest.TestCase):
             with self.subTest(body=body):
                 result = contributions.verified_fix(FixAPI(), "upstream/product", dict(self.issue, body=body), NOW, self.cfg)
                 self.assertEqual(result["fix_url"], "https://github.com/upstream/product/pull/30")
+
+    def test_closure_urls_allow_only_repository_case_difference(self):
+        api = FixAPI(repo="Upstream/PRODUCT")
+        data = api.issue_closure("upstream/product", 12)
+        data["issue"]["url"] = "https://github.com/UPSTREAM/Product/issues/12"
+        with patch.object(api, "issue_closure", return_value=data):
+            result = contributions.verified_fix(api, "upstream/product", self.issue, NOW, self.cfg)
+        self.assertEqual(result["fix_url"], "https://github.com/upstream/product/pull/30")
+        for url in ("https://github.com/other/product/issues/12",
+                    "https://github.com/upstream/product/ISSUES/12",
+                    "https://github.com/upstream/product/issues/13", None):
+            with self.subTest(url=url), patch.object(api, "issue_closure", return_value=data):
+                data["issue"]["url"] = url
+                with self.assertRaisesRegex(core.CollectionError, "closure issue identity mismatch"):
+                    contributions.verified_fix(api, "upstream/product", self.issue, NOW, self.cfg)
 
     def test_unconfirmed_closing_text_never_proves_fix(self):
         for body in ("Fixes #12", "Fixes #123", "Fixes other/project#12",

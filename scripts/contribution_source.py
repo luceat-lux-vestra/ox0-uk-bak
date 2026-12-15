@@ -18,6 +18,12 @@ def closure_repository(data, repo):
         raise core.VisibilityError("closure repository identity or visibility not confirmed")
 
 
+def closure_url_matches(value, repo, suffix):
+    prefix = "https://github.com/"
+    return (isinstance(value, str) and value.startswith(prefix) and value.endswith(suffix)
+            and value[len(prefix):-len(suffix)].casefold() == repo.casefold())
+
+
 def verified_fix(api, repo, issue, now, cfg):
     if issue.get("state") != "closed" or issue.get("state_reason") != "completed":
         return None
@@ -31,7 +37,8 @@ def verified_fix(api, repo, issue, now, cfg):
     closure_repository(data, repo)
     current = data.get("issue")
     core.need(isinstance(current, dict) and type(current.get("number")) is int and
-            current["number"] == number and current.get("url") == base + "/issues/" + str(number) and
+            current["number"] == number and
+            closure_url_matches(current.get("url"), repo, "/issues/" + str(number)) and
             core.utc(current.get("createdAt")) == created, "closure issue identity mismatch")
     core.need(current.get("state") == "CLOSED" and current.get("stateReason") == "COMPLETED" and
             core.utc(current.get("closedAt")) == closed, "issue closure changed during collection")
@@ -65,7 +72,8 @@ def verified_fix(api, repo, issue, now, cfg):
         return None
     closure_repository(pr_repo, repo)
     pr_num = closer.get("number")
-    core.need(core.positive(pr_num) and closer.get("url") == base + "/pull/" + str(pr_num) and
+    core.need(core.positive(pr_num) and
+            closure_url_matches(closer.get("url"), repo, "/pull/" + str(pr_num)) and
             type(closer.get("merged")) is bool, "closure PR identity mismatch")
     if not closer["merged"]:
         core.need("mergedAt" in closer and closer["mergedAt"] is None,

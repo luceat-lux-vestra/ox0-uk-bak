@@ -48,6 +48,24 @@ class PagesWorkflowTest(unittest.TestCase):
                         env=env, capture_output=True, timeout=5, check=False)
                     self.assertEqual(result.returncode == 0, ref == "refs/heads/main", result.stderr)
 
+    def test_rerun_attempt_gates_are_unconditional_and_fail_closed(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        deploy, verify = workflow.split("\n  deploy:\n", 1)[1].split("\n  verify:\n", 1)
+        for job, guard, condition in (
+                (deploy, "Reject stale refresh and superseded main revision",
+                 "github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.refresh.outputs.deploy == 'true'"),
+                (verify, "Check publication gate",
+                 "always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'")):
+            header = job.split("    steps:\n", 1)[0]
+            self.assertEqual([line.strip() for line in header.splitlines() if line.startswith("    if:")],
+                             ["if: " + condition])
+            self.assertNotIn("continue-on-error:", header)
+            steps = job.split("    steps:\n", 1)[1]
+            self.assertTrue(steps.startswith("      - name: " + guard + "\n"))
+            step = steps.split("      - name: ", 2)[1]
+            self.assertFalse(any(line.startswith(("        if:", "        continue-on-error:"))
+                                 for line in step.splitlines()))
+
     def test_refresh_attempt_is_captured_and_wired_to_deploy(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         refresh, deploy = workflow.split("  deploy:\n", 1)

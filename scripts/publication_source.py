@@ -484,6 +484,9 @@ class PageMeta(HTMLParser):
             self.uncertain_subject_scope |= bool(self.subject_positions)
         if tag in self.html_positions:
             index = self.html_positions[tag][-1]
+            if (self.template_depth and tag != "template" and
+                    index < self.html_positions["template"][-1]):
+                return
             # Each tracked element is removed at most once, including
             # mismatched closes that implicitly discard intervening tags.
             self.pop_html_ancestors(index, explicit=True)
@@ -695,6 +698,17 @@ class PageMeta(HTMLParser):
         prop = data.get("property")
         uncertain_item = self.uncertain_microdata_scope or bool(self.uncertain_table_items)
         uncertain_subject = self.uncertain_subject_scope or bool(self.uncertain_table_subjects)
+        # Metadata in table insertion modes outside a cell or caption may
+        # be foster-parented before the table. A scoped suffix is therefore
+        # not reliable evidence for either presence or absence of a date.
+        table = self.html_positions.get("table", ())
+        if table:
+            boundary = max((self.html_positions[name][-1] for name in
+                            ("td", "th", "caption", "template")
+                            if name in self.html_positions), default=-1)
+            if table[-1] > boundary:
+                uncertain_item |= bool(self.scope_positions and self.scope_positions[-1] >= table[-1])
+                uncertain_subject |= bool(self.subject_positions and self.subject_positions[-1] >= table[-1])
         if tag == "meta" and (
                 (uncertain_subject and prop in {"og:url", "article:published_time", "datePublished"})
                 or (uncertain_item and prop == "datePublished")):

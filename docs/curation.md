@@ -119,7 +119,9 @@ For a direct paragraph/table transition with unknown mode, a matching
 paragraph end can discharge localized ownership uncertainty but cannot
 erase ambiguity of a candidate encountered earlier. More complex repairs
 remain conservative. Independent evidence remains usable when no affected
-candidate is encountered. An unmatched foreign end tag that can reach an
+candidate is encountered. Template end tags cannot remove an outer owner.
+Date and RDFa ownership affected by possible table foster-parenting outside
+cells and captions is rejected rather than guessed. An unmatched foreign end tag that can reach an
 active or detached HTML formatting element is an unsupported namespace
 transition, even when the foreign root later closes. Foreign-content
 breakout tokens and possible

@@ -478,6 +478,8 @@ class TemplateMarkers(HTMLParser):
         self.line_offsets.extend(match.end() for match in re.finditer("\n", template))
         self.stack = []
         self.positions = {}
+        self.heading_sections = {}
+        self.slot_sections = {}
 
     def foreign_content(self):
         # Support balanced SVG/MathML decorations outside the card slots.
@@ -501,6 +503,19 @@ class TemplateMarkers(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         self.require_no_foreign_breakout(tag, attrs)
+        if tag == "h2":
+            heading = dict(attrs).get("id")
+            if heading in {value[0] for value in self.SLOTS.values()}:
+                section = next((owner for name, owner in reversed(self.stack)
+                                if name == "section"), None)
+                core.need(section is not None and heading not in self.heading_sections and
+                          not self.foreign_content() and
+                          all(name not in {"template", "noscript", "textarea", "svg", "math"}
+                              and not ({"hidden", "inert", "popover", "style"} & owner.keys())
+                              and (owner.get("aria-hidden") or "").strip().lower() != "true"
+                              for name, owner in self.stack + [(tag, dict(attrs))]),
+                          "template marker accessible heading")
+                self.heading_sections[heading] = section
         if tag not in self.VOID or self.foreign_content():
             self.stack.append((tag, dict(attrs)))
 
@@ -537,6 +552,7 @@ class TemplateMarkers(HTMLParser):
                       (attrs.get("aria-hidden") or "").strip().lower() != "true"
                       for _, attrs in self.stack),
                   "template marker outside active section")
+        self.slot_sections[name] = self.stack[-2][1]
         self.positions[name] = (start, start + len(marker))
 
 
@@ -546,6 +562,9 @@ def validate_template_markers(template):
     parser.close()
     core.need(not parser.stack and set(parser.positions) == set(parser.SLOTS),
               "template marker mismatch")
+    core.need(all(parser.heading_sections.get(heading) is parser.slot_sections[name]
+                  for name, (heading, _) in parser.SLOTS.items()),
+              "template marker accessible heading")
     return parser.positions
 
 

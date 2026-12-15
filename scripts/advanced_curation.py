@@ -81,7 +81,11 @@ def load():
                     core.positive(c["max_entries"]) and 2 <= c["max_entries"] <= 1000,
                     "invalid public locale catalogue")
     for signal in a["impact"]["signals"].values():
-        re.compile(signal["pattern"], re.I)
+        core.need(isinstance(signal["pattern"], str), "invalid impact signal pattern")
+        try:
+            re.compile(signal["pattern"], re.I)
+        except (re.error, OverflowError, RecursionError):
+            raise core.CollectionError("invalid impact signal pattern") from None
         core.need(core.positive(signal["points"]), "invalid evidence weight")
     for row in p["projects"]:
         core.need(type(row["featured"]) is bool, "invalid featured eligibility")

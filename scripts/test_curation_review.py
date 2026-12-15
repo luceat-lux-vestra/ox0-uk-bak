@@ -551,6 +551,18 @@ class TransportTest(unittest.TestCase):
             transport.read_bounded(res, sys.maxsize)
         res.read.assert_not_called()
 
+    def test_impact_regex_compilation_errors_are_policy_errors(self):
+        p = ac.load()
+        signal = next(iter(p["advanced"]["impact"]["signals"].values()))
+        for pattern in ("a{4294967295}", "[", 123, "a{5}"):
+            signal["pattern"] = pattern
+            with self.subTest(pattern=pattern), patch.object(core, "policy_load", return_value=p):
+                if pattern == "a{5}":
+                    self.assertIs(ac.load(), p)
+                else:
+                    with self.assertRaisesRegex(core.CollectionError, "invalid impact signal pattern"):
+                        ac.load()
+
     def test_advanced_policy_rejects_invalid_budget_and_maturity_threshold(self):
         p = ac.load()
         cfg = p["advanced"]["publications"]
@@ -906,7 +918,9 @@ class TransportTest(unittest.TestCase):
         for payload in ({"message": secondary},
                         {"errors": [{"type": "RATE_LIMITED"}], "data": good["data"]}):
             error, stream = forbidden(json.dumps(payload).encode("utf-8"))
-            with self.subTest(payload=payload), patch.object(gh.time, "sleep") as sleep, \
+            def check_closed(seconds):
+                self.assertTrue(stream.closed)
+            with self.subTest(payload=payload), patch.object(gh.time, "sleep", side_effect=check_closed) as sleep, \
                  patch.object(api.opener, "open", side_effect=[
                      error, response(data=json.dumps(good).encode("utf-8"))]) as opened:
                 self.assertEqual(api.issue_closure("upstream/product", 12), result)

@@ -277,6 +277,23 @@ class PolicyTest(unittest.TestCase):
                     fc.main()
                 self.assertEqual(collect.call_count, int(expected == "collection reached"))
 
+    def test_previous_cli_rejects_degraded_wrapped_selection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = Path(tmp) / "previous.json"
+            argv = ["focus_curation.py", "--previous", str(previous), "--as-of", "2026-12-10T09:00:00Z"]
+            p = fixture_policy()
+            for field in ("unavailable", "partial_latest"):
+                for value in (["latest"], None, []):
+                    previous.write_text(json.dumps({"schema": 1, "as_of": "2026-12-10T08:00:00Z",
+                        "selection": {"selected": [], "date": "2026-12-10"}, field: value}), encoding="utf-8")
+                    expected = "collection reached" if value == [] else "degraded prior snapshot"
+                    with self.subTest(field=field, value=value), patch("sys.argv", argv), \
+                         patch.object(fc, "policy_load", return_value=p), \
+                         patch.object(fc, "collect", side_effect=core.CollectionError("collection reached")) as collect, \
+                         self.assertRaisesRegex(SystemExit, expected):
+                        fc.main()
+                    self.assertEqual(collect.call_count, int(value == []))
+
     def test_collection_byte_limit_validated_before_reading_previous(self):
         with tempfile.TemporaryDirectory() as tmp:
             policy = Path(tmp) / "policy.json"

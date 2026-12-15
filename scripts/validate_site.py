@@ -73,6 +73,17 @@ class Site(HTMLParser):
         self.h1 = 0
         self.main = 0
         self.text = []
+        self.datalist_depth = 0
+
+    def handle_endtag(self, tag):
+        if tag == "datalist" and self.datalist_depth:
+            self.datalist_depth -= 1
+
+    def handle_startendtag(self, tag, attrs):
+        # HTML does not honor self-closing syntax on datalist.
+        self.handle_starttag(tag, attrs)
+        if tag != "datalist":
+            self.handle_endtag(tag)
 
     def handle_data(self, data):
         check_public_text(data, "HTML text")
@@ -82,6 +93,8 @@ class Site(HTMLParser):
         require(len(attrs) == len({key for key, _ in attrs}),
                 f"duplicate attribute on {tag}")
         attrs = dict(attrs)
+        if tag == "datalist":
+            self.datalist_depth += 1
         # HTML input type keywords use ASCII case-insensitive matching.
         input_type = attrs.get("type") or "text"
         non_display_input = input_type.isascii() and input_type.lower() in NON_DISPLAY_INPUT_TYPES
@@ -92,7 +105,8 @@ class Site(HTMLParser):
                 # values share the public character contract, including ARIA.
                 require(public_characters_allowed(value), f"invalid public attribute characters: {key}")
                 display = key in DISPLAY_ATTRIBUTES or (key == "abbr" and tag == "th") or (key == "value" and tag == "input" and
-                    not non_display_input) or (
+                    not non_display_input) or (key == "value" and tag == "option" and
+                    self.datalist_depth > 0) or (
                     key == "content" and tag == "meta" and
                     ((attrs.get("name") or "").lower() in DISPLAY_META_NAMES or
                      (attrs.get("property") or "").lower() in SOCIAL_DISPLAY_METADATA))
