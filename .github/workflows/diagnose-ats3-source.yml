@@ -1,0 +1,120 @@
+name: ATS3 latest source capability
+on:
+  push:
+    branches: [diagnostics/ats3-capability]
+    paths: [.github/workflows/diagnose-ats3-source.yml]
+permissions:
+  contents: read
+jobs:
+  source-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact ATS3 source
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/ATS-Xanadu
+          ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          path: source
+          persist-credentials: false
+      - name: Checkout distributed compiler for control
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/XATSHOME
+          ref: 0dd32fde0ec1ae11ba48cdc4663bac3b6e00ff4d
+          path: distribution
+          persist-credentials: false
+      - name: Install build prerequisites and bundled ATS2
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential libgmp-dev libgc-dev
+          node --version
+          cd source
+          git rev-parse HEAD
+          bash travis-ci/install-ats2.sh
+      - name: Build current checker and JS emitter using upstream targets
+        run: |
+          set -euo pipefail
+          cd source
+          source travis-ci/common.sh
+          setup_ats2
+          export MAKEFLAGS= MFLAGS= GNUMAKEFLAGS= MAKEOVERRIDES=
+          make -j1 -f Makefile_overall srcgen1_xats2js srcgen2_lib1xatsopt srcgen2_xats2js_xatsopt_tcheck01 srcgen2_lib1xats2js srcgen2_xats2js_xats2js_jsemit01
+          test -s srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+          test -s srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          sha256sum srcgen2/UTIL/xatsopt_tcheck01_ats2.js srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+      - name: Compare distributed and fresh compiler on identical controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ats3-probes"
+          cd "$RUNNER_TEMP/ats3-probes"
+          cat > index_ok.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          val xs: list(sint, 2) = list_make_2val(20,22)
+          val () = printsln("INDEX_OK=", list_length(xs))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          sed 's/list(sint, 2)/list(sint, 3)/' index_ok.dats > index_bad.dats
+          cat > linear_ok.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          val xs = list_vt_make_2val(20,22)
+          val () = list_vt_free<sint>(xs)
+          val () = printsln("LINEAR_OK")
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          sed '/val () = list_vt_free<sint>(xs)/p' linear_ok.dats > linear_double.dats
+          sed '/val () = list_vt_free<sint>(xs)/d' linear_ok.dats > linear_leak.dats
+          cat > ml_bad.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          val x: sint = "invalid"
+          ATS
+          cat > proof_ok.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          dataprop SUM(int,int,int) = | {a,b:int} SUMintro(a,b,a+b) of ()
+          prfun certify{a,b:int}(): SUM(a,b,a+b) = SUMintro()
+          prval pf = certify{20,22}()
+          val () = printsln("PROOF_OK")
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          sed 's/SUM(a,b,a+b) = SUMintro()/SUM(a,b,a+b+1) = SUMintro()/' proof_ok.dats > proof_bad.dats
+          # Proof syntax is exploratory; reject invalid baseline before interpreting negative.
+          for mode in distribution source; do
+            export XATSHOME="$GITHUB_WORKSPACE/$mode"
+            if [ "$mode" = distribution ]; then
+              checker="$XATSHOME/xassets/JS/xatsopt/bin/xatsopt_tcheck01_ats3_opt1.js"
+              emitter="$XATSHOME/xassets/JS/xats2js/bin/xats2js_jsemit01_ats3_opt1.js"
+              runtime="$XATSHOME/xassets/JS/xats2js/runtime"
+            else
+              checker="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck01_ats2.js"
+              emitter="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js"
+              runtime="$XATSHOME/srcgen2/xats2js/srcgenx/xshared/runtime"
+            fi
+            for name in index_ok index_bad linear_ok linear_double linear_leak ml_bad proof_ok proof_bad; do
+              echo "=== $mode $name ==="
+              set +e
+              timeout 45s node --stack-size=8801 "$checker" "$name.dats" > "$mode-$name.check.out" 2> "$mode-$name.check.err"
+              check_rc=$?
+              timeout 45s node --stack-size=8801 "$emitter" "$name.dats" > "$mode-$name.emit.js" 2> "$mode-$name.emit.err"
+              emit_rc=$?
+              set -e
+              echo "CHECK_EXIT[$mode/$name]=$check_rc EMIT_EXIT=$emit_rc"
+              for phase in check emit; do
+                grep -E 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR|Error:|Exception' "$mode-$name.$phase.err" | cut -c1-600 | sed -n '1,12p' || true
+                echo "DIAGNOSTICS[$mode/$name/$phase]=$(grep -Ec 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$mode-$name.$phase.err" || true)"
+              done
+              if [ "$emit_rc" -eq 0 ] && ! grep -Eq 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$mode-$name.emit.err"; then
+                cat "$runtime/xats2js_js1emit.js" "$runtime/srcgen2_precats.js" "$runtime/srcgen2_prelude.js" "$mode-$name.emit.js" > "$mode-$name.run.js"
+                set +e
+                node --check "$mode-$name.run.js" && timeout 15s node "$mode-$name.run.js"
+                rc=$?
+                set -e
+                echo "RUNTIME_EXIT[$mode/$name]=$rc"
+              fi
+            done
+          done
+          echo 'Diagnostic only: inspect positive controls, error class and output before assigning PASS.'
