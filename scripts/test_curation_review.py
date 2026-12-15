@@ -850,11 +850,14 @@ class TransportTest(unittest.TestCase):
             self.assertIn("repository { nameWithOwner isPrivate visibility } mergeCommit { oid }", query)
             self.assertEqual(request.get_header("Content-type"), "application/json")
         for bad in ({"data": data["data"], "errors": [{"message": "partial"}]},
-                    {"data": None}, {"data": {"repository": None}},
-                    {"errors": [{"message": "denied"}]}):
+                    {"data": None}, {"errors": [{"message": "denied"}]}):
             with self.subTest(bad=bad), patch.object(api.opener, "open", return_value=response(
                     data=json.dumps(bad).encode("utf-8"))), self.assertRaises(core.CollectionError):
                 api.issue_closure("upstream/product", 12)
+        with patch.object(api.opener, "open", return_value=response(
+                data=json.dumps({"data": {"repository": None}}).encode("utf-8"))), \
+             self.assertRaises(core.VisibilityError):
+            api.issue_closure("upstream/product", 12)
         no_token = gh.GitHub(self.p)
         with patch.object(no_token.opener, "open") as opened, self.assertRaises(core.CollectionError):
             no_token.issue_closure("upstream/product", 12)

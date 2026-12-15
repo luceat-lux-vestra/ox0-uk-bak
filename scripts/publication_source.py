@@ -519,6 +519,10 @@ class PageMeta(HTMLParser):
             elif tag in {"svg", "math"} or tag in self.FOREIGN_INTEGRATION:
                 self.ambiguous = True
             return
+        # Body/root end tags change insertion mode rather than removing
+        # the active document owners. A later token can still belong to them.
+        if tag in {"body", "html"} and not self.template_depth:
+            return
         if tag in self.detached_formatting and not self.template_depth:
             # Repair can affect owners added after the original stack pop,
             # including blocks with no formatting attributes of their own.

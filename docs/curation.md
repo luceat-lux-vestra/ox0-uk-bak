@@ -485,7 +485,15 @@ Quartz articles have no display publication date. Verified upstream fixes
 link the original report and separate upstream PR, not an authored-PR claim.
 All dynamic text is escaped, links and selected data are validated against
 allowlisted sources and exact repository/thread identities. The existing
-static HTML parser contract is checked. The output contains exactly index.html,
+static HTML parser contract is checked. Authored SVG/MathML is limited to
+balanced static decorations: foreign links, namespace integration markup,
+HTML breakout tokens, noscript and plaintext are unsupported. Document IDs
+remain unique, while required navigation targets must be active HTML IDs.
+This is not a general browser-equivalent validator. The final live-byte
+comparison uses the existing refresh-relative publication deadline, preserving
+the post-origin reserve for local output and artifact upload; an unconfirmed
+comparison requests deployment of the validated artifact rather than assuming
+a no-op. The output contains exactly index.html,
 styles.css, robots.txt, sitemap.xml under public/; no runtime JS.
 At the historical preview stage, source-tree index.html, CSS and Pages workflow were unchanged; subsequent automation updates CSS and Pages as documented below.
 

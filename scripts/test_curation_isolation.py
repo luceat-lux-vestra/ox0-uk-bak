@@ -230,6 +230,7 @@ class IsolationTest(unittest.TestCase):
                     self.assertEqual(decision["mode"], "degraded")
                     self.assertFalse(decision["fresh"])
                     self.assertEqual(decision["deploy"], not matches)
+                    self.assertEqual(decision["files"], pub.manifest(root / str(matches) / "public"))
                     self.assertEqual(state.read_bytes(), data)
 
     def test_non_ascii_unavailable_origin_keeps_healthy_sections(self):
@@ -522,7 +523,7 @@ class IsolationTest(unittest.TestCase):
                 self.assertEqual(result["deploy"], not matches)
                 self.assertFalse(result["fresh"])
                 self.assertEqual(state.read_bytes(), data)
-                self.assertEqual(set(result["files"]), {"index.html", "styles.css", "robots.txt", "sitemap.xml"})
+                self.assertEqual(result["files"], pub.manifest(root / str(matches) / "public"))
 
 
 if __name__ == "__main__":

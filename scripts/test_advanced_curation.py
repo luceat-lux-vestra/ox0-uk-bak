@@ -1121,6 +1121,21 @@ else:
             self.assertIsNone(reason)
             self.assertEqual(result["date_source"], "page_publication_metadata")
 
+    def test_body_and_root_end_tags_preserve_metadata_owners(self):
+        for owner, evidence in (
+                ("itemscope", f'<meta itemprop="datePublished" content="{PAST}">'),
+                ('about="/related"', f'<meta property="article:published_time" content="{PAST}">')):
+            for root in ("html", "body"):
+                prefix = (f'<html lang="en" {owner if root == "html" else ""}>'
+                          f'<head><link rel="canonical" href="{self.url}"></head>'
+                          f'<body {owner if root == "body" else ""}>')
+                for transition in ("", "</body>", "</body></html>", "</html>"):
+                    with self.subTest(owner=owner, root=root, transition=transition):
+                        result, reason = publications.verify_publication(
+                            Client(prefix + transition + evidence), self.row, self.source, self.cfg, NOW)
+                        self.assertIsNone(reason)
+                        self.assertEqual(result["date_source"], "feed_order_only")
+
     def test_generic_end_tag_cannot_cross_special_element(self):
         prefix = self.html(date=None).replace("</html>", "<body>")
         for owner, evidence in (

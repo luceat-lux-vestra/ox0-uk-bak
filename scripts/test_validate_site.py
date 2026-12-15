@@ -85,7 +85,7 @@ class SiteValidationTest(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 self.html.write_text(original, encoding="utf-8")
                 self.insert_html(fragment)
-                with self.assertRaisesRegex(SystemExit, "unsupported foreign template"):
+                with self.assertRaisesRegex(SystemExit, "unsupported foreign (template|decoration)"):
                     site.validate()
         self.html.write_text(original, encoding="utf-8")
         self.insert_html('<svg><g id="projects"/></svg>')
@@ -97,22 +97,43 @@ class SiteValidationTest(unittest.TestCase):
 
     def test_foreign_content_cannot_supply_html_contract(self):
         for root in ("svg", "math"):
-            with self.subTest(root=root):
-                parser = site.Site()
-                parser.feed(f'<{root}><link rel="canonical" href="{site.CANONICAL}"/>'
-                            '<link rel="stylesheet" href="./styles.css"/>'
-                            '<h1>Heading</h1><main id="decoration"></main>'
-                            '<a href="#projects">Projects</a>'
-                            f'</{root}>')
-                parser.close()
-                self.assertEqual(parser.canonicals, [])
-                self.assertEqual(parser.stylesheets, [])
-                self.assertEqual((parser.h1, parser.main), (0, 0))
-                self.assertEqual(parser.links, set())
-                self.assertIn("decoration", parser.document_ids)
-        parser = site.Site()
-        with self.assertRaisesRegex(SystemExit, "unsupported navigation"):
-            parser.feed('<svg><a href="javascript:alert(1)">Bad</a></svg>')
+            for element in (f'<link rel="canonical" href="{site.CANONICAL}"/>',
+                            '<link rel="stylesheet" href="./styles.css"/>',
+                            '<h1>Heading</h1>', '<main></main>',
+                            '<p>Breakout</p>', '<a href="#projects">Projects</a>',
+                            '<a href="#missing">Broken</a>', '<a href="javascript:alert(1)">Bad</a>',
+                            '<foreignObject><a href="#projects">Projects</a></foreignObject>',
+                            '<title><link rel="stylesheet" href="./styles.css"/></title>'):
+                with self.subTest(root=root, element=element), self.assertRaisesRegex(
+                        SystemExit, "unsupported foreign decoration"):
+                    parser = site.Site()
+                    parser.feed(f"<{root}>{element}</{root}>")
+                    parser.close()
+        for markup in ('<svg><g id="decoration"/></svg>',
+                       '<math><mi id="decoration">x</mi></math>'):
+            parser = site.Site()
+            parser.feed(markup)
+            parser.close()
+            self.assertIn("decoration", parser.document_ids)
+            self.assertNotIn("decoration", parser.ids)
+            self.assertEqual(parser.links, set())
+        original = self.html.read_text(encoding="utf-8")
+        self.html.write_text(original.replace('id="projects"', 'id="other-projects"'),
+                             encoding="utf-8")
+        self.insert_html('<svg><g id="projects"/></svg>')
+        with self.assertRaisesRegex(SystemExit, "broken fragment link"):
+            site.validate()
+
+    def test_noscript_cannot_supply_stylesheet(self):
+        original = self.html.read_text(encoding="utf-8")
+        stylesheet = '<link rel="stylesheet" href="./styles.css">'
+        self.assertIn(stylesheet, original)
+        self.html.write_text(original.replace(stylesheet, "<noscript>" + stylesheet + "</noscript>"),
+                             encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "runtime content: noscript"):
+            site.validate()
+        self.html.write_text(original, encoding="utf-8")
+        site.validate()
 
     def test_template_links_do_not_supply_live_navigation(self):
         original = self.html.read_text(encoding="utf-8")

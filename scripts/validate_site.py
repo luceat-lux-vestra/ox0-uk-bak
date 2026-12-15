@@ -70,6 +70,14 @@ class Site(HTMLParser):
     CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + (
         "title", "textarea", "xmp", "noembed", "noframes")
     RCDATA = frozenset({"title", "textarea"})
+    # Static decorations only. Exclude namespace integration, interactive
+    # foreign links, HTML breakout tokens and unsupported foreign markup.
+    FOREIGN_DECORATION = frozenset(
+        "svg math g path rect circle ellipse line polyline polygon title desc defs "
+        "lineargradient radialgradient stop clippath mask text tspan "
+        "mrow mi mn mo ms mtext mspace mfrac msqrt mroot msub msup msubsup "
+        "mover munder munderover mtable mtr mtd".split())
+    FOREIGN_TEXT = frozenset({"title", "desc", "mi", "mn", "mo", "ms", "mtext"})
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -84,6 +92,7 @@ class Site(HTMLParser):
         # Template contents use a separate suggestion-list context.
         self.datalist_scopes = [0]
         self.foreign_roots = []
+        self.foreign_elements = []
         self.text_context = None
 
     def set_cdata_mode(self, tag, *args, **kwargs):
@@ -97,6 +106,9 @@ class Site(HTMLParser):
         if self.foreign_roots:
             require(tag not in {"template", "datalist"},
                     "unsupported foreign template or datalist")
+            require(self.foreign_elements and tag == self.foreign_elements[-1],
+                    "unbalanced foreign decoration")
+            self.foreign_elements.pop()
             if tag in {"svg", "math"}:
                 require(tag == self.foreign_roots[-1], "unbalanced foreign root")
                 self.foreign_roots.pop()
@@ -135,6 +147,11 @@ class Site(HTMLParser):
         if self.foreign_roots:
             require(tag not in {"template", "datalist"},
                     "unsupported foreign template or datalist")
+            require(tag in self.FOREIGN_DECORATION and
+                    self.foreign_elements[-1] not in self.FOREIGN_TEXT,
+                    "unsupported foreign decoration")
+        if self.foreign_roots or tag in {"svg", "math"}:
+            self.foreign_elements.append(tag)
         if tag in {"svg", "math"}:
             self.foreign_roots.append(tag)
         if tag == "template":
@@ -158,13 +175,14 @@ class Site(HTMLParser):
                      (attrs.get("property") or "").lower() in SOCIAL_DISPLAY_METADATA))
                 if display:
                     require(public_display_allowed(value), f"invalid public attribute characters: {key}")
-        require(tag not in {"script", "iframe", "object", "embed"},
+        require(tag not in {"script", "iframe", "object", "embed", "noscript", "plaintext"},
                 f"runtime content: {tag}")
         require(not any(key.startswith("on") for key in attrs),
                 f"inline event handler on {tag}")
         # Navigation requires a displayed document target, not a template
         # element or one of its inert descendants. Still check all attributes.
         active = len(self.datalist_scopes) == 1
+        active_html = active and not self.foreign_roots
         if "id" in attrs:
             ident = attrs["id"]
             require(ident, "duplicate or empty id")
@@ -173,11 +191,10 @@ class Site(HTMLParser):
             if active or (tag == "template" and len(self.datalist_scopes) == 2):
                 require(ident not in self.document_ids, f"duplicate or empty id: {ident}")
                 self.document_ids.add(ident)
-            if active:
+            if active_html:
                 self.ids.add(ident)
         # Foreign elements share document ID uniqueness, but cannot
         # supply the authored HTML navigation and landmark contract.
-        active_html = active and not self.foreign_roots
         if active_html and tag == "html":
             require(attrs.get("lang"), "missing document language")
         if active_html and tag == "h1":

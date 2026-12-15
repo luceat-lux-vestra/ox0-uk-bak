@@ -122,69 +122,76 @@ def collect(api, policy, as_of, releases=None):
         base = states[identity][1]
         seen = set()
         counts = {"merged_search": 0, "open_search": 0, "releases": 0, "classified": 0}
-        for mode, query in (("merged", "is:merged merged:>=" + since),
-                            ("open", "is:open created:>=" + since)):
-            items = api.search("repo:" + repo + " is:pr is:public author:" + owner + " " + query)
-            counts[mode + "_search"] = len(items)
-            for item in items:
-                number = item.get("number")
-                need(positive(number) and number not in seen, "duplicate PR across queries")
-                seen.add(number)
-                need("pull_request" in item, "search returned non-PR")
-                pr = get_object(api, root + "/pulls/" + str(number))
-                need(repository_url_matches(item.get("repository_url"), repo) and
-                     pr_identity(pr)[1:] == (number, identity) and
-                     author_login(pr) == owner.casefold(), "PR identity mismatch")
-                stamp = pr.get("merged_at") if mode == "merged" else pr.get("created_at")
-                need(bool(stamp) and ((mode == "merged" and pr.get("state") == "closed" and
-                     pr.get("merged") is True) or
-                     (mode == "open" and pr.get("state") == "open" and
-                      pr.get("merged") is False and "merged_at" in pr and pr["merged_at"] is None)),
-                     "PR state changed during collection")
-                at = utc(stamp)
-                if mode == "merged":
-                    need(utc(pr.get("created_at")) <= at, "PR merge precedes creation")
-                if not start <= at <= as_of:
-                    continue
-                base_ref = pr["base"].get("ref")
-                need(branch_name_valid(base_ref), "invalid PR base ref")
-                if base_ref != base:
-                    continue
-                if mode == "open":
-                    need(type(pr.get("draft")) is bool, "unconfirmed PR draft state")
-                    if pr["draft"]:
+        try:
+            for mode, query in (("merged", "is:merged merged:>=" + since),
+                                ("open", "is:open created:>=" + since)):
+                items = api.search("repo:" + repo + " is:pr is:public author:" + owner + " " + query)
+                counts[mode + "_search"] = len(items)
+                for item in items:
+                    number = item.get("number")
+                    need(positive(number) and number not in seen, "duplicate PR across queries")
+                    seen.add(number)
+                    need("pull_request" in item, "search returned non-PR")
+                    pr = get_object(api, root + "/pulls/" + str(number))
+                    need(repository_url_matches(item.get("repository_url"), repo) and
+                         pr_identity(pr)[1:] == (number, identity) and
+                         author_login(pr) == owner.casefold(), "PR identity mismatch")
+                    stamp = pr.get("merged_at") if mode == "merged" else pr.get("created_at")
+                    need(bool(stamp) and ((mode == "merged" and pr.get("state") == "closed" and
+                         pr.get("merged") is True) or
+                         (mode == "open" and pr.get("state") == "open" and
+                          pr.get("merged") is False and "merged_at" in pr and pr["merged_at"] is None)),
+                         "PR state changed during collection")
+                    at = utc(stamp)
+                    if mode == "merged":
+                        need(utc(pr.get("created_at")) <= at, "PR merge precedes creation")
+                    if not start <= at <= as_of:
                         continue
-                title = pr.get("title")
-                need(isinstance(title, str), "missing PR title")
-                if re.search(policy["classification"]["noise_title"], title, re.IGNORECASE):
-                    continue
-                count = pr.get("changed_files")
-                need(type(count) is int and 0 <= count <= policy["collection"]["max_pr_files"],
-                     "PR file count outside supported bounds")
-                revision = pr_revision(pr)
-                files = api.pages(root + "/pulls/" + str(number) + "/files", expected=count)
-                final = get_object(api, root + "/pulls/" + str(number))
-                need(pr_revision(final) == revision, "PR revision changed during file collection")
-                paths = [file.get("filename") for file in files]
-                need(all(isinstance(path, str) and path for path in paths) and
-                     len(set(paths)) == len(paths), "invalid PR file list")
-                kind = classify(title, paths, policy, row["role"])
-                if kind:
-                    events.append(Activity(identity, row["family"], "pr", number,
-                                           kind if mode == "merged" else "open",
-                                           at.isoformat(), "https://github.com/" + repo +
-                                           "/pull/" + str(number)))
-                    counts["classified"] += 1
-        if row["role"] == "product":
-            for release in releases.get(identity, repo):
-                at = release.published
-                if start <= at <= as_of:
-                    tag = release.tag
-                    need(ref_suffix_valid(tag), "missing or invalid release tag")
-                    events.append(Activity(identity, row["family"], "release", release.identity, "release",
-                                           at.isoformat(), "https://github.com/" + repo +
-                                           "/releases/tag/" + quote(tag, safe="")))
-                    counts["releases"] += 1
+                    base_ref = pr["base"].get("ref")
+                    need(branch_name_valid(base_ref), "invalid PR base ref")
+                    if base_ref != base:
+                        continue
+                    if mode == "open":
+                        need(type(pr.get("draft")) is bool, "unconfirmed PR draft state")
+                        if pr["draft"]:
+                            continue
+                    title = pr.get("title")
+                    need(isinstance(title, str), "missing PR title")
+                    if re.search(policy["classification"]["noise_title"], title, re.IGNORECASE):
+                        continue
+                    count = pr.get("changed_files")
+                    need(type(count) is int and 0 <= count <= policy["collection"]["max_pr_files"],
+                         "PR file count outside supported bounds")
+                    revision = pr_revision(pr)
+                    files = api.pages(root + "/pulls/" + str(number) + "/files", expected=count)
+                    final = get_object(api, root + "/pulls/" + str(number))
+                    need(pr_revision(final) == revision, "PR revision changed during file collection")
+                    paths = [file.get("filename") for file in files]
+                    need(all(isinstance(path, str) and path for path in paths) and
+                         len(set(paths)) == len(paths), "invalid PR file list")
+                    kind = classify(title, paths, policy, row["role"])
+                    if kind:
+                        events.append(Activity(identity, row["family"], "pr", number,
+                                               kind if mode == "merged" else "open",
+                                               at.isoformat(), "https://github.com/" + repo +
+                                               "/pull/" + str(number)))
+                        counts["classified"] += 1
+            if row["role"] == "product":
+                for release in releases.get(identity, repo):
+                    at = release.published
+                    if start <= at <= as_of:
+                        tag = release.tag
+                        need(ref_suffix_valid(tag), "missing or invalid release tag")
+                        events.append(Activity(identity, row["family"], "release", release.identity, "release",
+                                               at.isoformat(), "https://github.com/" + repo +
+                                               "/releases/tag/" + quote(tag, safe="")))
+                        counts["releases"] += 1
+        except VisibilityError:
+            raise
+        except CollectionError:
+            if metadata(api, policy, row) != states[identity]:
+                raise VisibilityError("repository eligibility changed during collection")
+            raise
         coverage[str(identity)].update(counts)
     for identity, row in rows.items():
         if metadata(api, policy, row) != states[identity]:

@@ -195,7 +195,7 @@ class PublicationTest(unittest.TestCase):
                 with patch.object(cp, "collect", side_effect=core.CollectionError("source") if failure else None,
                                   return_value=(self.s, {})), patch.object(
                         cp, "commit_directory", side_effect=retarget), patch.object(
-                        pub, "live_matches", side_effect=lambda p, files: files == wrong):
+                        pub, "live_matches", side_effect=lambda p, files, **kwargs: files == wrong):
                     decision = pub.refresh(self.p, None, None, NOW, target, state)
                 self.assertEqual(decision["mode"], "safe_shell" if failure else "fresh")
                 self.assertTrue(decision["deploy"])
@@ -761,6 +761,30 @@ class PublicationTest(unittest.TestCase):
         self.fresh(False)
         self.assertFalse(self.state.is_symlink())
         self.assertEqual(unrelated.read_text(), "unchanged")
+
+    def test_publication_decisions_share_live_comparison_deadline(self):
+        self.p["collection"]["timeout_seconds"] = 20
+        data = b"verified"
+        files = {name: pub.sha256(data).hexdigest() for name in vs.PUBLIC}
+        for mode in ("fresh", "degraded", "safe_shell"):
+            for budget in (60, 80):
+                clock = [0]
+                timeouts = []
+
+                def read(name, limit, timeout):
+                    timeouts.append(timeout)
+                    clock[0] += min(19, timeout)
+                    if timeout < 19:
+                        raise core.CollectionError("deadline")
+                    return data
+
+                with self.subTest(mode=mode, budget=budget), \
+                     patch.object(pub.time, "monotonic", side_effect=lambda: clock[0]), \
+                     patch.object(pub.publics, "fetch_live_file", side_effect=read):
+                    result = pub.publication_decision(self.p, mode, files, deadline=budget)
+                    self.assertEqual(result["deploy"], budget == 60)
+                    self.assertEqual(timeouts, [20, 20, 20, 3] if budget == 60 else [20] * 4)
+                    self.assertLessEqual(clock[0], budget)
 
     def test_verification_deadline_bounds_retries_and_late_success(self):
         self.p["publication"].update(verification_attempts=5, verification_interval_seconds=10)

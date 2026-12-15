@@ -205,9 +205,9 @@ def validate_public(public):
     vs.validate(public)
 
 
-def publication_decision(p, mode, files):
+def publication_decision(p, mode, files, *, deadline=None):
     # Retention already performed both live-byte checks and publishes nothing.
-    return {"mode": mode, "deploy": mode != "retained" and not live_matches(p, files),
+    return {"mode": mode, "deploy": mode != "retained" and not live_matches(p, files, deadline=deadline),
             "fresh": mode == "fresh", "files": files}
 
 
@@ -232,7 +232,7 @@ def recover_after_collection_failure(p, api, client, now, target, state, exc, *,
         files = manifest(tmp / "public")
     if manifest(target / "public") != files:
         raise cp.PreviewCommitError("committed artifact changed")
-    return publication_decision(p, "safe_shell", files)
+    return publication_decision(p, "safe_shell", files, deadline=publication_deadline)
 
 
 def require_separate_state(target, state_path):
@@ -382,7 +382,7 @@ def refresh(p, api, client, now, target, state_path, *, job_started=None):
         if cp.incomplete(snapshot):
             # No stale cards are copied into a degraded artifact and no partial
             # observation advances the persisted selection state.
-            return publication_decision(p, "degraded", files)
+            return publication_decision(p, "degraded", files, deadline=publication_deadline)
         # State is replaced only after the artifact has been committed and verified.
         fd = prepared.get("state_fd")
         identity = prepared["state_parent_identity"]
@@ -393,7 +393,7 @@ def refresh(p, api, client, now, target, state_path, *, job_started=None):
             os.replace(prepared["state_file"].name, state_path.name, src_dir_fd=fd, dst_dir_fd=fd)
         del prepared["state_file"]
         require_state_parent(state_path.parent, identity, fd)
-        return publication_decision(p, "fresh", files)
+        return publication_decision(p, "fresh", files, deadline=publication_deadline)
     finally:
         fd = prepared.get("state_fd")
         try:

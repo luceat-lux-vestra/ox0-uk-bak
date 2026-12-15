@@ -682,6 +682,48 @@ class CollectorTest(unittest.TestCase):
         with self.assertRaises(core.VisibilityError):
             fc.collect(self.api, self.p, NOW)
 
+    def test_evidence_failures_recheck_repository_visibility(self):
+        for source in ("search", "detail", "files", "releases"):
+            for revoked in (False, True):
+                api = CollectorFixture(self.p)
+                api.revoke = revoked
+                failure = core.CollectionError("evidence unavailable")
+                get_original, pages_original, search_original = api.get, api.pages, api.search
+
+                def get(path, **query):
+                    if source == "detail" and "/pulls/" in path:
+                        raise failure
+                    return get_original(path, **query)
+
+                def pages(path, **query):
+                    if path.endswith("/" + source):
+                        raise failure
+                    return pages_original(path, **query)
+
+                def search(query):
+                    if source == "search":
+                        raise failure
+                    return search_original(query)
+
+                with self.subTest(source=source, revoked=revoked), \
+                     patch.object(api, "get", side_effect=get), \
+                     patch.object(api, "pages", side_effect=pages), \
+                     patch.object(api, "search", side_effect=search):
+                    with self.assertRaises(core.CollectionError) as raised:
+                        fc.collect(api, self.p, NOW)
+                    self.assertEqual(api.meta_count, 2)
+                    if revoked:
+                        self.assertIsInstance(raised.exception, core.VisibilityError)
+                    else:
+                        self.assertIs(raised.exception, failure)
+        api = CollectorFixture(self.p)
+        failure = core.VisibilityError("observed revocation")
+        with patch.object(api, "search", side_effect=failure):
+            with self.assertRaises(core.VisibilityError) as raised:
+                fc.collect(api, self.p, NOW)
+            self.assertIs(raised.exception, failure)
+            self.assertEqual(api.meta_count, 1)
+
     def test_archived_excluded(self):
         self.api.archived = True
         eligible, events, coverage = fc.collect(self.api, self.p, NOW)
