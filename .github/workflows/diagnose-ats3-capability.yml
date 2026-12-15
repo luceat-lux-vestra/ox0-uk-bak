@@ -56,3 +56,113 @@ jobs:
           echo LINEAR_STREAM_JS_SMOKE=PASS
           echo 'NATIVE_GC_FREE=NOT_ESTABLISHED'
           echo 'P W T P / NEGATIVE LINEAR CHECKS=NOT_ESTABLISHED'
+
+      - name: Inspect backend identity and proof checker entry points
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '=== CM is Scheme, not native C ==='
+          sed -n '1,30p' upstream-source/srcgen2/xats2cm/README.md
+          grep -n 'SCHEME\|--script' upstream-source/srcgen2/xats2cm/srcgen1/TEST/Makefile_cmemit01 | head -n 8
+          echo '=== Native emitter and distribution candidates ==='
+          for repo in upstream-source XATSHOME; do
+            git -C "$repo" ls-tree -r --name-only HEAD | grep -Ei '(^|/)(xats2c(/|$)|xats2cc(/|$)|xats2c_.*|c[0-9]emit[^/]*|cemit[^/]*)' | sed -n '1,100p' || true
+          done
+          echo '=== Type and linear checker source candidates (not execution evidence) ==='
+          git -C upstream-source ls-tree -r --name-only HEAD | grep -Ei '(tread|tcheck|tr3[0-9]|linear|proof|constraint|d4exp)' | sed -n '1,120p' || true
+      - name: Compile independent functional and type-system probes
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/XATSHOME"
+          cd "$XATSHOME/contrib/githwxi/pground/proj001@250424/misc001"
+          runtime="$XATSHOME/xassets/JS/xats2js/runtime"
+          compiler="$XATSHOME/xassets/JS/xats2js/bin/xats2js_jsemit01_ats3_opt1.js"
+          mkdir -p OUTS
+          probe() {
+            local name="$1" rc run_rc
+            echo "=== PROBE $name ==="
+            set +e
+            node --stack-size=8801 "$compiler" "$name.dats" > "OUTS/$name.emit.js" 2> "OUTS/$name.stderr"
+            rc=$?
+            set -e
+            echo "COMPILER_EXIT[$name]=$rc"
+            sed -n '1,60p' "OUTS/$name.stderr"
+            if [ "$rc" -ne 0 ]; then return 0; fi
+            cat "$runtime/xats2js_js1emit.js" "$runtime/srcgen2_precats.js" "$runtime/srcgen2_prelude.js" "OUTS/$name.emit.js" > "OUTS/$name.js"
+            set +e
+            node --check "OUTS/$name.js" && timeout 15s node "OUTS/$name.js"
+            run_rc=$?
+            set -e
+            echo "RUNTIME_EXIT[$name]=$run_rc"
+          }
+          cat > probe_poly.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun<a:t0> ident(x: a): a = x
+          val () = printsln("POLY_INT=", ident<sint>(42))
+          val () = printsln("POLY_STRING=", ident<strn>("ats"))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > probe_functor.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          val f = lam(x: sint) => x+1
+          val xs = list_make_2val(1, 2)
+          val ys = f1un_map$list<sint><sint>(f)(xs)
+          val oz = optn_cons_(4)
+          val ow = f1un_map$optn<sint><sint>(f)(oz)
+          val () = printsln("FUNCTOR_LIST=", ys)
+          val () = printsln("FUNCTOR_OPTION=", ow)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > probe_monad.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun<a:t0> pure(x: a): optn(a) = optn_cons_(x)
+          fun<a:t0><b:t0> bind(xs: optn(a), f: a -> b): optn(b) =
+            case+ xs of
+            | optn_nil() => optn_nil_()
+            | optn_cons(x) => optn_cons_(f(x))
+          fun<a:t0><b:t0> flatmap(xs: optn(a), f: a -> optn(b)): optn(b) =
+            case+ xs of
+            | optn_nil() => optn_nil_()
+            | optn_cons(x) => f(x)
+          val r = flatmap<sint><sint>(pure<sint>(40), lam(x: sint) => pure<sint>(x+2))
+          val () = printsln("OPTION_BIND=", r)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > probe_hkt.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          // Exploratory syntax; rejection is not evidence that HKT is impossible.
+          fun<f:t0 -> t0><a:t0> hid(x: f(a)): f(a) = x
+          val () = printsln("HKT_LIST=", hid<list><sint>(list_make_2val(1, 2)))
+          val () = printsln("HKT_OPTION=", hid<optn><strn>(optn_cons_("ok")))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > probe_dependent_ok.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          val xs: list(sint, 2) = list_make_2val(1, 2)
+          val () = printsln("INDEXED_LENGTH=", list_length(xs))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          sed 's/list(sint, 2)/list(sint, 3)/' probe_dependent_ok.dats > probe_dependent_bad.dats
+          cp pstrm000.dats probe_linear_bad.dats
+          printf '\nval () = print0s("DOUBLE_USE=", the_primes, "\\n")\nval () = console_log(the_print_store_flush((*void*)))\n' >> probe_linear_bad.dats
+          for name in probe_poly probe_functor probe_monad probe_hkt probe_dependent_ok probe_dependent_bad probe_linear_bad; do
+            probe "$name"
+          done
+          echo '=== Direct file IO upstream example ==='
+          make fpath000
+          node --check OUTS/fpath000_out.js
+          timeout 15s node OUTS/fpath000_out.js > "$RUNNER_TEMP/file-io.txt"
+          if cmp -s fpath000.dats "$RUNNER_TEMP/file-io.txt"; then
+            echo DIRECT_FILE_IO=PASS
+          else
+            echo DIRECT_FILE_IO=OUTPUT_REQUIRES_INSPECTION
+            wc -c fpath000.dats "$RUNNER_TEMP/file-io.txt"
+            head -c 400 "$RUNNER_TEMP/file-io.txt"
+          fi
+          echo 'Probe exit status is evidence only: no automatic language adoption or proof PASS.'
