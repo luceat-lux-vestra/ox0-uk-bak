@@ -67,6 +67,7 @@ class Site(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.ids = set()
+        self.document_ids = set()
         self.links = set()
         self.canonicals = []
         self.stylesheets = []
@@ -127,8 +128,12 @@ class Site(HTMLParser):
         if "id" in attrs:
             ident = attrs["id"]
             require(ident, "duplicate or empty id")
+            # The outer template element belongs to the document ID
+            # namespace, even though it is not a usable navigation target.
+            if active or (tag == "template" and len(self.datalist_scopes) == 2):
+                require(ident not in self.document_ids, f"duplicate or empty id: {ident}")
+                self.document_ids.add(ident)
             if active:
-                require(ident not in self.ids, f"duplicate or empty id: {ident}")
                 self.ids.add(ident)
         if tag == "html":
             require(attrs.get("lang"), "missing document language")

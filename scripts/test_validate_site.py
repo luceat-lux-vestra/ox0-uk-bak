@@ -42,6 +42,23 @@ class SiteValidationTest(unittest.TestCase):
         self.insert_html('<template><span id="projects">Projects</span></template>')
         site.validate()
 
+    def test_outer_template_ids_share_document_uniqueness(self):
+        original = self.html.read_text(encoding="utf-8")
+        for placement in ("before", "after"):
+            with self.subTest(placement=placement):
+                fragment = '<template id="projects"></template>'
+                if placement == "before":
+                    self.html.write_text(original.replace("<body>", "<body>" + fragment),
+                                         encoding="utf-8")
+                else:
+                    self.html.write_text(original, encoding="utf-8")
+                    self.insert_html(fragment)
+                with self.assertRaisesRegex(SystemExit, "duplicate or empty id"):
+                    site.validate()
+        self.html.write_text(original, encoding="utf-8")
+        self.insert_html('<template><template id="projects"></template></template>')
+        site.validate()
+
     def test_template_links_do_not_supply_live_navigation(self):
         original = self.html.read_text(encoding="utf-8")
         self.insert_html('<template><a href="#card">Card</a><span id="card">Details</span></template>')

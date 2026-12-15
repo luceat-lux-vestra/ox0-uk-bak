@@ -1093,11 +1093,33 @@ else:
                     self.assertIsNone(reason)
                     self.assertEqual(result["date_source"], "feed_order_only")
             for body in ("<body>", "<main>", "Article text", "<noscript></noscript>",
-                         "<noscript>Fallback</noscript>", "<body><head></head>"):
+                         "<noscript>Fallback</noscript>", "<body><head></head>",
+                         "</br>", "</body>", "</html>"):
                 result, reason = publications.verify_publication(
                     Client(head + body + evidence + "</html>"), self.row, self.source, self.cfg, NOW)
                 self.assertIsNone(reason)
                 self.assertEqual(result["date_source"], "page_publication_metadata")
+
+    def test_ignored_head_tokens_do_not_change_ownership_or_time_text(self):
+        for owner, evidence in (
+                ("itemscope", f'<meta itemprop="datePublished" content="{PAST}">'),
+                ('about="/related"', f'<meta property="article:published_time" content="{PAST}">')):
+            prefix = f'<html lang="en"><link rel="canonical" href="{self.url}">'
+            for stray in (f"<head {owner}>", f"<head {owner}></head>"):
+                with self.subTest(stray=stray):
+                    result, reason = publications.verify_publication(
+                        Client(prefix + stray + evidence + "</html>"),
+                        self.row, self.source, self.cfg, NOW)
+                    self.assertIsNone(reason)
+                    self.assertEqual(result["date_source"], "page_publication_metadata")
+        prefix = self.html(date=None).replace("</html>", "<body>")
+        for stray in ("<head>", "</head>", "<head></head>"):
+            fragment = f'<time itemprop="datePublished">{PAST}{stray}</time>'
+            result, reason = publications.verify_publication(
+                Client(prefix + fragment + "</body></html>"),
+                self.row, self.source, self.cfg, NOW)
+            self.assertIsNone(reason)
+            self.assertEqual(result["date_source"], "page_publication_metadata")
 
     def test_generic_end_tag_cannot_cross_special_element(self):
         prefix = self.html(date=None).replace("</html>", "<body>")

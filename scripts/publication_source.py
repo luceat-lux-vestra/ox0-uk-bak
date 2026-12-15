@@ -335,6 +335,7 @@ class PageMeta(HTMLParser):
         self.after_head_item = False
         self.after_head_subject = False
         self.head_finished = False
+        self.head_seen = False
         # Unlike reconstructed formatting, an otherwise uncomplicated
         # paragraph/table transition has a known possible owner.
         self.uncertain_table_items = set()
@@ -484,6 +485,16 @@ class PageMeta(HTMLParser):
         self.initial_mode_open = False
         if self.plaintext:
             return
+        if not self.foreign_contexts and not self.template_depth:
+            if tag == "head" and "head" not in self.html_positions:
+                # Close an implicit head, or ignore a repeated close.
+                self.head_seen = self.head_finished = True
+                return
+            if tag in {"body", "html", "br"}:
+                # These end tokens can start an implicit body after head.
+                self.after_head_item = self.after_head_subject = False
+                self.head_seen = self.head_finished = True
+                self.close_implied({"head"}, {"template", "noscript", "html"})
         if self.time_text is not None:
             index, chunks = self.time_text
             self.time_text = None
@@ -569,6 +580,14 @@ class PageMeta(HTMLParser):
         if (tag == "meta" and not (self.template_depth and self.utf8_bom) and
                 not compatible_meta_encoding(attrs)):
             self.incompatible_encoding = True
+        # Ignore repeated/late head tokens before touching time evidence.
+        if not self.foreign_contexts and not self.template_depth:
+            if tag == "head" and (self.head_seen or self.head_finished):
+                return
+            if tag != "html":
+                # The first non-html start token opens either an explicit
+                # head or an implicit head (possibly immediately closed).
+                self.head_seen = True
         # A time element without datetime must not have element descendants.
         # Leave its reserved publication value invalid on malformed markup.
         self.time_text = None
@@ -580,9 +599,6 @@ class PageMeta(HTMLParser):
         # head end and body start tags are omitted. Preserve actual head
         # tokens, inert template content and noscript boundaries.
         if not self.foreign_contexts and not self.template_depth:
-            # A second head token is ignored, not a new metadata owner.
-            if tag == "head" and (self.head_finished or "head" in self.html_positions):
-                return
             if tag not in self.HEAD_TOKENS or (tag == "noscript" and self.head_finished):
                 self.after_head_item = self.after_head_subject = False
                 self.head_finished = True
