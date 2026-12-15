@@ -404,23 +404,18 @@ class PageMeta(HTMLParser):
         # localized mode uncertainty. Other removals remain conservative.
         closes_possible_paragraph = (explicit and index == len(self.html_ancestors) - 1
                                      and self.html_ancestors[index] == "p")
-        # An end token naming an ancestor outside an active table may be
-        # ignored in the browser's table insertion modes. A tokenizer pop
-        # across that boundary cannot establish closure of affected owners.
+        # A tokenizer pop across an unconfirmed table boundary loses the
+        # insertion mode, not merely the owners in the popped suffix.
+        # Later tokens can affect any surviving ancestor or new evidence.
+        # Reject the representation instead of attempting tree repair.
         tables = self.html_positions.get("table", ())
         if (not self.template_depth and tables and tables[-1] >= index
-                and not (explicit and self.html_ancestors[index] == "table")):
-            self.uncertain_microdata_scope |= bool(
-                self.scope_positions and self.scope_positions[-1] >= index)
-            self.uncertain_subject_scope |= bool(
-                self.subject_positions and self.subject_positions[-1] >= index)
+                and not (explicit and tables[-1] == index)):
+            self.ambiguous = True
         while len(self.html_ancestors) > index:
             position = len(self.html_ancestors) - 1
             closed = self.html_ancestors.pop()
             if closed == "table":
-                if not (explicit and position == index):
-                    self.uncertain_microdata_scope |= position in self.foster_table_items
-                    self.uncertain_subject_scope |= position in self.foster_table_subjects
                 self.foster_table_items.discard(position)
                 self.foster_table_subjects.discard(position)
             may_reconstruct = (not self.template_depth and

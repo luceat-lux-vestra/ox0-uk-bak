@@ -124,10 +124,12 @@ Date and RDFa ownership affected by possible table foster-parenting outside
 cells and captions is rejected rather than guessed, including uncertainty
 that carries into a subsequently opened row, cell or caption. Structural
 uncertainty is scoped to the active table and excludes inert templates.
-A matched table end can discharge that local uncertainty; stack recovery
-across an unconfirmed table boundary retains affected item and subject
-uncertainty. Neither closure erases ambiguity of previously encountered
-evidence. A foreign end
+A matched table end can discharge that local uncertainty. Stack recovery
+across an unconfirmed table boundary loses the insertion mode and makes
+the entire representation ambiguous, even if no scoped owner is currently
+in the popped suffix or valid metadata appeared earlier. This deliberate
+false-negative boundary avoids attempting general HTML5 tree repair.
+A matched closure cannot erase ambiguity of previously encountered evidence. A foreign end
 tag that may reach an active or detached HTML formatting element is an
 unsupported namespace transition, even when the foreign root later closes.
 Ordinary foreign elements are not individually tracked; consequently a

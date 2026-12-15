@@ -1402,6 +1402,34 @@ else:
             self.assertIsNone(reason)
             self.assertEqual(result["date_source"], "page_publication_metadata")
 
+    def test_unconfirmed_table_pop_invalidates_later_evidence(self):
+        prefix = self.html(date=None).replace("</html>", "<body>")
+        date = f'<time itemprop="datePublished" datetime="{PAST}"></time>'
+        rdfa = f'<meta property="article:published_time" content="{PAST}">'
+        for owner, evidence in (("itemscope", date), ('about="/related"', rdfa),
+                                ("", date), ("", rdfa)):
+            for cell in ("<tr><td>", "<caption>"):
+                fragment = f"<section {owner}><div><table>{cell}</div></section>"
+                with self.subTest(fragment=fragment, evidence=evidence):
+                    result, reason = publications.verify_publication(
+                        Client(prefix + fragment + evidence + "</body></html>"),
+                        self.row, self.source, self.cfg, NOW)
+                    self.assertIsNone(result)
+                    self.assertEqual(reason, "ambiguous_page_metadata")
+            # A confirmed close still allows later independent evidence.
+            fragment = f"<section {owner}><div><table><tr><td></table></div></section>"
+            result, reason = publications.verify_publication(
+                Client(prefix + fragment + evidence + "</body></html>"),
+                self.row, self.source, self.cfg, NOW)
+            self.assertIsNone(reason)
+            self.assertEqual(result["date_source"], "page_publication_metadata")
+        # Already collected evidence cannot make a lost insertion mode safe.
+        result, reason = publications.verify_publication(
+            Client(prefix + date + "<div><table><tr><td></div></body></html>"),
+            self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(result)
+        self.assertEqual(reason, "ambiguous_page_metadata")
+
     def test_shared_foreign_formatting_name_is_conservatively_unsupported(self):
         prefix = self.html().replace("</html>", "<body>")
         fragment = '<p><a>first</p><svg><a href="#diagram"><path/></a></svg>'
