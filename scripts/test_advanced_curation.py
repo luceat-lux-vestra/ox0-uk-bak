@@ -1040,6 +1040,48 @@ else:
             self.assertIsNone(reason)
             self.assertEqual(result["date_source"], "page_publication_metadata")
 
+    def test_implicit_body_transition_ends_head_scope(self):
+        date = f'<time itemprop="datePublished" datetime="{PAST}"></time>'
+        for transition in ("</head><body>", "<body>", ""):
+            with self.subTest(transition=transition):
+                html = (f'<html lang="en"><head itemscope><link rel="canonical" href="{self.url}">'
+                        '<meta itemprop="datePublished" content="invalid">'
+                        '<template><main></main></template>'
+                        f'<meta itemprop="datePublished" content="invalid">{transition}'
+                        f'<main>{date}</main></html>')
+                result, reason = publications.verify_publication(Client(html), self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(reason)
+                self.assertEqual(result["date_source"], "page_publication_metadata")
+        html = (f'<html lang="en"><head itemscope><link rel="canonical" href="{self.url}">'
+                f'<meta itemprop="datePublished" content="{PAST}"></head></html>')
+        result, reason = publications.verify_publication(Client(html), self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(reason)
+        self.assertEqual(result["date_source"], "feed_order_only")
+
+    def test_itemref_discards_only_microdata_value_ambiguity(self):
+        prefix = self.html().replace("</html>", "<body>")
+        owner = '<aside itemscope itemref="related"></aside>'
+        for date in ('<time id="related" itemprop="datePublished" datetime="&#11;"></time>',
+                     '<meta id="related" itemprop="datePublished" content="&#11;">',
+                     '<time id="related" itemprop="datePublished">&#11;</time>'):
+            for fragment in (owner + date, date + owner):
+                with self.subTest(fragment=fragment):
+                    result, reason = publications.verify_publication(
+                        Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+                    self.assertIsNone(reason)
+                    self.assertEqual(result["date_source"], "page_publication_metadata")
+            result, reason = publications.verify_publication(
+                Client(prefix + date + "</body></html>"), self.row, self.source, self.cfg, NOW)
+            self.assertIsNone(result)
+            self.assertEqual(reason, "ambiguous_page_metadata")
+        for date in ('<meta property="article:published_time" itemprop="datePublished" content="&#11;">',
+                     '<meta property="og:url" content="&#11;">',
+                     '<time itemprop="datePublished&#11;" datetime="invalid"></time>'):
+            result, reason = publications.verify_publication(
+                Client(prefix + owner + date + "</body></html>"), self.row, self.source, self.cfg, NOW)
+            self.assertIsNone(result)
+            self.assertEqual(reason, "ambiguous_page_metadata")
+
     def test_scoped_rdfa_dates_do_not_supply_article_evidence(self):
         html = self.html(date=None).replace("</html>", "<body>")
         for prop in ("datePublished", "article:published_time"):

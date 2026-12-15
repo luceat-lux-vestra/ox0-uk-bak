@@ -301,6 +301,7 @@ class PageMeta(HTMLParser):
         self.subject_positions = []
         self.has_itemref = False
         self.microdata_dates = []
+        self.microdata_ambiguous = False
         self.foreign_integration = 0
         self.plaintext = False
         self.time_text = None
@@ -338,7 +339,7 @@ class PageMeta(HTMLParser):
         if self.time_text is not None:
             raw = self.raw_data_fragment()
             if (not raw or ambiguous_numeric_reference(raw) or unescape(raw) != data):
-                self.ambiguous = True
+                self.microdata_ambiguous = True
                 self.time_text = None
             else:
                 self.time_text[1].append(data)
@@ -445,6 +446,13 @@ class PageMeta(HTMLParser):
         # namespace transitions or possible HTML metadata at integration
         # points. Track nested root/integration contexts, not ordinary
         # foreign elements; a mismatched context close is ambiguous.
+        # A body-content start token implicitly ends head, even when both
+        # head end and body start tags are omitted. Preserve actual head
+        # tokens, inert template content and noscript boundaries.
+        if not self.foreign_contexts and tag not in {
+                "html", "head", "base", "basefont", "bgsound", "link", "meta",
+                "title", "noscript", "noframes", "style", "script", "template"}:
+            self.close_implied({"head"}, {"template", "noscript", "html"})
         if tag in {"svg", "math"}:
             self.push_foreign_context(tag)
             return
@@ -479,8 +487,6 @@ class PageMeta(HTMLParser):
                    "pre", "search", "section", "table", "ul", "li", "dt", "dd"}:
             self.close_implied({"p"}, {"button", "table", "template", "html", "td", "th", "caption",
                                        "applet", "marquee", "object"})
-        if tag == "body":
-            self.close_implied({"head"}, {"template", "html"})
         if tag in {"caption", "colgroup", "thead", "tbody", "tfoot", "tr"}:
             self.close_implied({"colgroup", "caption"}, {"table", "template", "html"})
         if tag in {"td", "th", "tr", "thead", "tbody", "tfoot"}:
@@ -538,21 +544,28 @@ class PageMeta(HTMLParser):
             properties = re.split(r"[ \t\r\n\f]+", selected.get("itemprop") or "")
             document_date = not self.scope_positions and "itemscope" not in selected
             rdfa_document = not self.subject_positions and not self.has_unverified_subject(tag, attrs)
-            if tag == "meta" and (
-                    (rdfa_document and (selected.get("property") in {"og:url", "article:published_time"} or
-                                        (document_date and selected.get("property") == "datePublished"))) or
-                    (document_date and any(prop in {"article:published_time", "datePublished"}
-                                           for prop in properties))):
-                fields.add("content")
+            deferred_fields = set()
+            if tag == "meta":
+                if rdfa_document and (selected.get("property") in {"og:url", "article:published_time"} or
+                                      (document_date and selected.get("property") == "datePublished")):
+                    fields.add("content")
+                elif document_date and any(prop in {"article:published_time", "datePublished"}
+                                           for prop in properties):
+                    deferred_fields.add("content")
             if tag == "time" and document_date and "datePublished" in properties:
-                fields.add("datetime")
-            if any(key in fields and (
-                    (value is not None and (ambiguous_attribute_reference(value) or
-                                            (unquoted and value.startswith("=")))) or
-                    (unescape(value) if value is not None else None) != parsed)
-                   for (key, value, unquoted), (_, parsed) in zip(raw_attrs, attrs)):
-                self.ambiguous = True
-                return
+                deferred_fields.add("datetime")
+            for (key, value, unquoted), (_, parsed) in zip(raw_attrs, attrs):
+                if key not in fields and key not in deferred_fields:
+                    continue
+                if ((value is not None and (ambiguous_attribute_reference(value) or
+                                             (unquoted and value.startswith("=")))) or
+                        (unescape(value) if value is not None else None) != parsed):
+                    if key in fields:
+                        self.ambiguous = True
+                        return
+                    # itemref can appear later in the page and invalidate
+                    # ownership of every Microdata candidate.
+                    self.microdata_ambiguous = True
         names = [key for key, _ in attrs if key in relevant.get(tag, set())]
         if len(names) != len(set(names)):
             self.ambiguous = True
@@ -593,6 +606,7 @@ class PageMeta(HTMLParser):
     def close(self):
         super().close()
         if not self.has_itemref:
+            self.ambiguous |= self.microdata_ambiguous
             self.published.extend(self.microdata_dates)
         self.microdata_dates.clear()
 
