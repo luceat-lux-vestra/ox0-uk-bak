@@ -1379,6 +1379,29 @@ else:
             self.assertIsNone(result)
             self.assertEqual(reason, "ambiguous_page_metadata")
 
+    def test_mismatched_close_cannot_discharge_table_ownership(self):
+        prefix = self.html(date=None).replace("</html>", "<body>")
+        date = f'<time itemprop="datePublished" datetime="{PAST}"></time>'
+        rdfa = f'<meta property="article:published_time" content="{PAST}">'
+        for owner, evidence in (("itemscope", date), ('about="/related"', rdfa)):
+            for wrapper in ("", f"<div {owner}>"):
+                for cell in ("<tr><td>", "<caption>"):
+                    fragment = f"<section {owner}><table>{wrapper}{cell}</section>"
+                    with self.subTest(fragment=fragment, evidence=evidence):
+                        result, reason = publications.verify_publication(
+                            Client(prefix + fragment + evidence + "</body></html>"),
+                            self.row, self.source, self.cfg, NOW)
+                        self.assertIsNone(result)
+                        self.assertEqual(reason, "ambiguous_page_metadata")
+            # A genuinely matched table close and outer close still permit
+            # subsequent document-owned evidence.
+            fragment = f"<section {owner}><table><tr><td></td></tr></table></section>"
+            result, reason = publications.verify_publication(
+                Client(prefix + fragment + evidence + "</body></html>"),
+                self.row, self.source, self.cfg, NOW)
+            self.assertIsNone(reason)
+            self.assertEqual(result["date_source"], "page_publication_metadata")
+
     def test_shared_foreign_formatting_name_is_conservatively_unsupported(self):
         prefix = self.html().replace("</html>", "<body>")
         fragment = '<p><a>first</p><svg><a href="#diagram"><path/></a></svg>'

@@ -123,8 +123,11 @@ candidate is encountered. Template end tags cannot remove an outer owner.
 Date and RDFa ownership affected by possible table foster-parenting outside
 cells and captions is rejected rather than guessed, including uncertainty
 that carries into a subsequently opened row, cell or caption. Structural
-uncertainty is scoped to the active table, excludes inert templates, and
-does not erase ambiguity of previously encountered evidence. A foreign end
+uncertainty is scoped to the active table and excludes inert templates.
+A matched table end can discharge that local uncertainty; stack recovery
+across an unconfirmed table boundary retains affected item and subject
+uncertainty. Neither closure erases ambiguity of previously encountered
+evidence. A foreign end
 tag that may reach an active or detached HTML formatting element is an
 unsupported namespace transition, even when the foreign root later closes.
 Ordinary foreign elements are not individually tracked; consequently a
