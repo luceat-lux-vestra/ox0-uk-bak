@@ -305,6 +305,9 @@ class PageMeta(HTMLParser):
         self.foreign_integration = 0
         self.plaintext = False
         self.time_text = None
+        # Recognize only the unambiguous early HTML5 doctype as non-quirks.
+        self.initial_mode_open = True
+        self.nonquirks = False
         # Keep the bounded original document for evidence text callbacks,
         # which HTMLParser otherwise supplies only after entity decoding.
         self.document = ""
@@ -333,9 +336,19 @@ class PageMeta(HTMLParser):
         self.foreign_contexts.append(tag)
         self.foreign_counts[tag] = self.foreign_counts.get(tag, 0) + 1
 
+    def handle_decl(self, decl):
+        if self.initial_mode_open:
+            self.nonquirks = bool(re.fullmatch(r"doctype[ \t\r\n\f]+html[ \t\r\n\f]*",
+                                                decl, re.IGNORECASE | re.ASCII))
+        self.initial_mode_open = False
+
     def handle_data(self, data):
         if self.plaintext:
             return
+        if data.strip(" \t\r\n\f"):
+            self.initial_mode_open = False
+            if not self.cdata_elem and not self.foreign_contexts:
+                self.close_implied({"head"}, {"template", "noscript", "html"})
         if self.time_text is not None:
             raw = self.raw_data_fragment()
             if (not raw or ambiguous_numeric_reference(raw) or unescape(raw) != data):
@@ -376,6 +389,7 @@ class PageMeta(HTMLParser):
             self.pop_html_ancestors(nearest)
 
     def handle_endtag(self, tag):
+        self.initial_mode_open = False
         if self.plaintext:
             return
         if self.time_text is not None:
@@ -431,6 +445,7 @@ class PageMeta(HTMLParser):
         return True
 
     def handle_starttag(self, tag, attrs):
+        self.initial_mode_open = False
         if self.plaintext:
             return
         # Encoding prescan precedes template/tree processing. An explicit
@@ -481,10 +496,12 @@ class PageMeta(HTMLParser):
             self.close_implied({"li"}, {"ul", "ol", "menu", "table", "template", "html"})
         if tag in {"dt", "dd"}:
             self.close_implied({"dt", "dd"}, {"dl", "table", "template", "html"})
-        if tag in {"address", "article", "aside", "blockquote", "details", "dialog", "div", "dl",
-                   "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4",
-                   "h5", "h6", "header", "hgroup", "hr", "main", "menu", "nav", "ol", "p",
-                   "pre", "search", "section", "table", "ul", "li", "dt", "dd"}:
+        if (tag in {"address", "article", "aside", "blockquote", "center", "details", "dialog",
+                    "dir", "div", "dl", "fieldset", "figcaption", "figure", "footer", "form",
+                    "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "listing",
+                    "main", "menu", "nav", "ol", "p", "pre", "search", "section", "summary",
+                    "ul", "li", "dt", "dd", "xmp"} or
+                (tag == "table" and self.nonquirks)):
             self.close_implied({"p"}, {"button", "table", "template", "html", "td", "th", "caption",
                                        "applet", "marquee", "object"})
         if tag in {"caption", "colgroup", "thead", "tbody", "tfoot", "tr"}:

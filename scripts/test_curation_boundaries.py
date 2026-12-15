@@ -42,6 +42,33 @@ class BoundaryTest(unittest.TestCase):
             api.get("/test")
         self.assertEqual(core.decode_json(b'{"valid":[1,2]}', "fixture"), {"valid": [1, 2]})
 
+    def test_github_evidence_rejects_duplicate_members(self):
+        self.p["collection"]["max_response_bytes"] = 4096
+        api = gh.GitHub(self.p)
+        for raw, expected in (
+                (b'{"private":true,"private":false}', None),
+                (b'{"data":{"repository":{"visibility":"PRIVATE","visibility":"PUBLIC"}}}', None),
+                (b'{"private":false,"visibility":"PUBLIC"}', {"private": False, "visibility": "PUBLIC"})):
+            response = BytesIO(raw)
+            response.status = 200
+            response.headers = Message()
+            response.headers["Content-Length"] = str(len(raw))
+            with self.subTest(raw=raw), patch.object(api.opener, "open", return_value=response):
+                if expected is None:
+                    with self.assertRaisesRegex(core.CollectionError, "invalid GitHub JSON"):
+                        api.get("/test")
+                else:
+                    self.assertEqual(api.get("/test"), expected)
+        for raw, expected in (
+                (b'{"errors":[{"type":"FORBIDDEN","type":"RATE_LIMITED"}]}', False),
+                (b'{"errors":[{"type":"RATE_LIMITED"}]}', True)):
+            with self.subTest(raw=raw):
+                error = HTTPError(gh.API + "/graphql", 403, "Forbidden", Message(), BytesIO(raw))
+                try:
+                    self.assertEqual(gh.graphql_forbidden_throttled(error, 4096), expected)
+                finally:
+                    error.close()
+
     def test_json_depth_exact_boundary_and_predecoder_rejection(self):
         for opening, closing in (("[", "]"), ('{"x":', "}")):
             with self.subTest(opening=opening):

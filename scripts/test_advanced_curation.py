@@ -1058,6 +1058,59 @@ else:
         self.assertIsNone(reason)
         self.assertEqual(result["date_source"], "feed_order_only")
 
+    def test_head_closes_on_body_text_but_not_head_content(self):
+        head = f'<html lang="en"><head itemscope><link rel="canonical" href="{self.url}">'
+        date = f'<meta itemprop="datePublished" content="{PAST}">'
+        for body in ("Article text", "</head><body>Article text"):
+            result, reason = publications.verify_publication(
+                Client(head + body + date + "</html>"), self.row, self.source, self.cfg, NOW)
+            self.assertIsNone(reason)
+            self.assertEqual(result["date_source"], "page_publication_metadata")
+        for protected in (" \t\n", "<title>Page title</title>", "<style>p{color:red}</style>",
+                          "<script>var x = 1;</script>", "<template>Inert text</template>",
+                          "<noscript>Fallback text</noscript>"):
+            with self.subTest(protected=protected):
+                result, reason = publications.verify_publication(
+                    Client(head + protected + date + "</head></html>"), self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(reason)
+                self.assertEqual(result["date_source"], "feed_order_only")
+
+    def test_paragraph_scope_closes_at_html_block_tokens(self):
+        prefix = self.html(date=None).replace("</html>", "<body>")
+        date = f'<time itemprop="datePublished" datetime="{PAST}"></time>'
+        for tag in ("xmp", "center", "dir", "listing", "summary"):
+            for end in ("", "</p>"):
+                with self.subTest(tag=tag, end=end):
+                    html = prefix + f'<p itemscope>Caption{end}<{tag}>Example</{tag}>' + date + "</body></html>"
+                    result, reason = publications.verify_publication(
+                        Client(html), self.row, self.source, self.cfg, NOW)
+                    self.assertIsNone(reason)
+                    self.assertEqual(result["date_source"], "page_publication_metadata")
+        result, reason = publications.verify_publication(
+            Client(prefix + '<p itemscope><span>Caption</span>' + date + "</p></body></html>"),
+            self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(reason)
+        self.assertEqual(result["date_source"], "feed_order_only")
+
+    def test_table_paragraph_closure_requires_known_nonquirks(self):
+        prefix = self.html(date=None).replace("</html>", "<body>")
+        date = f'<time itemprop="datePublished" datetime="{PAST}"></time>'
+        for declaration, expected in (
+                ("", "feed_order_only"),
+                ("<!DOCTYPE html>", "page_publication_metadata"),
+                ('<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">', "feed_order_only")):
+            for end in ("", "</p>"):
+                with self.subTest(declaration=declaration, end=end):
+                    html = (declaration + prefix + f'<p itemscope>Caption{end}<table><tr><td>'
+                            + date + "</td></tr></table></body></html>")
+                    result, reason = publications.verify_publication(Client(html), self.row, self.source, self.cfg, NOW)
+                    self.assertIsNone(reason)
+                    self.assertEqual(result["date_source"], "page_publication_metadata" if end else expected)
+        late = prefix + '<!DOCTYPE html><p itemscope>Caption<table><tr><td>' + date + "</table></body></html>"
+        result, reason = publications.verify_publication(Client(late), self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(reason)
+        self.assertEqual(result["date_source"], "feed_order_only")
+
     def test_itemref_discards_only_microdata_value_ambiguity(self):
         prefix = self.html().replace("</html>", "<body>")
         owner = '<aside itemscope itemref="related"></aside>'

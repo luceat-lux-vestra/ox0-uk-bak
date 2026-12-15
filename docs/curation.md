@@ -470,15 +470,19 @@ workflow design. No existing production deployment is modified by the preview.
 The existing Pages workflow is the single deployment authority. Main pushes,
 daily 03:27 UTC (12:27 KST) and manual dispatch refresh the curation;
 pull requests run offline tests only. Main executions share a concurrency
-group and do not cancel in-flight deployments. Before collecting and again
+group and do not cancel in-flight deployments. The bounded multi-pending queue
+(`queue: max`) preserves already queued runs, including when a case-variant
+manual dispatch shares the group. PRs keep separate per-PR groups but no longer
+cancel superseded validation runs automatically. Before collecting and again
 before deploying, the workflow checks the current main ref; a superseded
 run cannot intentionally deploy. Refresh also emits its actual run attempt;
 Deploy and Verify reject outputs from a different attempt even when the main SHA is
 unchanged. A deploy-only or failed-jobs rerun that reuses an earlier successful
 Refresh is therefore rejected. Dispatch a new Pages run from `main`, or rerun all
 jobs only if the original SHA is still the current `main` SHA. Never rerun an
-obsolete main run: even with cancellation disabled for running jobs, it can
-replace a pending current-main run in GitHub's concurrency group. Each attempt uses its own Pages artifact
+obsolete main run: it wastes queue capacity and cannot pass the current-main
+guard. The platform queue is bounded to 100 pending runs; excess arrivals may
+be canceled. Each attempt uses its own Pages artifact
 name, so a retained artifact from an earlier attempt cannot conflict with the
 new upload or be chosen by deployment. Main concurrency serializes these fresh
 observations; no Actions history permission or deployment ledger is required.

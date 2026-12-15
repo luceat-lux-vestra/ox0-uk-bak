@@ -30,6 +30,8 @@ real_latest_cards = cp.latest_cards
 class IsolationTest(unittest.TestCase):
     def setUp(self):
         self.p = snapshot_test_policy()
+        # Keep the synthetic upstream external under any production owner.
+        self.p["owner"] = "fixture-owner"
         # These fixtures exercise retention, not the production state byte cap.
         self.p["publication"]["max_state_bytes"] = 64 * 1024
         self.s = fixture(self.p)

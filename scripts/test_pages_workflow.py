@@ -13,6 +13,14 @@ WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "page
 
 
 class PagesWorkflowTest(unittest.TestCase):
+    def test_concurrency_keeps_pending_main_runs(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        concurrency = workflow.split("\nconcurrency:\n", 1)[1].split("\njobs:\n", 1)[0]
+        self.assertIn("queue: max", concurrency)
+        self.assertIn("cancel-in-progress: false", concurrency)
+        self.assertIn("github.event.pull_request.number", concurrency)
+        self.assertIn("github.ref", concurrency)
+
     def test_refresh_budget_matches_workflow_and_is_captured_before_checkout(self):
         refresh = WORKFLOW.read_text(encoding="utf-8").split("  refresh:\n", 1)[1].split("  deploy:\n", 1)[0]
         timeout_lines = [line.strip() for line in refresh.splitlines()

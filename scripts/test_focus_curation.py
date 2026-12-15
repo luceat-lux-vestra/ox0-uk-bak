@@ -670,7 +670,8 @@ class CollectorTest(unittest.TestCase):
                     for item in original_search(query)]
         with patch.object(self.api, "get", side_effect=get), patch.object(self.api, "search", side_effect=search):
             _, events, _ = fc.collect(self.api, self.p, NOW)
-            self.assertTrue(events)
+            self.assertTrue(any(e.source == "pr" and e.number == 7 and e.kind == "merged"
+                                for e in events))
 
     def test_wrong_pr_author_rejected(self):
         self.api.wrong_pr = True

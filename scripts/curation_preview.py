@@ -678,18 +678,22 @@ def commit_directory(source, target):
 
 def ensure_private_parents(path):
     """Create only missing parents; never chmod an existing directory."""
-    if path.is_dir():
-        return
-    if path.parent != path:
-        ensure_private_parents(path.parent)
-    try:
-        path.mkdir(mode=0o700)
-    except FileExistsError:
-        if not path.is_dir():
-            raise
-    else:
-        if os.name == "posix":
-            path.chmod(0o700)
+    missing = []
+    while not path.is_dir():
+        missing.append(path)
+        parent = path.parent
+        if parent == path:
+            break
+        path = parent
+    for directory in reversed(missing):
+        try:
+            directory.mkdir(mode=0o700)
+        except FileExistsError:
+            if not directory.is_dir():
+                raise
+        else:
+            if os.name == "posix":
+                directory.chmod(0o700)
 
 
 def make_public_directory(path, *, parents=False):

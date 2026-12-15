@@ -472,6 +472,27 @@ class SnapshotTest(unittest.TestCase):
             with self.assertRaisesRegex(core.CollectionError, "already exists"):
                 cp.build(self.p, None, None, NOW, target)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux path length required")
+    def test_deep_missing_parents_created_without_recursion(self):
+        with tempfile.TemporaryDirectory() as root:
+            parent = Path(root)
+            mode = parent.stat().st_mode
+            leaf = parent.joinpath(*(["d"] * 1050))
+            try:
+                cp.ensure_private_parents(leaf)
+                self.assertTrue(leaf.is_dir())
+                self.assertEqual(leaf.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(parent.stat().st_mode, mode)
+            finally:
+                # Avoid recursive cleanup in the test itself.
+                current = leaf
+                while current != parent:
+                    try:
+                        current.rmdir()
+                    except FileNotFoundError:
+                        pass
+                    current = current.parent
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux mode semantics required")
     def test_empty_inaccessible_staging_removed_without_recursive_open(self):
         with tempfile.TemporaryDirectory() as root:

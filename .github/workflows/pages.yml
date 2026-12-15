@@ -12,7 +12,9 @@ permissions: {}
 
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('ox0-pages-pr-{0}', github.event.pull_request.number) || format('ox0-pages-{0}', github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Ref groups are case-insensitive. Never replace an already queued main run.
+  queue: max
+  cancel-in-progress: false
 
 jobs:
   validate:

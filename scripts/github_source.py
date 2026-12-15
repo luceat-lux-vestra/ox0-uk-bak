@@ -129,7 +129,7 @@ def graphql_forbidden_throttled(error, limit):
         # HTTPError wraps the original HTTPResponse; preserve strict chunk
         # framing on real urllib responses rather than using decoded reads.
         response = error.fp if isinstance(error.fp, HTTPResponse) else error
-        result = decode_json(read_bounded(response, limit), "GitHub error")
+        result = decode_json(read_bounded(response, limit), "GitHub error", reject_duplicate_members=True)
     except (CollectionError, OSError, HTTPException):
         return False
     if not isinstance(result, dict):
@@ -187,7 +187,7 @@ class GitHub:
                     need(response.status == 200 and "Content-Range" not in response.headers,
                          "GitHub requires full HTTP 200 response")
                     raw = read_bounded(response, self.limits["max_response_bytes"])
-                    result = decode_json(raw, "GitHub")
+                    result = decode_json(raw, "GitHub", reject_duplicate_members=True)
                     if path == "/graphql" and graphql_throttled(result):
                         raise GitHubHTTPError(response.status, path, response.headers,
                                               graphql_throttle=True)
