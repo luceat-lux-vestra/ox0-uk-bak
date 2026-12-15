@@ -1,0 +1,52 @@
+name: ATS3 checker bootstrap compatibility
+on:
+  push:
+    branches: [diagnostics/ats3-capability]
+    paths: [.github/workflows/diagnose-ats3-bootstrap.yml]
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/ATS-Xanadu
+          ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/XATSHOME
+          ref: 0dd32fde0ec1ae11ba48cdc4663bac3b6e00ff4d
+          path: distribution
+          persist-credentials: false
+      - name: Isolate failing translation unit before any full build
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          cd "$XATSHOME/srcgen2/xsyncpy/srcgen1"
+          sourcefile=DATS/statyp2.dats
+          for root in "$XATSHOME" "$GITHUB_WORKSPACE/distribution"; do
+            for variant in 00_ats2 00_ats3 01_ats2 01_ats3; do
+              compiler="$root/xassets/JS/xats2js/bin/xats2js_jsemit${variant}_opt1.js"
+              test -s "$compiler" || continue
+              n="$(basename "$root")-$variant"
+              echo "=== PREFLIGHT $n ==="
+              set +e
+              timeout 30s node --stack-size=8801 "$compiler" "$sourcefile" > "$RUNNER_TEMP/$n.js" 2> "$RUNNER_TEMP/$n.err"
+              rc=$?
+              set -e
+              count=$(grep -Ec 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$RUNNER_TEMP/$n.err" || true)
+              echo "COMPILE_EXIT[$n]=$rc DIAGNOSTICS=$count"
+              grep -E 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR|Error:' "$RUNNER_TEMP/$n.err" | cut -c1-350 | sed -n '1,5p' || true
+              if [ "$rc" -eq 0 ] && [ "$count" -eq 0 ] && [ -s "$RUNNER_TEMP/$n.js" ] && node --check "$RUNNER_TEMP/$n.js"; then
+                echo "BOOTSTRAP_PREFLIGHT[$n]=PASS"
+              else
+                echo "BOOTSTRAP_PREFLIGHT[$n]=FAIL"
+              fi
+            done
+          done
+          echo 'Preflight only: one translation unit; no checker executable or linearity claim.'
