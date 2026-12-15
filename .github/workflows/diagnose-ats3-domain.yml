@@ -9,6 +9,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - name: Checkout experiment at exact triggering commit
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: experiment
+          persist-credentials: false
+      - name: Checkout frozen Python reference
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: 867efd668a39b2c59e98ce7ea36fcffdb05872db
+          path: reference
+          persist-credentials: false
       - name: Checkout pinned ATS3 distribution
         uses: actions/checkout@v7.0.1
         with:
@@ -22,85 +34,58 @@ jobs:
           set -euo pipefail
           export XATSHOME="$GITHUB_WORKSPACE/XATSHOME"
           cd "$RUNNER_TEMP"
-          cat > rank.dats <<'ATS'
-          #include "prelude/HATS/prelude_dats.hats"
-          #include "prelude/HATS/prelude_JS_dats.hats"
-          // Normalized fixture domain: id, timestamp rank, source rank, URL rank.
-          // Source and URL ranks preserve lexicographic order and equality.
-          datatype candidate = Candidate of (sint, sint, sint, sint)
-          fun before(x: candidate, y: candidate): bool =
-            let
-              val+ Candidate(_,tx,sx,ux) = x
-              val+ Candidate(_,ty,sy,uy) = y
-            in
-              if tx > ty then true else if tx < ty then false else
-              if sx < sy then true else if sx > sy then false else ux <= uy
-            end
-          fun insert(x: candidate, xs: list(candidate)): list(candidate) =
-            case+ xs of
-            | list_nil() => list_cons_(x,list_nil_())
-            | list_cons(y,ys) => if before(x,y) then list_cons_(x,xs)
-                                 else list_cons_(y,insert(x,ys))
-          fun rank(xs: list(candidate)): list(candidate) =
-            case+ xs of
-            | list_nil() => list_nil_()
-            | list_cons(x,ys) => insert(x,rank(ys))
-          fun contains(xs: list(sint), x: sint): bool =
-            case+ xs of
-            | list_nil() => false
-            | list_cons(y,ys) => if x = y then true else contains(ys,x)
-          fun pick(xs: list(candidate), sources: list(sint), urls: list(sint), remaining: sint): list(sint) =
-            if remaining <= 0 then list_nil_() else
-            case+ xs of
-            | list_nil() => list_nil_()
-            | list_cons(x,ys) =>
-              let val+ Candidate(id,_,s,u) = x in
-                if contains(sources,s) then pick(ys,sources,urls,remaining)
-                else if contains(urls,u) then pick(ys,sources,urls,remaining)
-                else list_cons_(id,pick(ys,list_cons_(s,sources),list_cons_(u,urls),remaining-1))
-              end
-          fun select(xs: list(candidate), slots: sint): list(sint) =
-            pick(rank(xs),list_nil_(),list_nil_(),slots)
-          ATS
-          # Independent normalized oracle mirrors latest_rank in scripts/curation_rank.py.
-          # Python is a test generator only; ATS owns the entire exercised domain core.
+          cp "$GITHUB_WORKSPACE/experiment/research/ats3/latest_rank.dats" rank.dats
+          export PYTHONPATH="$GITHUB_WORKSPACE/reference/scripts"
           python3 - <<'PY'
           from itertools import permutations
           from pathlib import Path
+          from datetime import datetime
+          from curation_rank import latest_rank
           import random
-          def oracle(rows, limit):
-              out, sources, urls = [], set(), set()
-              for ident, timestamp, source, url in sorted(rows, key=lambda r: (-r[1],r[2],r[3])):
-                  if source in sources or url in urls:
-                      continue
-                  out.append(ident)
-                  sources.add(source)
-                  urls.add(url)
-                  if len(out) == limit:
-                      break
-              return out
           def ats_list(rows):
               out = "list_nil_()"
               for r in reversed(rows):
                   out = "list_cons_(Candidate(" + ",".join(map(str,r)) + ")," + out + ")"
               return out
+          def fixture(rows):
+              return [{"id":i,"published":f"2026-01-{t:02d}T00:00:00Z",
+                       "source":f"source-{s}","url":f"https://example.invalid/{u}"}
+                      for i,t,s,u in rows]
+          def normalize(rows):
+              # Independent coordinate compression of exact UTC instants and strings.
+              times=[datetime.fromisoformat((r.get("sort_at") or r["published"]).replace("Z","+00:00")) for r in rows]
+              tr={v:i for i,v in enumerate(sorted(set(times)))}
+              sr={v:i for i,v in enumerate(sorted({r["source"] for r in rows}))}
+              ur={v:i for i,v in enumerate(sorted({r["url"] for r in rows}))}
+              return [(r["id"],tr[t],sr[r["source"]],ur[r["url"]]) for r,t in zip(rows,times)]
           cases = [([],1)]
           base = [(1,9,1,2),(2,10,1,3),(3,10,2,3),(4,10,2,1)]
-          cases += [(list(p),limit) for p in permutations(base) for limit in (1,2,4)]
-          cases += [([(1,3,1,1),(2,3,1,1)],2), ([(2,3,1,1),(1,3,1,1)],2)]
+          cases += [(fixture(list(p)),limit) for p in permutations(base) for limit in (1,2,4)]
+          cases += [(fixture([(1,3,1,1),(2,3,1,1)]),2), (fixture([(2,3,1,1),(1,3,1,1)]),2)]
           rng = random.Random(909)
           for _ in range(25):
               rows = [(i+1,rng.randint(1,5),rng.randint(1,4),rng.randint(1,4)) for i in range(rng.randint(0,8))]
-              cases.append((rows,rng.randint(1,5)))
+              cases.append((fixture(rows),rng.randint(1,5)))
+          precise = [
+              {"id":1,"published":"2026-01-01T00:00:00.000001Z","source":"a","url":"https://example.invalid/a"},
+              {"id":2,"published":"2026-01-01T09:00:00.000002+09:00","source":"b","url":"https://example.invalid/b"},
+              {"id":3,"published":"2025-12-31T23:00:00.000002-01:00","source":"A","url":"https://example.invalid/c"},
+              {"id":4,"published":"2020-01-01T00:00:00Z","sort_at":"2026-01-01T00:00:00.000003Z","source":"c","url":"https://example.invalid/d"},
+          ]
+          cases += [(list(p),limit) for p in permutations(precise) for limit in (1,2,4)]
           expected = []
           with Path("rank.dats").open("a") as f:
               for i,(rows,limit) in enumerate(cases):
                   label=f"CASE_{i:03d}="
-                  f.write(f'val () = printsln("{label}",select({ats_list(rows)},{limit}))\n')
-                  expected.append(label+"list("+",".join(map(str,oracle(rows,limit)))+")")
+                  f.write(f'val () = printsln("{label}",select({ats_list(normalize(rows))},{limit}))\n')
+                  result=latest_rank(rows,limit)
+                  expected.append(label+"list("+",".join(str(r["id"]) for r in result)+")")
+                  assert len(result)<=limit
+                  assert len({r["source"] for r in result})==len(result)
+                  assert len({r["url"] for r in result})==len(result)
               f.write("val () = console_log(the_print_store_flush((*void*)))\n")
           Path("expected.txt").write_text("\n".join(expected)+"\n")
-          print("ORACLE_CASES=",len(cases))
+          print("REFERENCE_CASES=",len(cases))
           PY
           compiler="$XATSHOME/xassets/JS/xats2js/bin/xats2js_jsemit01_ats3_opt1.js"
           runtime="$XATSHOME/xassets/JS/xats2js/runtime"
@@ -114,5 +99,5 @@ jobs:
           timeout 15s node rank.js > actual.raw
           sed '/^[[:space:]]*$/d' actual.raw > actual.txt
           diff -u expected.txt actual.txt
-          echo ATS3_NORMALIZED_LATEST_RANK=PASS
-          echo 'SCOPE=normalized bounded fixture inputs; not production timestamps, proof or native backend'
+          echo ATS3_REFERENCE_LATEST_RANK=PASS
+          echo 'SCOPE=normalized bounded fixtures against actual frozen reference; datetime normalization test-side, no formal proof/native backend'
