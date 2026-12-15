@@ -2,11 +2,12 @@ name: ATS3 pure domain core diagnostic
 on:
   push:
     branches: [diagnostics/ats3-domain-core]
+    paths: [.github/workflows/diagnose-ats3-domain.yml, 'research/ats3/**']
 permissions:
   contents: read
 jobs:
   domain:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - name: Checkout experiment at exact triggering commit
