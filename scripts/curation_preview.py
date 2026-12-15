@@ -720,7 +720,7 @@ def commit_directory(source, target):
 
 
 def ensure_private_parents(path):
-    """Create only missing parents; never chmod an existing directory."""
+    """Create missing private parents in the synchronous, single-threaded CLI."""
     missing = []
     while not path.is_dir():
         missing.append(path)
@@ -729,14 +729,19 @@ def ensure_private_parents(path):
             break
         path = parent
     for directory in reversed(missing):
+        # Set owner permissions at creation, not through a later pathname
+        # lookup that could follow a replacement symlink. The preview/refresh
+        # CLI performs directory setup synchronously, without other threads.
+        mask = os.umask(0o077) if os.name == "posix" else None
         try:
-            directory.mkdir(mode=0o700)
-        except FileExistsError:
-            if not directory.is_dir():
-                raise
-        else:
-            if os.name == "posix":
-                directory.chmod(0o700)
+            try:
+                directory.mkdir(mode=0o700)
+            except FileExistsError:
+                if not directory.is_dir():
+                    raise
+        finally:
+            if mask is not None:
+                os.umask(mask)
 
 
 def make_public_directory(path, *, parents=False):

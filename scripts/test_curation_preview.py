@@ -510,6 +510,24 @@ class SnapshotTest(unittest.TestCase):
             with self.assertRaisesRegex(core.CollectionError, "already exists"):
                 cp.build(self.p, None, None, NOW, target)
 
+    @unittest.skipUnless(cp.os.name == "posix", "POSIX mode semantics required")
+    def test_missing_private_parents_need_no_pathname_chmod(self):
+        with tempfile.TemporaryDirectory() as root:
+            parent = Path(root)
+            leaf = parent / "first" / "second"
+            old = cp.os.umask(0o777)
+            try:
+                with patch.object(Path, "chmod", side_effect=AssertionError("pathname chmod")):
+                    cp.ensure_private_parents(leaf)
+                self.assertEqual(leaf.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(leaf.parent.stat().st_mode & 0o777, 0o700)
+                with patch.object(Path, "mkdir", side_effect=PermissionError("denied")):
+                    with self.assertRaises(PermissionError):
+                        cp.ensure_private_parents(parent / "denied")
+            finally:
+                restored = cp.os.umask(old)
+                self.assertEqual(restored, 0o777)
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux path length required")
     def test_deep_missing_parents_created_without_recursion(self):
         with tempfile.TemporaryDirectory() as root:

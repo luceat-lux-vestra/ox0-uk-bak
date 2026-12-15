@@ -237,7 +237,7 @@ def xml_response_charset(content_type, *, context):
     if not content_type.strip(" \t"):
         return
     media = content_type.partition(";")[0].strip(" \t")
-    core.need(HTTP_MEDIA_TYPE.fullmatch(media) is not None and "*" not in media.split("/"),
+    core.need(HTTP_MEDIA_TYPE.fullmatch(media) is not None and "*" not in media,
               "invalid " + context + " Content-Type media type")
     live_text_charset(content_type, context=context)
 

@@ -102,6 +102,27 @@ class SiteValidationTest(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, "invalid public attribute characters"):
                         site.validate()
 
+    def test_datalist_template_scopes_do_not_leak(self):
+        original = self.html.read_text(encoding="utf-8")
+        for fragment, valid in (
+                ('<datalist><option value="English"><template><select>'
+                 '<option value="&#x4E2D;">English</option></select></template></datalist>', True),
+                ('<datalist><template><template><select><option value="&#x4E2D;">English</option>'
+                 '</select></template></template><option value="English"></datalist>', True),
+                ('<datalist><template/></datalist><select><option value="&#x4E2D;">English</option>'
+                 '</select></template><option value="&#x4E2D;"></datalist>', False),
+                ('<datalist><template><select><option value="English"></option></select>'
+                 '</template><option value="&#x4E2D;"></datalist>', False),
+                ('<template><datalist><option value="&#x4E2D;"></datalist></template>', False)):
+            with self.subTest(fragment=fragment):
+                self.html.write_text(original, encoding="utf-8")
+                self.insert_html(fragment)
+                if valid:
+                    site.validate()
+                else:
+                    with self.assertRaisesRegex(SystemExit, "invalid public attribute characters"):
+                        site.validate()
+
     def test_human_readable_aria_attributes(self):
         original = self.html.read_text(encoding="utf-8")
         for field in ("aria-valuetext", "aria-roledescription", "aria-placeholder",
