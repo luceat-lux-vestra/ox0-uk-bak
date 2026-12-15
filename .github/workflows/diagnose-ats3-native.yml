@@ -1,0 +1,97 @@
+name: ATS3 experimental native emitter diagnostic
+on:
+  push:
+    branches: [diagnostics/ats3-capability]
+    paths: [.github/workflows/diagnose-ats3-native.yml]
+permissions:
+  contents: read
+jobs:
+  native-emitter:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/ATS-Xanadu
+          ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/XATSHOME
+          ref: 0dd32fde0ec1ae11ba48cdc4663bac3b6e00ff4d
+          path: distribution
+          persist-credentials: false
+      - name: Build official XATS2XC tool with pinned compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          dist="$GITHUB_WORKSPACE/distribution"
+          cd "$XATSHOME"
+          node --version
+          git rev-parse HEAD
+          git ls-files 'xassets/JS/*/bin/*' | grep -E '(jsemit00|tcheck00)' || true
+          # Prefer the compiler assets selected by upstream's own Makefiles.
+          emitter="$XATSHOME/xassets/JS/xats2js/bin/xats2js_jsemit00_ats2_opt1.js"
+          checker="$XATSHOME/xassets/JS/xatsopt/bin/xatsopt_tcheck00_ats2_opt1.js"
+          if [ ! -s "$emitter" ]; then
+            emitter="$dist/xassets/JS/xats2js/bin/xats2js_jsemit00_ats3_opt1.js"
+          fi
+          if [ ! -s "$checker" ]; then
+            checker="$dist/xassets/JS/xatsopt/bin/xatsopt_tcheck00_ats3_opt1.js"
+          fi
+          test -s "$emitter"
+          test -s "$checker"
+          sha256sum "$emitter" "$checker"
+          # Sequential upstream build: generated symbol prefixes depend on make order.
+          mkdir -p srcgen2/BUILD/JS srcgen2/lib srcgen2/xats2xc/srcgen1/BUILD/JS srcgen2/xats2xc/srcgen1/lib
+          make -j1 -C srcgen2 -f Makefile_xjsemit lib2xatsopt XATS2JS_JSEMIT00="$emitter" XATSOPT_TCHECK00="$checker" > "$RUNNER_TEMP/xatsopt.log" 2>&1 || { tail -c 16000 "$RUNNER_TEMP/xatsopt.log"; exit 1; }
+          make -j1 -C srcgen2/xats2xc/srcgen1 -f Makefile lib2xats2xc XATS2JS_JSEMIT00="$emitter" XATSOPT_TCHECK00="$checker" > "$RUNNER_TEMP/xats2xc.log" 2>&1 || { tail -c 16000 "$RUNNER_TEMP/xats2xc.log"; exit 1; }
+          make -j1 -C srcgen2/xats2xc/srcgen1/UTIL -f Makefile xats2xc_xcemit01 XATS2JS_JSEMIT00="$emitter" XATSOPT_TCHECK00="$checker" > "$RUNNER_TEMP/xats2xc-util.log" 2>&1 || { tail -c 16000 "$RUNNER_TEMP/xats2xc-util.log"; exit 1; }
+          for f in "$RUNNER_TEMP/xatsopt.log" "$RUNNER_TEMP/xats2xc.log" "$RUNNER_TEMP/xats2xc-util.log"; do
+            if grep -Eq 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$f"; then
+              grep -E 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$f" | cut -c1-500 | sed -n '1,15p'
+              exit 1
+            fi
+          done
+          tool=srcgen2/xats2xc/srcgen1/UTIL/xats2xc_xcemit01_ats3.js
+          test -s "$tool"
+          node --check "$tool"
+          sha256sum "$tool"
+      - name: Inspect upstream XC runtime and generate native code
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          cd "$XATSHOME"
+          echo '=== Native runtime inventory ==='
+          git ls-files | grep -E '(/CATS/(XC|CC)/|xats2xc/.*(runtime|\.h$|\.c$|\.cpp$))' | sed -n '1,120p' || true
+          git grep -n -E '^[[:space:]]*#define[[:space:]]+(XATSBTF1|XCITbox0|XATS000_patck)' -- '*.h' '*.c' '*.cats' '*.hpp' || true
+          tool="$XATSHOME/srcgen2/xats2xc/srcgen1/UTIL/xats2xc_xcemit01_ats3.js"
+          cd "$XATSHOME/srcgen2/xats2xc/srcgen1/TEST"
+          mkdir -p OUTS
+          for n in test00 test01 test02; do
+            echo "=== XC $n ==="
+            set +e
+            timeout 90s node --stack-size=8801 "$tool" "${n}_xats2xc.dats" > "OUTS/${n}.xc" 2> "OUTS/${n}.err"
+            rc=$?
+            set -e
+            echo "EMIT_EXIT[$n]=$rc"
+            echo "EMIT_BYTES[$n]=$(wc -c < "OUTS/${n}.xc")"
+            grep -E 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR|Error:|Exception' "OUTS/${n}.err" | cut -c1-700 | sed -n '1,12p' || true
+            sed -n '1,70p' "OUTS/${n}.xc" | cut -c1-500
+            if [ "$rc" -eq 0 ] && [ -s "OUTS/${n}.xc" ]; then
+              # Raw output only. No fabricated runtime or handwritten lowering.
+              set +e
+              gcc -x c -fsyntax-only "OUTS/${n}.xc" > "OUTS/${n}.gcc.log" 2>&1
+              gcc_rc=$?
+              g++ -x c++ -fsyntax-only "OUTS/${n}.xc" > "OUTS/${n}.gpp.log" 2>&1
+              gpp_rc=$?
+              set -e
+              echo "RAW_C_SYNTAX_EXIT[$n]=$gcc_rc RAW_CPP_SYNTAX_EXIT=$gpp_rc"
+              sed -n '1,25p' "OUTS/${n}.gcc.log" | cut -c1-600
+              sed -n '1,25p' "OUTS/${n}.gpp.log" | cut -c1-600
+            fi
+          done
+          echo 'Code generation and raw syntax only; runtime linking, ELF execution and GC-free ownership remain separate gates.'
