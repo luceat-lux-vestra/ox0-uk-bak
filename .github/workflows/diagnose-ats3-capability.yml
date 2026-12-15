@@ -2,11 +2,12 @@ name: ATS3 capability diagnostic
 on:
   push:
     branches: [diagnostics/ats3-capability]
+    paths: [.github/workflows/diagnose-ats3-capability.yml]
 permissions:
   contents: read
 jobs:
   probe:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Checkout pinned upstream compiler source
@@ -253,7 +254,7 @@ jobs:
           echo 'Probe exit status is evidence only: no automatic language adoption or proof PASS.'
 
   ats2-baseline:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Install distro ATS2 compiler and record version
@@ -261,7 +262,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           apt-cache policy ats2-lang
-          sudo apt-get install -y --no-install-recommends ats2-lang=0.4.2-1.1 libcurl4-openssl-dev libjson-c-dev
+          sudo apt-get install -y --no-install-recommends ats2-lang=0.4.2-5 libcurl4-openssl-dev libjson-c-dev
           dpkg-query -W ats2-lang
           patscc --version
           patsopt --version
