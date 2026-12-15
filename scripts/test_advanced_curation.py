@@ -1358,6 +1358,27 @@ else:
                     self.assertIsNone(result)
                     self.assertEqual(reason, "ambiguous_page_metadata")
 
+    def test_foster_table_uncertainty_ends_at_table_boundary(self):
+        prefix = self.html(date=None).replace("</html>", "<body>")
+        date = f'<time itemprop="datePublished" datetime="{PAST}"></time>'
+        rdfa = f'<meta property="article:published_time" content="{PAST}">'
+        for owner, evidence in (("itemscope", date), ('about="/related"', rdfa)):
+            table = f"<table><div {owner}><tr><td></td></tr></table>"
+            for fragment in (table, "<template>" + table + "</template>"):
+                with self.subTest(fragment=fragment, evidence=evidence):
+                    result, reason = publications.verify_publication(
+                        Client(prefix + fragment + evidence + "</body></html>"),
+                        self.row, self.source, self.cfg, NOW)
+                    self.assertIsNone(reason)
+                    self.assertEqual(result["date_source"], "page_publication_metadata")
+            # Closing the table must not erase an earlier ambiguous candidate.
+            fragment = table.replace("<td></td>", "<td>" + evidence + "</td>")
+            result, reason = publications.verify_publication(
+                Client(prefix + fragment + evidence + "</body></html>"),
+                self.row, self.source, self.cfg, NOW)
+            self.assertIsNone(result)
+            self.assertEqual(reason, "ambiguous_page_metadata")
+
     def test_shared_foreign_formatting_name_is_conservatively_unsupported(self):
         prefix = self.html().replace("</html>", "<body>")
         fragment = '<p><a>first</p><svg><a href="#diagram"><path/></a></svg>'

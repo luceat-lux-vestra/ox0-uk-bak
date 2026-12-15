@@ -414,7 +414,9 @@ class SnapshotTest(unittest.TestCase):
                 template = self.template.replace("Current Focus</h2>", replacement + "</h2>")
                 with self.assertRaisesRegex(core.CollectionError, "template marker accessible heading"):
                     cp.render(self.p, self.s, NOW, template)
-        for replacement in ("Current Focus", "<span>Current <strong>Focus</strong></span>"):
+        for replacement in ("Current Focus", "<span>Current <strong>Focus</strong></span>",
+                            '<abbr title="Current Focus">Focus</abbr>',
+                            "<u>Focus</u>", "<samp>Focus</samp>", "<kbd>Focus</kbd>"):
             template = self.template.replace("Current Focus</h2>", replacement + "</h2>")
             self.assertIn(replacement, cp.render(self.p, self.s, NOW, template))
 

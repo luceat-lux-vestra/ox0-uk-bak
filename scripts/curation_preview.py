@@ -536,7 +536,9 @@ class TemplateMarkers(HTMLParser):
             return
         heading, depth = self.active_heading
         # Ordinary text and visible inline formatting only.
-        if all(tag in {"h2", "span", "em", "strong", "b", "i", "small", "mark", "code"}
+        if all(tag in {"h2", "span", "em", "strong", "b", "i", "small", "mark", "code",
+                       "abbr", "bdi", "bdo", "cite", "data", "dfn", "kbd", "q", "s",
+                       "samp", "sub", "sup", "time", "u", "var"}
                and not ({"hidden", "inert", "popover", "style", "aria-label",
                          "aria-labelledby", "role"} & attrs.keys())
                and (attrs.get("aria-hidden") or "").strip().lower() != "true"

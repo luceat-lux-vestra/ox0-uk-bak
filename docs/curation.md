@@ -122,7 +122,9 @@ remain conservative. Independent evidence remains usable when no affected
 candidate is encountered. Template end tags cannot remove an outer owner.
 Date and RDFa ownership affected by possible table foster-parenting outside
 cells and captions is rejected rather than guessed, including uncertainty
-that carries into a subsequently opened row, cell or caption. A foreign end
+that carries into a subsequently opened row, cell or caption. Structural
+uncertainty is scoped to the active table, excludes inert templates, and
+does not erase ambiguity of previously encountered evidence. A foreign end
 tag that may reach an active or detached HTML formatting element is an
 unsupported namespace transition, even when the foreign root later closes.
 Ordinary foreign elements are not individually tracked; consequently a

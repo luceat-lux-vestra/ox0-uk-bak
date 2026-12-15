@@ -325,6 +325,10 @@ class PageMeta(HTMLParser):
         # paragraph/table transition has a known possible owner.
         self.uncertain_table_items = set()
         self.uncertain_table_subjects = set()
+        # Structural foster-parenting uncertainty belongs to an active table,
+        # unlike detached formatting which may be reconstructed later.
+        self.foster_table_items = set()
+        self.foster_table_subjects = set()
         # Keep the bounded original document for evidence text callbacks,
         # which HTMLParser otherwise supplies only after entity decoding.
         self.document = ""
@@ -403,6 +407,9 @@ class PageMeta(HTMLParser):
         while len(self.html_ancestors) > index:
             position = len(self.html_ancestors) - 1
             closed = self.html_ancestors.pop()
+            if closed == "table":
+                self.foster_table_items.discard(position)
+                self.foster_table_subjects.discard(position)
             may_reconstruct = (not self.template_depth and
                                (adoption or (closed in self.RECONSTRUCTABLE
                                              and (not explicit or position != index))))
@@ -607,7 +614,7 @@ class PageMeta(HTMLParser):
             self.close_implied({"tr"}, {"table", "template", "html"})
         if tag in {"thead", "tbody", "tfoot"}:
             self.close_implied({"thead", "tbody", "tfoot"}, {"table", "template", "html"})
-        if tag in {"caption", "colgroup", "thead", "tbody", "tfoot", "tr", "td", "th"}:
+        if not self.template_depth and tag in {"caption", "colgroup", "thead", "tbody", "tfoot", "tr", "td", "th"}:
             # A structural table token may pop foster-parented wrappers before
             # entering a row/cell. Preserve uncertainty across the transition,
             # rather than letting the new cell mask the table-mode ambiguity.
@@ -617,12 +624,12 @@ class PageMeta(HTMLParser):
                             if name in self.html_positions), default=-1)
             if table and table[-1] > boundary:
                 structural = {"table", "thead", "tbody", "tfoot", "tr", "colgroup"}
-                self.uncertain_microdata_scope |= bool(
-                    self.scope_positions and self.scope_positions[-1] > table[-1]
-                    and self.html_ancestors[self.scope_positions[-1]] not in structural)
-                self.uncertain_subject_scope |= bool(
-                    self.subject_positions and self.subject_positions[-1] > table[-1]
-                    and self.html_ancestors[self.subject_positions[-1]] not in structural)
+                if (self.scope_positions and self.scope_positions[-1] > table[-1]
+                        and self.html_ancestors[self.scope_positions[-1]] not in structural):
+                    self.foster_table_items.add(table[-1])
+                if (self.subject_positions and self.subject_positions[-1] > table[-1]
+                        and self.html_ancestors[self.subject_positions[-1]] not in structural):
+                    self.foster_table_subjects.add(table[-1])
         if tag not in {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
                        "meta", "param", "source", "track", "wbr"}:
             if any(key == "itemscope" for key, _ in attrs):
@@ -712,8 +719,10 @@ class PageMeta(HTMLParser):
         # Keep independent Open Graph evidence usable when only Microdata
         # ownership is uncertain and no affected candidate is encountered.
         prop = data.get("property")
-        uncertain_item = self.uncertain_microdata_scope or bool(self.uncertain_table_items)
-        uncertain_subject = self.uncertain_subject_scope or bool(self.uncertain_table_subjects)
+        uncertain_item = (self.uncertain_microdata_scope or bool(self.uncertain_table_items)
+                          or bool(self.foster_table_items))
+        uncertain_subject = (self.uncertain_subject_scope or bool(self.uncertain_table_subjects)
+                             or bool(self.foster_table_subjects))
         # Metadata in table insertion modes outside a cell or caption may
         # be foster-parented before the table. A scoped suffix is therefore
         # not reliable evidence for either presence or absence of a date.
