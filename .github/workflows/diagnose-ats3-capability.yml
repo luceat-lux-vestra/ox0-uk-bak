@@ -231,6 +231,25 @@ jobs:
           for name in probe_template probe_hkt_unary probe_applicative; do
             probe "$name"
           done
+          cat > probe_hkt_bind.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype maybe(a:t0) = Nothing of () | Just of a
+          datatype bag(a:t0) = Empty of () | Item of (a, bag(a))
+          fun<f:(t0)->t0><a:t0><b:t0>
+          bind_generic(xs: f(a), k: a -> f(b), op: (f(a), a -> f(b)) -> f(b)): f(b) = op(xs,k)
+          fun<a:t0><b:t0> maybe_bind(xs: maybe(a), k: a -> maybe(b)): maybe(b) =
+            case+ xs of | Nothing() => Nothing() | Just(x) => k(x)
+          fun<a:t0> bag_append(xs: bag(a), ys: bag(a)): bag(a) =
+            case+ xs of | Empty() => ys | Item(x, rest) => Item(x, bag_append<a>(rest,ys))
+          fun<a:t0><b:t0> bag_bind(xs: bag(a), k: a -> bag(b)): bag(b) =
+            case+ xs of | Empty() => Empty() | Item(x, rest) => bag_append<b>(k(x),bag_bind<a><b>(rest,k))
+          val+ Just(s) = bind_generic<maybe><sint><strn>(Just(42), lam(x: sint) => Just("ok"), lam(xs: maybe(sint), k: sint -> maybe(strn)) => maybe_bind<sint><strn>(xs,k))
+          val+ Item(n, Item(m, Empty())) = bind_generic<bag><sint><sint>(Item(20,Item(21,Empty())), lam(x: sint) => Item(x+1,Empty()), lam(xs: bag(sint), k: sint -> bag(sint)) => bag_bind<sint><sint>(xs,k))
+          val () = printsln("GENERIC_BIND=", s, ",", n, ",", m)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          probe probe_hkt_bind
           echo 'Probe exit status is evidence only: no automatic language adoption or proof PASS.'
 
   ats2-baseline:
@@ -242,7 +261,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           apt-cache policy ats2-lang
-          sudo apt-get install -y --no-install-recommends ats2-lang
+          sudo apt-get install -y --no-install-recommends ats2-lang=0.4.2-1.1 libcurl4-openssl-dev libjson-c-dev
           dpkg-query -W ats2-lang
           patscc --version
           patsopt --version
@@ -292,3 +311,94 @@ jobs:
             fi
           done
           echo ATS2_NEGATIVE_CONTROLS_REJECTED=PASS
+
+      - name: Native proof erasure and resource controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          patsopt -o ats2_proof.c -d ats2_ok.dats
+          sed '/prval pf = add_proof{20,22}()/d' ats2_ok.dats > ats2_no_proof.dats
+          patsopt -o ats2_no_proof.c -d ats2_no_proof.dats
+          echo '=== proof name references in generated C (inspect, not a proof by grep) ==='
+          grep -nE 'add_proof|ADD_intro' ats2_proof.c | head -n 20 || true
+          nm -a ats2_ok > ats2.symbols
+          if grep -E 'add_proof|ADD_intro' ats2.symbols; then
+            echo PROOF_RUNTIME_SYMBOL=FOUND
+          else
+            echo PROOF_RUNTIME_SYMBOL=ABSENT
+          fi
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          for name in ("ats2_proof.c", "ats2_no_proof.c"):
+              s = Path(name).read_text()
+              s = re.sub(r'/\*.*?\*/', '', s, flags=re.S)
+              s = re.sub(r'(?m)^\s*#line.*$', '', s)
+              print(name, "proof identifier outside comments:", bool(re.search(r'\b(?:add_proof|ADD_intro)\b',s)))
+          PY
+          sed 's/val result = consume(t)/val result = n/' ats2_ok.dats > ats2_bad_leak.dats
+          sed 's/val result = consume(t)/val result = if n > 0 then consume(t) else n/' ats2_ok.dats > ats2_bad_branch.dats
+          for name in ats2_bad_leak ats2_bad_branch; do
+            echo "=== CHECK $name ==="
+            if patsopt -tc -d "$name.dats" > "$name.log" 2>&1; then
+              echo "UNEXPECTED_ACCEPTANCE[$name]"
+              exit 1
+            else
+              rc=$?
+              echo "REJECT_EXIT[$name]=$rc"
+              cat "$name.log"
+            fi
+          done
+      - name: Native ATS2 higher-kinded and direct-style functional probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          cat > ats2_hkt.dats <<'ATS'
+          #include "share/atspre_staload.hats"
+          datatype box(a:t@ype) = Box of a
+          datatype wrap(a:t@ype) = Wrap of a
+          fun{f:t@ype -> type}{a:t@ype} hid(x: f(a)): f(a) = x
+          implement main0() = let
+            val+ Box(x) = hid{box}{int}(Box(42))
+            val+ Wrap(y) = hid{wrap}{string}(Wrap("ats"))
+          in println!("ATS2_HKT=", x, ",", y) end
+          ATS
+          # This exploratory HKT probe uses persistent allocations and is
+          # not evidence of leak-free application ownership.
+          set +e
+          patscc -DATS_MEMALLOC_LIBC -o ats2_hkt ats2_hkt.dats > ats2_hkt.log 2>&1
+          rc=$?
+          set -e
+          echo "ATS2_HKT_COMPILE_EXIT=$rc"
+          cat ats2_hkt.log
+          if [ "$rc" -eq 0 ]; then ./ats2_hkt; fi
+      - name: Native library interoperability smoke (not ownership acceptance)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          pkg-config --modversion libcurl json-c
+          cat > ats2_ffi.dats <<'ATS'
+          #include "share/atspre_staload.hats"
+          %{^
+          #include <curl/curl.h>
+          #include <json-c/json.h>
+          %}
+          extern fun curl_version_text(): string = "mac#curl_version"
+          extern fun json_version_text(): string = "mac#json_c_version"
+          implement main0() = let
+            val curl = curl_version_text()
+            val json = json_version_text()
+          in
+            println!("ATS2_CURL=", curl);
+            println!("ATS2_JSON=", json)
+          end
+          ATS
+          patscc -DATS_MEMALLOC_LIBC -o ats2_ffi ats2_ffi.dats $(pkg-config --cflags --libs libcurl json-c)
+          ./ats2_ffi | tee ats2_ffi.out
+          grep -E '^ATS2_CURL=libcurl/' ats2_ffi.out
+          grep -E '^ATS2_JSON=[0-9]' ats2_ffi.out
+          ldd ats2_ffi
+          echo NATIVE_FFI_LINK_SMOKE=PASS
