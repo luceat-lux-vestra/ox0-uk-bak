@@ -1,7 +1,6 @@
 """Validate the public contract and optionally stage an explicit Pages artifact."""
 import argparse
-from html import unescape
-from html.parser import HTMLParser
+from html_tree import HTML, HTMLTreeError, parse_html
 from pathlib import Path
 import re
 import shutil
@@ -64,23 +63,17 @@ def check_public_text(value, context):
     require(public_text_allowed(value), f"operations host in {context}")
 
 
-class Site(HTMLParser):
-    # Text-only elements must not introduce template scopes. Foreign
-    # template/datalist contexts are outside the authored site contract.
-    CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + (
-        "title", "textarea", "xmp", "noembed", "noframes")
-    RCDATA = frozenset({"title", "textarea"})
-    # Static decorations only. Exclude namespace integration, interactive
-    # foreign links, HTML breakout tokens and unsupported foreign markup.
+class Site:
+    """Validate authored-site policy on the HTML5 tree, not tokenizer state."""
     FOREIGN_DECORATION = frozenset(
         "svg math g path rect circle ellipse line polyline polygon title desc defs "
         "lineargradient radialgradient stop clippath mask text tspan "
         "mrow mi mn mo ms mtext mspace mfrac msqrt mroot msub msup msubsup "
         "mover munder munderover mtable mtr mtd".split())
     FOREIGN_TEXT = frozenset({"title", "desc", "mi", "mn", "mo", "ms", "mtext"})
+    TEXT_ONLY = frozenset({"title", "textarea", "xmp", "noembed", "noframes"})
 
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
+    def __init__(self):
         self.ids = set()
         self.document_ids = set()
         self.links = set()
@@ -89,113 +82,85 @@ class Site(HTMLParser):
         self.h1 = 0
         self.main = 0
         self.text = []
-        # Template contents use a separate suggestion-list context.
-        self.datalist_scopes = [0]
-        self.foreign_roots = []
-        self.foreign_elements = []
-        self.text_context = None
+        self.parts = []
 
-    def set_cdata_mode(self, tag, *args, **kwargs):
-        if not self.foreign_roots:
-            self.text_context = tag
-            super().set_cdata_mode(tag, *args, **kwargs)
-
-    def handle_endtag(self, tag):
-        if self.text_context == tag:
-            self.text_context = None
-        if self.foreign_roots:
-            require(tag not in {"template", "datalist"},
-                    "unsupported foreign template or datalist")
-            require(self.foreign_elements and tag == self.foreign_elements[-1],
-                    "unbalanced foreign decoration")
-            self.foreign_elements.pop()
-            if tag in {"svg", "math"}:
-                require(tag == self.foreign_roots[-1], "unbalanced foreign root")
-                self.foreign_roots.pop()
-            return
-        if tag == "template" and len(self.datalist_scopes) > 1:
-            self.datalist_scopes.pop()
-        elif tag == "datalist" and self.datalist_scopes[-1]:
-            self.datalist_scopes[-1] -= 1
+    def feed(self, data):
+        self.parts.append(data)
 
     def close(self):
-        super().close()
-        require(not self.foreign_roots and self.text_context is None,
-                "unclosed foreign or text-only context")
+        source = "".join(self.parts)
+        try:
+            tree = parse_html(source)
+        except HTMLTreeError as exc:
+            raise SystemExit("FAIL: HTML parser unavailable or failed") from exc
+        nodes = tree["nodes"]
+        require("duplicate-attribute" not in tree["errors"], "duplicate attribute")
+        foreign_context = []
+        datalist_context = []
+        has_foreign = False
+        for node in nodes:
+            parent = node["parent"]
+            tag = node["name"].lower()
+            foreign = node["ns"] is not None and node["ns"] != HTML
+            inherited_foreign = parent >= 0 and foreign_context[parent]
+            foreign_context.append(foreign or inherited_foreign)
+            has_foreign |= foreign
+            datalist = (parent >= 0 and node["name"] != "#document-fragment"
+                        and datalist_context[parent])
+            datalist_context.append(datalist or (tag == "datalist" and not foreign))
+            if tag == "#text":
+                data = node["text"]
+                check_public_text(data, "HTML text")
+                self.text.append(data)
+                continue
+            if node["ns"] is None:
+                continue
+            attrs = dict(node["attrs"])
+            if foreign or inherited_foreign:
+                require(foreign and tag in self.FOREIGN_DECORATION and
+                        not (inherited_foreign and nodes[parent]["name"].lower() in self.FOREIGN_TEXT),
+                        "unsupported foreign decoration")
+                start = node["start"]
+                require(start is not None and (node["end"] is not None or
+                        source[start[0]:start[1]].endswith("/>")),
+                        "unclosed foreign or text-only context")
+            elif tag in self.TEXT_ONLY:
+                require(node["end"] is not None, "unclosed foreign or text-only context")
+            self.check_element(tag, attrs, node, foreign_context[-1], datalist)
+        # An authored site must not rely on error recovery; bare fragments
+        # used by the validator API may omit the document type.
+        errors = set(tree["errors"]) - {"missing-doctype"}
+        require(not errors, "unsupported foreign decoration or invalid HTML structure"
+                if has_foreign else "invalid HTML structure")
 
-    def handle_startendtag(self, tag, attrs):
-        # HTML does not honor self-closing syntax on these elements.
-        self.handle_starttag(tag, attrs)
-        if tag in self.CDATA_CONTENT_ELEMENTS and not self.foreign_roots:
-            # A slash does not close an HTML text-only element.
-            self.set_cdata_mode(tag)
-        elif tag not in {"datalist", "template"}:
-            self.handle_endtag(tag)
-
-    def handle_data(self, data):
-        if self.text_context in self.RCDATA:
-            data = unescape(data)
-        check_public_text(data, "HTML text")
-        self.text.append(data)
-
-    def handle_starttag(self, tag, attrs):
-        require(len(attrs) == len({key for key, _ in attrs}),
-                f"duplicate attribute on {tag}")
-        attrs = dict(attrs)
-        # Reject namespace-dependent scope changes rather than treating
-        # foreign elements as inert HTML or implementing HTML tree repair.
-        if self.foreign_roots:
-            require(tag not in {"template", "datalist"},
-                    "unsupported foreign template or datalist")
-            require(tag in self.FOREIGN_DECORATION and
-                    self.foreign_elements[-1] not in self.FOREIGN_TEXT,
-                    "unsupported foreign decoration")
-        if self.foreign_roots or tag in {"svg", "math"}:
-            self.foreign_elements.append(tag)
-        if tag in {"svg", "math"}:
-            self.foreign_roots.append(tag)
-        if tag == "template":
-            self.datalist_scopes.append(0)
-        elif tag == "datalist":
-            self.datalist_scopes[-1] += 1
-        # HTML input type keywords use ASCII case-insensitive matching.
+    def check_element(self, tag, attrs, node, foreign, datalist):
         input_type = attrs.get("type") or "text"
         non_display_input = input_type.isascii() and input_type.lower() in NON_DISPLAY_INPUT_TYPES
         for key, value in attrs.items():
-            if value is not None:
-                check_public_text(unquote(value), f"HTML attribute on {tag}")
-                # HTMLParser has decoded character references. All attribute
-                # values share the public character contract, including ARIA.
-                require(public_characters_allowed(value), f"invalid public attribute characters: {key}")
-                display = key in DISPLAY_ATTRIBUTES or (key == "abbr" and tag == "th") or (key == "value" and tag == "input" and
-                    not non_display_input) or (key == "value" and tag == "option" and
-                    self.datalist_scopes[-1] > 0) or (
-                    key == "content" and tag == "meta" and
-                    ((attrs.get("name") or "").lower() in DISPLAY_META_NAMES or
-                     (attrs.get("property") or "").lower() in SOCIAL_DISPLAY_METADATA))
-                if display:
-                    require(public_display_allowed(value), f"invalid public attribute characters: {key}")
+            check_public_text(unquote(value), f"HTML attribute on {tag}")
+            require(public_characters_allowed(value), f"invalid public attribute characters: {key}")
+            display = key in DISPLAY_ATTRIBUTES or (key == "abbr" and tag == "th") or (
+                key == "value" and tag == "input" and not non_display_input) or (
+                key == "value" and tag == "option" and datalist) or (
+                key == "content" and tag == "meta" and
+                ((attrs.get("name") or "").lower() in DISPLAY_META_NAMES or
+                 (attrs.get("property") or "").lower() in SOCIAL_DISPLAY_METADATA))
+            if display:
+                require(public_display_allowed(value), f"invalid public attribute characters: {key}")
         require(tag not in {"script", "iframe", "object", "embed", "noscript", "plaintext"},
                 f"runtime content: {tag}")
-        require(not any(key.startswith("on") for key in attrs),
-                f"inline event handler on {tag}")
-        # Navigation requires a displayed document target, not a template
-        # element or one of its inert descendants. Still check all attributes.
-        active = len(self.datalist_scopes) == 1
-        active_html = active and not self.foreign_roots
+        require(not any(key.startswith("on") for key in attrs), f"inline event handler on {tag}")
+        active = not node["inert"]
+        active_html = active and not foreign and tag != "template"
         if "id" in attrs:
             ident = attrs["id"]
             require(ident, "duplicate or empty id")
-            # The outer template element belongs to the document ID
-            # namespace, even though it is not a usable navigation target.
-            if active or (tag == "template" and len(self.datalist_scopes) == 2):
+            if active:
                 require(ident not in self.document_ids, f"duplicate or empty id: {ident}")
                 self.document_ids.add(ident)
             if active_html:
                 self.ids.add(ident)
-        # Foreign elements share document ID uniqueness, but cannot
-        # supply the authored HTML navigation and landmark contract.
-        if active_html and tag == "html":
+        if active_html and tag == "html" and node["start"] is not None:
             require(attrs.get("lang"), "missing document language")
         if active_html and tag == "h1":
             self.h1 += 1
@@ -203,8 +168,7 @@ class Site(HTMLParser):
             self.main += 1
         if tag == "a":
             href = attrs.get("href") or ""
-            require(navigation_allowed(href),
-                    f"unsupported navigation: {href}")
+            require(navigation_allowed(href), f"unsupported navigation: {href}")
             if active_html:
                 self.links.add(href)
         if active_html and tag == "link" and attrs.get("rel") == "canonical":

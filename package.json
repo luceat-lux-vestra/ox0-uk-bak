@@ -1,0 +1,7 @@
+{
+  "name": "ox0-uk-build",
+  "private": true,
+  "dependencies": {
+    "parse5": "8.1.1"
+  }
+}
