@@ -1,0 +1,178 @@
+name: ATS3 advanced functional feature matrix
+on:
+  push:
+    branches: [diagnostics/ats3-capability]
+    paths: [.github/workflows/diagnose-ats3-advanced-fp.yml]
+permissions:
+  contents: read
+jobs:
+  advanced-fp:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/ATS-Xanadu
+          ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          path: source
+          persist-credentials: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          key: ats3-compiler-ubuntu2604-v1-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
+          fail-on-cache-miss: true
+      - name: Verify compiler identity and run independent feature controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          test "$(git -C "$XATSHOME" rev-parse HEAD)" = 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          cd "$XATSHOME"
+          sha256sum -c <<'SHA'
+          10b6da30b879cf7573352db135d6bd025ce1502599fee0185350e2102dfbc528  srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          434b059245dd8b01625120cbca7d419e82c1e7225513caaf328a40c798332be0  srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+          SHA
+          compiler="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js"
+          checker="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck01_ats2.js"
+          runtime="$XATSHOME/srcgen2/xats2js/srcgenx/xshared/runtime"
+          cd "$RUNNER_TEMP"
+          mkdir advanced-fp
+          cd advanced-fp
+          cat > hkt_map.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype maybe(a:t0) = Nothing of () | Just of a
+          datatype box(a:t0) = Box of a
+          fun<f:(t0)->t0><a:t0><b:t0>
+          fmap(xs: f(a), k: a -> b, op: (f(a), a -> b) -> f(b)): f(b) = op(xs,k)
+          fun<a:t0><b:t0> maybe_map(xs: maybe(a), k: a -> b): maybe(b) =
+            case+ xs of | Nothing() => Nothing() | Just(x) => Just(k(x))
+          fun<a:t0><b:t0> box_map(xs: box(a), k: a -> b): box(b) =
+            let val+ Box(x) = xs in Box(k(x)) end
+          val+ Just(s) = fmap<maybe><sint><strn>(Just(42),lam(x:sint) => "ats",lam(xs:maybe(sint),k:sint->strn) => maybe_map<sint><strn>(xs,k))
+          val+ Box(n) = fmap<box><strn><sint>(Box("ats"),lam(x:strn) => 42,lam(xs:box(strn),k:strn->sint) => box_map<strn><sint>(xs,k))
+          val+ Nothing() = fmap<maybe><sint><strn>(Nothing(),lam(x:sint) => "bad",lam(xs:maybe(sint),k:sint->strn) => maybe_map<sint><strn>(xs,k))
+          val () = printsln("HKT_MAP=",s,",",n)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > hkt_apply.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype maybe(a:t0) = Nothing of () | Just of a
+          datatype box(a:t0) = Box of a
+          fun<f:(t0)->t0><a:t0><b:t0>
+          apply(fs: f(a -> b), xs: f(a), op: (f(a -> b), f(a)) -> f(b)): f(b) = op(fs,xs)
+          fun<a:t0><b:t0> maybe_apply(fs: maybe(a -> b), xs: maybe(a)): maybe(b) =
+            case+ fs of | Nothing() => Nothing() | Just(k) =>
+              (case+ xs of | Nothing() => Nothing() | Just(x) => Just(k(x)))
+          fun<a:t0><b:t0> box_apply(fs: box(a -> b), xs: box(a)): box(b) =
+            let val+ Box(k) = fs val+ Box(x) = xs in Box(k(x)) end
+          val+ Just(s) = apply<maybe><sint><strn>(Just(lam(x:sint) => "ats"),Just(42),lam(fs:maybe(sint->strn),xs:maybe(sint)) => maybe_apply<sint><strn>(fs,xs))
+          val+ Box(n) = apply<box><strn><sint>(Box(lam(x:strn) => 42),Box("ats"),lam(fs:box(strn->sint),xs:box(strn)) => box_apply<strn><sint>(fs,xs))
+          val+ Nothing() = apply<maybe><sint><strn>(Nothing(),Just(42),lam(fs:maybe(sint->strn),xs:maybe(sint)) => maybe_apply<sint><strn>(fs,xs))
+          val () = printsln("HKT_APPLY=",s,",",n)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > list_laws.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun<a:t0> pure(x:a): list(a) = list_cons_(x,list_nil_())
+          fun<a:t0><b:t0> bind(xs:list(a), k:a->list(b)): list(b) =
+            case+ xs of | list_nil() => list_nil_() | list_cons(x,rest) => list_append<b>(k(x),bind<a><b>(rest,k))
+          fun same(xs:list(sint),ys:list(sint)):bool =
+            case+ xs of
+            | list_nil() => (case+ ys of | list_nil() => true | list_cons(_,_) => false)
+            | list_cons(x,xt) => (case+ ys of | list_nil() => false | list_cons(y,yt) => if x = y then same(xt,yt) else false)
+          fun f(x:sint):list(sint) = if x > 0 then list_make_2val(x,x+1) else list_nil_()
+          fun g(x:sint):list(sint) = list_make_2val(x*2,x*3)
+          fun both(x:bool,y:bool):bool = if x then y else false
+          fun check(m:list(sint),x:sint):bool =
+            both(same(bind<sint><sint>(pure<sint>(x),f),f(x)),
+            both(same(bind<sint><sint>(m,lam(a:sint) => pure<sint>(a)),m),
+            same(bind<sint><sint>(bind<sint><sint>(m,f),g),bind<sint><sint>(m,lam(a:sint) => bind<sint><sint>(f(a),g)))))
+          val ok = both(check(list_nil_(),0),both(check(pure<sint>(1),1),check(list_make_3val(0,2,2),2)))
+          val () = if ok then printsln("LIST_LAWS=PASS") else printsln("LIST_LAWS=FAIL")
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > inference.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun<a:t0> ident(x:a):a = x
+          val x = ident(42)
+          val y = ident("ats")
+          val () = printsln("INFERENCE=",x,",",y)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          sed 's/val x = ident(42)/val x: strn = ident(42)/' inference.dats > inference_bad.dats
+          cat > pattern_ok.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype choice = Left of sint | Right of sint
+          fun read(x:choice):sint = case+ x of
+            | Left(n) => n
+            | Right(n) => n
+          val () = printsln("PATTERN=",read(Right(42)))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          sed '/| Right(n) => n/d' pattern_ok.dats > pattern_bad.dats
+          cat > tailrec.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun loop(n:sint,acc:sint):sint = if n > 0 then loop(n-1,acc+1) else acc
+          val () = printsln("TAILREC=",loop(100000,0))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > effect_ok.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun pure_add(x:sint):<0> sint = x+1
+          val () = printsln("PURE=",pure_add(41))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          sed 's/= x+1/= let val () = printsln("SIDE_EFFECT") in x+1 end/' effect_ok.dats > effect_bad.dats
+          pattern='PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR'
+          probe() {
+            local n="$1" expected="$2" cr er rr
+            echo "=== PROBE $n ==="
+            set +e
+            timeout 45s node --stack-size=8801 "$checker" "$n.dats" > "$n.check.out" 2> "$n.check.err"
+            cr=$?
+            timeout 45s node --stack-size=8801 "$compiler" "$n.dats" > "$n.emit.js" 2> "$n.emit.err"
+            er=$?
+            set -e
+            echo "CHECK_EXIT[$n]=$cr EMIT_EXIT=$er"
+            for phase in check emit; do
+              echo "DIAGNOSTICS[$n/$phase]=$(grep -Ec "$pattern" "$n.$phase.err" || true)"
+              grep -Ei "$pattern|warning|non.exhaustive|uncovered|Error:|Exception" "$n.$phase.err" | cut -c1-500 | sed -n '1,10p' || true
+            done
+            if [ "$cr" -ne 0 ] || [ "$er" -ne 0 ] || grep -Eq "$pattern" "$n.check.err" "$n.emit.err" || [ ! -s "$n.emit.js" ]; then
+              echo "PROBE[$n]=DIAGNOSTIC_OR_BUILD_FAILURE"
+              return 0
+            fi
+            cat "$runtime/xats2js_js1emit.js" "$runtime/srcgen2_precats.js" "$runtime/srcgen2_prelude.js" "$n.emit.js" > "$n.js"
+            set +e
+            node --check "$n.js" && timeout 15s node "$n.js" > "$n.out" 2> "$n.run.err"
+            rr=$?
+            set -e
+            cat "$n.out" 2>/dev/null || true
+            sed -n '1,8p' "$n.run.err" 2>/dev/null || true
+            echo "RUNTIME_EXIT[$n]=$rr"
+            if [ "$rr" -eq 0 ] && [ "$(cat "$n.out")" = "$expected" ]; then
+              echo "PROBE[$n]=EXPECTED_OUTPUT"
+            else
+              echo "PROBE[$n]=RUNTIME_OR_EXPECTATION_FAILURE"
+            fi
+          }
+          probe hkt_map 'HKT_MAP=ats,42'
+          probe hkt_apply 'HKT_APPLY=ats,42'
+          probe list_laws 'LIST_LAWS=PASS'
+          probe inference 'INFERENCE=42,ats'
+          probe inference_bad 'INFERENCE=42,ats'
+          probe pattern_ok 'PATTERN=42'
+          probe pattern_bad 'PATTERN=42'
+          probe tailrec 'TAILREC=100000'
+          probe effect_ok 'PURE=42'
+          probe effect_bad $'SIDE_EFFECT\nPURE=42'
+          echo 'Interpret paired controls and diagnostic classes; runtime laws are not proofs. HKT map/apply use explicit operation arguments, not implicit typeclasses. No native or soundness claims.'
