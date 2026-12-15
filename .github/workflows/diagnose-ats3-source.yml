@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   source-probe:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 75
     steps:
       - name: Checkout exact ATS3 source
@@ -24,7 +24,25 @@ jobs:
           ref: 0dd32fde0ec1ae11ba48cdc4663bac3b6e00ff4d
           path: distribution
           persist-credentials: false
+      - name: Fingerprint pinned source compiler environment
+        id: fingerprint
+        run: |
+          set -euo pipefail
+          node --version
+          gcc --version
+          cat /etc/os-release
+          fingerprint=$( { git -C source rev-parse HEAD; node --version; gcc -dumpfullversion -dumpversion; uname -m; cat /etc/os-release; } | sha256sum | cut -d' ' -f1 )
+          echo "key=ats3-compiler-ubuntu2604-v1-$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Restore exact source-built JavaScript compilers
+        id: compiler-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          key: ${{ steps.fingerprint.outputs.key }}
       - name: Install build prerequisites and bundled ATS2
+        if: steps.compiler-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           sudo apt-get update -qq
@@ -34,6 +52,7 @@ jobs:
           git rev-parse HEAD
           bash travis-ci/install-ats2.sh
       - name: Build current checker and JS emitter using upstream targets
+        if: steps.compiler-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           cd source
@@ -44,6 +63,22 @@ jobs:
           test -s srcgen2/UTIL/xatsopt_tcheck01_ats2.js
           test -s srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
           sha256sum srcgen2/UTIL/xatsopt_tcheck01_ats2.js srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+      - name: Verify compiler outputs before use
+        run: |
+          set -euo pipefail
+          test -s source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+          test -s source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          node --check source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+          node --check source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          sha256sum source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+      - name: Save exact compiler outputs after successful build
+        if: steps.compiler-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          key: ${{ steps.fingerprint.outputs.key }}
       - name: Compare distributed and fresh compiler on identical controls
         shell: bash
         run: |
