@@ -1018,6 +1018,28 @@ else:
         self.assertIsNone(reason)
         self.assertEqual(result["date_source"], "feed_order_only")
 
+    def test_table_and_head_scope_closures_match_explicit_end_tags(self):
+        date = f'<time itemprop="datePublished" datetime="{PAST}"></time>'
+        for close in ("", "</colgroup>"):
+            html = self.html(date=None).replace("</html>", "<body>")
+            fragment = f'<table><colgroup itemscope><col>{close}<tbody><tr><td>{date}</td></tr></tbody></table>'
+            result, reason = publications.verify_publication(
+                Client(html + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+            self.assertIsNone(reason)
+            self.assertEqual(result["date_source"], "page_publication_metadata")
+        for close in ("", "</caption>"):
+            html = self.html(date=None).replace("</html>", "<body>")
+            fragment = f'<table><caption itemscope>Related{close}<tbody><tr><td>{date}</td></tr></tbody></table>'
+            result, reason = publications.verify_publication(
+                Client(html + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+            self.assertIsNone(reason)
+            self.assertEqual(result["date_source"], "page_publication_metadata")
+        for close in ("", "</head>"):
+            html = f'<html lang="en"><head itemscope><link rel="canonical" href="{self.url}">{close}<body>{date}</body></html>'
+            result, reason = publications.verify_publication(Client(html), self.row, self.source, self.cfg, NOW)
+            self.assertIsNone(reason)
+            self.assertEqual(result["date_source"], "page_publication_metadata")
+
     def test_scoped_rdfa_dates_do_not_supply_article_evidence(self):
         html = self.html(date=None).replace("</html>", "<body>")
         for prop in ("datePublished", "article:published_time"):
@@ -1262,6 +1284,27 @@ else:
                     self.row, self.source, self.cfg, NOW)
                 self.assertIsNone(reason)
                 self.assertEqual(result["published"], "2026-12-09T10:00:00+00:00")
+
+    def test_irrelevant_scoped_values_do_not_invalidate_publication(self):
+        prefix = self.html(date=None).replace("</html>", "<body>")
+        for scoped, eligible in (
+                ('<aside itemscope><time itemprop="datePublished" datetime="&#11;"></time></aside>',
+                 '<time itemprop="datePublished" datetime="&#11;"></time>'),
+                ('<aside itemscope><meta itemprop="datePublished" content="&#11;"></aside>',
+                 '<meta itemprop="datePublished" content="&#11;">'),
+                ('<aside about="/related"><meta property="article:published_time" content="&#11;"></aside>',
+                 '<meta property="article:published_time" content="&#11;">'),
+                ('<aside about="/related"><meta property="og:url" content="&#11;"></aside>',
+                 '<meta property="og:url" content="&#11;">')):
+            with self.subTest(scoped=scoped):
+                result, reason = publications.verify_publication(
+                    Client(prefix + scoped + "</body></html>"), self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(reason)
+                self.assertEqual(result["date_source"], "feed_order_only")
+                result, reason = publications.verify_publication(
+                    Client(prefix + eligible + "</body></html>"), self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(result)
+                self.assertEqual(reason, "ambiguous_page_metadata")
 
     def test_explicit_conflicting_canonical_never_overridden(self):
         html = self.html(canonical="https://ek.ox0.uk/other").replace(
@@ -1547,10 +1590,14 @@ class ImpactTest(unittest.TestCase):
                                                   dict(self.issue, body=body), NOW, self.cfg))
 
     def test_closer_must_identify_same_repository_merged_pr(self):
-        for api in (FixAPI(merged=False), FixAPI(repo="another/project"),
+        for api in (FixAPI(merged=False, merged_at=None), FixAPI(repo="another/project"),
                     FixAPI(merged_at="2026-12-10T00:00:00Z")):
             with self.subTest(api=vars(api)):
                 self.assertIsNone(contributions.verified_fix(api, "upstream/product", self.issue, NOW, self.cfg))
+
+    def test_closer_rejects_contradictory_merge_timestamp(self):
+        with self.assertRaisesRegex(core.CollectionError, "contradictory closure merge evidence"):
+            contributions.verified_fix(FixAPI(merged=False), "upstream/product", self.issue, NOW, self.cfg)
 
     def test_closing_pr_creation_must_precede_or_equal_merge(self):
         merged = core.utc("2026-12-09T00:00:00Z")
@@ -1688,6 +1735,7 @@ class ImpactTest(unittest.TestCase):
                 ({"number": True}, None, "external contribution identity mismatch"),
                 ({"number": 1.0}, None, "external contribution identity mismatch"),
                 ({"merged": False, "merged_at": None}, 0, None),
+                ({"merged": False, "merged_at": PAST}, None, "contradictory external merge evidence"),
                 ({"merged": None}, None, "unknown external merge status"),
                 ({"merged": 0}, None, "unknown external merge status"),
                 ({"merged": "false"}, None, "unknown external merge status"),
@@ -1709,6 +1757,7 @@ class ImpactTest(unittest.TestCase):
     def test_external_search_identity_types_and_casing(self):
         p = ac.load()
         p["owner"] = "FIXTURE-AUTHOR"
+        p["advanced"]["impact"].update(recent_fix_days=2, max_title_chars=64, outcome_slots=1)
         repo = "upstream/product"
         item = {"repository_url": contributions.gh.API + "/repos/" + repo,
                 "number": 1, "user": {"login": "fixture-author"}, "state": "closed",

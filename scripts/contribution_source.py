@@ -68,6 +68,8 @@ def verified_fix(api, repo, issue, now, cfg):
     core.need(core.positive(pr_num) and closer.get("url") == base + "/pull/" + str(pr_num) and
             type(closer.get("merged")) is bool, "closure PR identity mismatch")
     if not closer["merged"]:
+        core.need("mergedAt" in closer and closer["mergedAt"] is None,
+                  "contradictory closure merge evidence")
         return None
     pr_created = core.utc(closer.get("createdAt"))
     merged = core.utc(closer.get("mergedAt"))
@@ -144,6 +146,8 @@ def collect_impact(api, p, now):
                     continue
                 core.need(type(raw.get("merged")) is bool, "unknown external merge status")
                 if not raw["merged"]:
+                    core.need("merged_at" in raw and raw["merged_at"] is None,
+                              "contradictory external merge evidence")
                     continue
                 core.need(isinstance(raw.get("merged_at"), str) and bool(raw["merged_at"]),
                           "missing external merge timestamp")

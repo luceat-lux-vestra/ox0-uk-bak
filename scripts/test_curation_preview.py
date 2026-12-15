@@ -485,6 +485,21 @@ class SnapshotTest(unittest.TestCase):
                 self.assertEqual(str(raised.exception.__cause__), "original staging failure")
                 self.assertEqual(list(Path(root).iterdir()), [])
 
+    def test_initial_staging_stat_failure_removes_empty_directory(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / "preview"
+            original_stat = Path.stat
+            def fail_staging_stat(path, *args, **kwargs):
+                if path.name.startswith(".curation-"):
+                    raise OSError("initial staging stat failure")
+                return original_stat(path, *args, **kwargs)
+            with patch.object(Path, "stat", fail_staging_stat):
+                with self.assertRaises(cp.PreviewCommitError) as raised:
+                    with cp.staged_directory(target):
+                        self.fail("staging must not yield")
+            self.assertEqual(str(raised.exception.__cause__), "initial staging stat failure")
+            self.assertEqual(list(Path(root).iterdir()), [])
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "POSIX mode semantics required")
     def test_staging_directory_permissions_survive_restrictive_umask(self):
         with tempfile.TemporaryDirectory() as root:

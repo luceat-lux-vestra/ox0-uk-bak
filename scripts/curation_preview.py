@@ -749,7 +749,19 @@ def staged_directory(target):
             anchored = parent_fd is not None and sys.platform.startswith("linux")
             work_parent = Path("/proc/self/fd") / str(parent_fd) if anchored else parent
             tmp = Path(tempfile.mkdtemp(prefix=".curation-", dir=work_parent))
-            identity = tmp.stat()
+            try:
+                identity = tmp.stat()
+            except OSError:
+                # No staging writes have occurred and identity is unknown. Only
+                # attempt an empty-directory removal; never recurse here.
+                try:
+                    if parent_fd is not None:
+                        os.rmdir(tmp.name, dir_fd=parent_fd)
+                    else:
+                        tmp.rmdir()
+                except OSError:
+                    pass  # Keep the original allocation/stat failure.
+                raise
             committed = False
             def require_original_parent():
                 if parent_fd is not None and not os.path.samestat(parent.stat(), os.fstat(parent_fd)):

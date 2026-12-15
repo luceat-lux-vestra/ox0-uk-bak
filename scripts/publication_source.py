@@ -479,6 +479,10 @@ class PageMeta(HTMLParser):
                    "pre", "search", "section", "table", "ul", "li", "dt", "dd"}:
             self.close_implied({"p"}, {"button", "table", "template", "html", "td", "th", "caption",
                                        "applet", "marquee", "object"})
+        if tag == "body":
+            self.close_implied({"head"}, {"template", "html"})
+        if tag in {"caption", "colgroup", "thead", "tbody", "tfoot", "tr"}:
+            self.close_implied({"colgroup", "caption"}, {"table", "template", "html"})
         if tag in {"td", "th", "tr", "thead", "tbody", "tfoot"}:
             self.close_implied({"td", "th"}, {"table", "template", "html"})
         if tag in {"tr", "thead", "tbody", "tfoot"}:
@@ -532,10 +536,15 @@ class PageMeta(HTMLParser):
             if tag == "link" and "canonical" in re.split(r"[ \t\r\n\f]+", (selected.get("rel") or "").lower()):
                 fields.add("href")
             properties = re.split(r"[ \t\r\n\f]+", selected.get("itemprop") or "")
-            if tag == "meta" and (selected.get("property") in {"og:url", "article:published_time", "datePublished"}
-                                  or any(prop in {"article:published_time", "datePublished"} for prop in properties)):
+            document_date = not self.scope_positions and "itemscope" not in selected
+            rdfa_document = not self.subject_positions and not self.has_unverified_subject(tag, attrs)
+            if tag == "meta" and (
+                    (rdfa_document and (selected.get("property") in {"og:url", "article:published_time"} or
+                                        (document_date and selected.get("property") == "datePublished"))) or
+                    (document_date and any(prop in {"article:published_time", "datePublished"}
+                                           for prop in properties))):
                 fields.add("content")
-            if tag == "time" and "datePublished" in properties:
+            if tag == "time" and document_date and "datePublished" in properties:
                 fields.add("datetime")
             if any(key in fields and (
                     (value is not None and (ambiguous_attribute_reference(value) or
