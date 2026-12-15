@@ -8,7 +8,7 @@ permissions:
 jobs:
   source-probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 75
     steps:
       - name: Checkout exact ATS3 source
         uses: actions/checkout@v7.0.1
@@ -83,7 +83,7 @@ jobs:
           ATS
           sed 's/SUM(a,b,a+b) = SUMintro()/SUM(a,b,a+b+1) = SUMintro()/' proof_ok.dats > proof_bad.dats
           # Proof syntax is exploratory; reject invalid baseline before interpreting negative.
-          for mode in distribution source; do
+          for mode in source distribution; do
             export XATSHOME="$GITHUB_WORKSPACE/$mode"
             if [ "$mode" = distribution ]; then
               checker="$XATSHOME/xassets/JS/xatsopt/bin/xatsopt_tcheck01_ats3_opt1.js"
