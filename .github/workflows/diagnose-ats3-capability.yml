@@ -1,0 +1,58 @@
+name: ATS3 capability diagnostic
+on:
+  push:
+    branches: [diagnostics/ats3-capability]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout pinned upstream compiler source
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/ATS-Xanadu
+          ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          path: upstream-source
+          persist-credentials: false
+      - name: Checkout pinned upstream distribution
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/XATSHOME
+          ref: 0dd32fde0ec1ae11ba48cdc4663bac3b6e00ff4d
+          path: XATSHOME
+          persist-credentials: false
+      - name: Record exact revisions and inventory native backend evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -C upstream-source rev-parse HEAD
+          git -C XATSHOME rev-parse HEAD
+          node --version
+          cc --version | head -n 1
+          echo '=== C-backend candidate paths (inventory, not a compiler PASS) ==='
+          for repo in upstream-source XATSHOME; do
+            git -C "$repo" ls-tree -r --name-only HEAD | grep -Ei '(^|/)(xats2c|c0emit|c1emit|c2emit|Makefile[^/]*(cgen|cemit|buildc))([^/]*)(/|$)' | sed -n '1,100p' || true
+          done
+          echo '=== Documented distributed compilers ==='
+          git -C XATSHOME ls-tree -r --name-only HEAD | grep -E '/bin/.*(ats3|xats2c)' | sed -n '1,50p' || true
+      - name: Exercise upstream functional and linear streams via JS
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/XATSHOME"
+          cd "$XATSHOME/contrib/githwxi/pground/proj001@250424/misc001"
+          mkdir -p OUTS
+          make pstrm001 pstrm000
+          node --check OUTS/pstrm001_out.js
+          node OUTS/pstrm001_out.js | tee "$RUNNER_TEMP/functional.txt"
+          grep -Eq '^p1 = 2[[:space:]]*$' "$RUNNER_TEMP/functional.txt"
+          grep -Eq '^p10 = 29[[:space:]]*$' "$RUNNER_TEMP/functional.txt"
+          echo FUNCTIONAL_JS_SMOKE=PASS
+          node --check OUTS/pstrm000_out.js
+          node OUTS/pstrm000_out.js | tee "$RUNNER_TEMP/linear.txt"
+          grep -F 'the_primes = ' "$RUNNER_TEMP/linear.txt"
+          echo LINEAR_STREAM_JS_SMOKE=PASS
+          echo 'NATIVE_GC_FREE=NOT_ESTABLISHED'
+          echo 'P W T P / NEGATIVE LINEAR CHECKS=NOT_ESTABLISHED'
