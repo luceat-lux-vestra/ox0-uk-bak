@@ -1062,6 +1062,22 @@ class SourcePolicyTest(unittest.TestCase):
                     else:
                         self.assertIs(raised.exception, failure)
 
+    def test_featured_preserves_observed_visibility_error(self):
+        p = ac.load()
+        p["projects"] = [{"id": 101, "name": "fixture", "featured": True,
+                          "marketplace_xml_id": "fixture.plugin", "marketplace_id": 1}]
+        initial = {"id": 101, "fork": False, "archived": False}
+        revoked = core.VisibilityError("plugin revoked")
+        with patch.object(repositories, "repo_meta", side_effect=[
+                initial, core.CollectionError("GitHub timeout")]) as meta, \
+             patch.object(portfolio.gh, "get_object", return_value={"size": 1}), \
+             patch.object(repositories.ReleaseEvidence, "get", return_value=[]), \
+             patch.object(portfolio, "collect_marketplace", side_effect=revoked):
+            with self.assertRaises(core.VisibilityError) as raised:
+                portfolio.collect_featured(None, p, NOW)
+            self.assertIs(raised.exception, revoked)
+            self.assertEqual(meta.call_count, 1)
+
     def test_selected_featured_rechecked_after_other_candidates(self):
         p = ac.load()
         p["advanced"]["portfolio"].update(slots=2, min_score=6,

@@ -334,6 +334,7 @@ class PageMeta(HTMLParser):
         # After-head meta tokens may still belong to the original head.
         self.after_head_item = False
         self.after_head_subject = False
+        self.head_finished = False
         # Unlike reconstructed formatting, an otherwise uncomplicated
         # paragraph/table transition has a known possible owner.
         self.uncertain_table_items = set()
@@ -392,6 +393,7 @@ class PageMeta(HTMLParser):
             self.initial_mode_open = False
             if not self.cdata_elem and not self.foreign_contexts and not self.template_depth:
                 self.after_head_item = self.after_head_subject = False
+                self.head_finished = True
                 self.close_implied({"head"}, {"template", "noscript", "html"})
         if self.time_text is not None:
             raw = self.raw_data_fragment()
@@ -518,6 +520,7 @@ class PageMeta(HTMLParser):
                 return
             if not self.template_depth:
                 if tag == "head":
+                    self.head_finished = True
                     self.after_head_item = index in self.scope_positions
                     self.after_head_subject = index in self.subject_positions
                 elif tag not in self.SPECIAL and tag not in self.RECONSTRUCTABLE:
@@ -576,9 +579,14 @@ class PageMeta(HTMLParser):
         # A body-content start token implicitly ends head, even when both
         # head end and body start tags are omitted. Preserve actual head
         # tokens, inert template content and noscript boundaries.
-        if not self.foreign_contexts and not self.template_depth and tag not in self.HEAD_TOKENS:
-            self.after_head_item = self.after_head_subject = False
-            self.close_implied({"head"}, {"template", "noscript", "html"})
+        if not self.foreign_contexts and not self.template_depth:
+            # A second head token is ignored, not a new metadata owner.
+            if tag == "head" and (self.head_finished or "head" in self.html_positions):
+                return
+            if tag not in self.HEAD_TOKENS or (tag == "noscript" and self.head_finished):
+                self.after_head_item = self.after_head_subject = False
+                self.head_finished = True
+                self.close_implied({"head"}, {"template", "noscript", "html"})
         if tag in {"svg", "math"}:
             self.push_foreign_context(tag)
             return

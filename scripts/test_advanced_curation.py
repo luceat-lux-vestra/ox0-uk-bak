@@ -1085,13 +1085,15 @@ else:
                 ("itemscope", f'<meta itemprop="datePublished" content="{PAST}">'),
                 ('about="/related"', f'<meta property="article:published_time" content="{PAST}">')):
             head = f'<html lang="en"><head {owner}><link rel="canonical" href="{self.url}"></head>'
-            for gap in ("", " \n<!-- comment -->", "<template><div>Inert</div></template>"):
+            for gap in ("", " \n<!-- comment -->", "<template><div>Inert</div></template>",
+                        "<head></head>", "<head></head><head></head>"):
                 with self.subTest(owner=owner, gap=gap):
                     result, reason = publications.verify_publication(
                         Client(head + gap + evidence + "</html>"), self.row, self.source, self.cfg, NOW)
                     self.assertIsNone(reason)
                     self.assertEqual(result["date_source"], "feed_order_only")
-            for body in ("<body>", "<main>", "Article text"):
+            for body in ("<body>", "<main>", "Article text", "<noscript></noscript>",
+                         "<noscript>Fallback</noscript>", "<body><head></head>"):
                 result, reason = publications.verify_publication(
                     Client(head + body + evidence + "</html>"), self.row, self.source, self.cfg, NOW)
                 self.assertIsNone(reason)

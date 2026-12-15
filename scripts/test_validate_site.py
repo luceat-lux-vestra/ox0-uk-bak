@@ -30,7 +30,8 @@ class SiteValidationTest(unittest.TestCase):
     def test_template_fragment_ids_are_not_active_targets(self):
         original = self.html.read_text(encoding="utf-8")
         for fragment in ('<template><span id="projects">Projects</span></template>',
-                         '<template><template id="projects"></template></template>'):
+                         '<template><template id="projects"></template></template>',
+                         '<template id="projects"></template>'):
             with self.subTest(fragment=fragment):
                 self.html.write_text(original.replace('id="projects"', 'id="other-projects"'),
                                      encoding="utf-8")
@@ -40,6 +41,19 @@ class SiteValidationTest(unittest.TestCase):
         self.html.write_text(original, encoding="utf-8")
         self.insert_html('<template><span id="projects">Projects</span></template>')
         site.validate()
+
+    def test_template_links_do_not_supply_live_navigation(self):
+        original = self.html.read_text(encoding="utf-8")
+        self.insert_html('<template><a href="#card">Card</a><span id="card">Details</span></template>')
+        site.validate()
+        self.html.write_text(original.replace('href="#projects"', 'href="#about"'), encoding="utf-8")
+        self.insert_html('<template><a href="#projects">Projects</a></template>')
+        with self.assertRaisesRegex(SystemExit, "missing links"):
+            site.validate()
+        self.html.write_text(original, encoding="utf-8")
+        self.insert_html('<template><a href="javascript:alert(1)">Invalid</a></template>')
+        with self.assertRaisesRegex(SystemExit, "unsupported navigation"):
+            site.validate()
 
     def test_duplicate_attributes(self):
         content = self.html.read_text(encoding="utf-8")

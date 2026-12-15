@@ -40,6 +40,9 @@ def collect_featured(api, p, now, focus=(), marketplace_client=None, releases=No
                 if row.get("marketplace_xml_id"):
                     marketplace, downloads = collect_marketplace(
                         marketplace_client, p, row["marketplace_xml_id"], row["marketplace_id"], now)
+        except core.VisibilityError:
+            # An observed revocation must survive any later transport failure.
+            raise
         except core.CollectionError:
             recheck()
             raise

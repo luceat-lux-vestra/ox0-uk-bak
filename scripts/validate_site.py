@@ -121,28 +121,30 @@ class Site(HTMLParser):
                 f"runtime content: {tag}")
         require(not any(key.startswith("on") for key in attrs),
                 f"inline event handler on {tag}")
+        # Navigation requires a displayed document target, not a template
+        # element or one of its inert descendants. Still check all attributes.
+        active = len(self.datalist_scopes) == 1
         if "id" in attrs:
             ident = attrs["id"]
             require(ident, "duplicate or empty id")
-            # A template element itself is active, its contents are not.
-            active_id = len(self.datalist_scopes) == (2 if tag == "template" else 1)
-            if active_id:
+            if active:
                 require(ident not in self.ids, f"duplicate or empty id: {ident}")
                 self.ids.add(ident)
         if tag == "html":
             require(attrs.get("lang"), "missing document language")
-        if tag == "h1":
+        if active and tag == "h1":
             self.h1 += 1
-        if tag == "main":
+        if active and tag == "main":
             self.main += 1
         if tag == "a":
             href = attrs.get("href") or ""
             require(navigation_allowed(href),
                     f"unsupported navigation: {href}")
-            self.links.add(href)
-        if tag == "link" and attrs.get("rel") == "canonical":
+            if active:
+                self.links.add(href)
+        if active and tag == "link" and attrs.get("rel") == "canonical":
             self.canonicals.append(attrs.get("href"))
-        if tag == "link" and attrs.get("rel") == "stylesheet":
+        if active and tag == "link" and attrs.get("rel") == "stylesheet":
             self.stylesheets.append(attrs.get("href"))
 
 
