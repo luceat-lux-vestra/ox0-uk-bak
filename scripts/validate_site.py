@@ -1,5 +1,6 @@
 """Validate the public contract and optionally stage an explicit Pages artifact."""
 import argparse
+from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
 import re
@@ -64,6 +65,12 @@ def check_public_text(value, context):
 
 
 class Site(HTMLParser):
+    # Text-only elements must not introduce template scopes. Foreign
+    # template/datalist contexts are outside the authored site contract.
+    CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + (
+        "title", "textarea", "xmp", "noembed", "noframes")
+    RCDATA = frozenset({"title", "textarea"})
+
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.ids = set()
@@ -76,20 +83,46 @@ class Site(HTMLParser):
         self.text = []
         # Template contents use a separate suggestion-list context.
         self.datalist_scopes = [0]
+        self.foreign_roots = []
+        self.text_context = None
+
+    def set_cdata_mode(self, tag, *args, **kwargs):
+        if not self.foreign_roots:
+            self.text_context = tag
+            super().set_cdata_mode(tag, *args, **kwargs)
 
     def handle_endtag(self, tag):
+        if self.text_context == tag:
+            self.text_context = None
+        if self.foreign_roots:
+            require(tag not in {"template", "datalist"},
+                    "unsupported foreign template or datalist")
+            if tag in {"svg", "math"}:
+                require(tag == self.foreign_roots[-1], "unbalanced foreign root")
+                self.foreign_roots.pop()
+            return
         if tag == "template" and len(self.datalist_scopes) > 1:
             self.datalist_scopes.pop()
         elif tag == "datalist" and self.datalist_scopes[-1]:
             self.datalist_scopes[-1] -= 1
 
+    def close(self):
+        super().close()
+        require(not self.foreign_roots and self.text_context is None,
+                "unclosed foreign or text-only context")
+
     def handle_startendtag(self, tag, attrs):
         # HTML does not honor self-closing syntax on these elements.
         self.handle_starttag(tag, attrs)
-        if tag not in {"datalist", "template"}:
+        if tag in self.CDATA_CONTENT_ELEMENTS and not self.foreign_roots:
+            # A slash does not close an HTML text-only element.
+            self.set_cdata_mode(tag)
+        elif tag not in {"datalist", "template"}:
             self.handle_endtag(tag)
 
     def handle_data(self, data):
+        if self.text_context in self.RCDATA:
+            data = unescape(data)
         check_public_text(data, "HTML text")
         self.text.append(data)
 
@@ -97,6 +130,13 @@ class Site(HTMLParser):
         require(len(attrs) == len({key for key, _ in attrs}),
                 f"duplicate attribute on {tag}")
         attrs = dict(attrs)
+        # Reject namespace-dependent scope changes rather than treating
+        # foreign elements as inert HTML or implementing HTML tree repair.
+        if self.foreign_roots:
+            require(tag not in {"template", "datalist"},
+                    "unsupported foreign template or datalist")
+        if tag in {"svg", "math"}:
+            self.foreign_roots.append(tag)
         if tag == "template":
             self.datalist_scopes.append(0)
         elif tag == "datalist":

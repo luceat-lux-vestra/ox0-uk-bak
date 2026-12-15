@@ -59,6 +59,42 @@ class SiteValidationTest(unittest.TestCase):
         self.insert_html('<template><template id="projects"></template></template>')
         site.validate()
 
+    def test_text_only_elements_do_not_change_template_scope(self):
+        original = self.html.read_text(encoding="utf-8")
+        for fragment in ("<textarea><template></textarea>",
+                         "<textarea></template></textarea>",
+                         "<textarea>&lt;template&gt;</textarea>"):
+            with self.subTest(fragment=fragment):
+                self.html.write_text(original.replace("<body>", "<body>" + fragment),
+                                     encoding="utf-8")
+                site.validate()
+        self.html.write_text(original, encoding="utf-8")
+        self.insert_html('<template><textarea></template></textarea>'
+                         '<span id="projects">Inert</span></template>')
+        site.validate()
+        self.html.write_text(original, encoding="utf-8")
+        self.insert_html("<textarea>&#x4E2D;</textarea>")
+        with self.assertRaisesRegex(SystemExit, "invalid public text characters"):
+            site.validate()
+
+    def test_foreign_template_cannot_hide_document_ids(self):
+        original = self.html.read_text(encoding="utf-8")
+        for fragment in ('<svg><template><g id="projects"/></template></svg>',
+                         '<math><template><mi id="projects">x</mi></template></math>',
+                         '<svg><foreignObject><template></template></foreignObject></svg>'):
+            with self.subTest(fragment=fragment):
+                self.html.write_text(original, encoding="utf-8")
+                self.insert_html(fragment)
+                with self.assertRaisesRegex(SystemExit, "unsupported foreign template"):
+                    site.validate()
+        self.html.write_text(original, encoding="utf-8")
+        self.insert_html('<svg><g id="projects"/></svg>')
+        with self.assertRaisesRegex(SystemExit, "duplicate or empty id"):
+            site.validate()
+        self.html.write_text(original, encoding="utf-8")
+        self.insert_html('<svg><title>Decoration</title><g id="decoration"/></svg>')
+        site.validate()
+
     def test_template_links_do_not_supply_live_navigation(self):
         original = self.html.read_text(encoding="utf-8")
         self.insert_html('<template><a href="#card">Card</a><span id="card">Details</span></template>')
