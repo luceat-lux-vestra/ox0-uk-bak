@@ -237,13 +237,13 @@ jobs:
           datatype maybe(a:t0) = Nothing of () | Just of a
           datatype bag(a:t0) = Empty of () | Item of (a, bag(a))
           fun<f:(t0)->t0><a:t0><b:t0>
-          bind_generic(xs: f(a), k: a -> f(b), op: (f(a), a -> f(b)) -> f(b)): f(b) = op(xs,k)
+          bind_generic(xs: f(a), k: a -> f(b), combine: (f(a), a -> f(b)) -> f(b)): f(b) = combine(xs,k)
           fun<a:t0><b:t0> maybe_bind(xs: maybe(a), k: a -> maybe(b)): maybe(b) =
             case+ xs of | Nothing() => Nothing() | Just(x) => k(x)
           fun<a:t0> bag_append(xs: bag(a), ys: bag(a)): bag(a) =
-            case+ xs of | Empty() => ys | Item(x, rest) => Item(x, bag_append<a>(rest,ys))
+            case+ xs of | Empty() => ys | Item(x, rest) => Item(x, bag_append(rest,ys))
           fun<a:t0><b:t0> bag_bind(xs: bag(a), k: a -> bag(b)): bag(b) =
-            case+ xs of | Empty() => Empty() | Item(x, rest) => bag_append<b>(k(x),bag_bind<a><b>(rest,k))
+            case+ xs of | Empty() => Empty() | Item(x, rest) => bag_append<b>(k(x),bag_bind(rest,k))
           val+ Just(s) = bind_generic<maybe><sint><strn>(Just(42), lam(x: sint) => Just("ok"), lam(xs: maybe(sint), k: sint -> maybe(strn)) => maybe_bind<sint><strn>(xs,k))
           val+ Item(n, Item(m, Empty())) = bind_generic<bag><sint><sint>(Item(20,Item(21,Empty())), lam(x: sint) => Item(x+1,Empty()), lam(xs: bag(sint), k: sint -> bag(sint)) => bag_bind<sint><sint>(xs,k))
           val () = printsln("GENERIC_BIND=", s, ",", n, ",", m)
@@ -361,8 +361,8 @@ jobs:
           datatype wrap(a:t@ype) = Wrap of a
           fun{f:t@ype -> type}{a:t@ype} hid(x: f(a)): f(a) = x
           implement main0() = let
-            val+ Box(x) = hid{box}{int}(Box(42))
-            val+ Wrap(y) = hid{wrap}{string}(Wrap("ats"))
+            val+ Box(x) = hid<box><int>(Box(42))
+            val+ Wrap(y) = hid<wrap><string>(Wrap("ats"))
           in println!("ATS2_HKT=", x, ",", y) end
           ATS
           # This exploratory HKT probe uses persistent allocations and is
@@ -402,3 +402,178 @@ jobs:
           grep -E '^ATS2_JSON=[0-9]' ats2_ffi.out
           ldd ats2_ffi
           echo NATIVE_FFI_LINK_SMOKE=PASS
+
+      - name: Verified selection proof and native HTTP JSON ownership slice
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          cat > select_proof.dats <<'ATS'
+          #include "share/atspre_staload.hats"
+          dataprop MAX2(int, int, int) =
+            | {a,b:int | a >= b} MAXleft(a,b,a) of ()
+            | {a,b:int | a < b} MAXright(a,b,b) of ()
+          fun max2{a,b:int}(x: int(a), y: int(b)): [m:int] (MAX2(a,b,m) | int(m)) =
+            if x >= y then (MAXleft() | x) else (MAXright() | y)
+          implement main0() = let
+            val (pf1 | x) = max2(42,20)
+            val (pf2 | y) = max2(20,42)
+            val (pf3 | z) = max2(42,42)
+          in
+            println!("MAX2=", x, ",", y, ",", z)
+          end
+          ATS
+          patscc -DATS_MEMALLOC_LIBC -o select_proof select_proof.dats
+          ./select_proof | tee select.out
+          grep -Fx 'MAX2=42,42,42' select.out
+          sed 's/(MAXleft() | x)/(MAXleft() | y)/' select_proof.dats > select_bad.dats
+          if patsopt -tc -d select_bad.dats > select_bad.log 2>&1; then
+            echo MAX2_INVALID_PROOF=UNEXPECTED_ACCEPTANCE
+            exit 1
+          fi
+          cat select_bad.log
+          grep -F 'unsolved constraint' select_bad.log
+          echo MAX2_PROOF_NEGATIVE=PASS
+          cat > fixture_server.py <<'PY'
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          from pathlib import Path
+          class Fixture(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  routes = {
+                      "/ok": (200, b'{"scores":[20,42]}'),
+                      "/bad": (200, b'{"scores":[20,"42"]}'),
+                      "/syntax": (200, b'{"scores":'),
+                      "/large": (200, b'x' * 5000),
+                      "/missing": (404, b'{"scores":[20,42]}'),
+                  }
+                  status, body = routes.get(self.path, (404,b''))
+                  self.send_response(status)
+                  self.send_header("Content-Type","application/json")
+                  self.send_header("Content-Length", str(len(body)))
+                  self.end_headers()
+                  self.wfile.write(body)
+              def log_message(self, *args): pass
+          with HTTPServer(("127.0.0.1",0),Fixture) as server:
+              Path("fixture.port").write_text(str(server.server_port))
+              server.serve_forever()
+          PY
+          python3 fixture_server.py &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 100); do
+            if [ -s fixture.port ]; then break; fi
+            sleep .05
+          done
+          port=$(cat fixture.port)
+          cat > fixture_ffi.h <<'C'
+          #include <curl/curl.h>
+          #include <json-c/json.h>
+          #include <limits.h>
+          #include <string.h>
+          #include <stdint.h>
+          struct bounded_body { char data[4096]; size_t n; };
+          static size_t receive_body(char *p, size_t size, size_t count, void *ctx) {
+              struct bounded_body *b = ctx;
+              if (size && count > SIZE_MAX / size) return 0;
+              size_t n = size * count;
+              if (n > sizeof(b->data) - b->n) return 0;
+              memcpy(b->data+b->n,p,n); b->n += n; return n;
+          }
+          static int fixture_init(void) { return curl_global_init(CURL_GLOBAL_DEFAULT); }
+          static void fixture_done(void) { curl_global_cleanup(); }
+          static void *fixture_fetch(const char *url) {
+              CURL *h = curl_easy_init();
+              struct bounded_body b = {{0},0};
+              struct json_object *obj = NULL;
+              struct json_tokener *tok = NULL;
+              long status = 0;
+              if (!h) return NULL;
+              if (curl_easy_setopt(h,CURLOPT_URL,url) != CURLE_OK ||
+                  curl_easy_setopt(h,CURLOPT_PROTOCOLS_STR,"http") != CURLE_OK ||
+                  curl_easy_setopt(h,CURLOPT_PROXY,"") != CURLE_OK ||
+                  curl_easy_setopt(h,CURLOPT_FOLLOWLOCATION,0L) != CURLE_OK ||
+                  curl_easy_setopt(h,CURLOPT_TIMEOUT_MS,2000L) != CURLE_OK ||
+                  curl_easy_setopt(h,CURLOPT_WRITEFUNCTION,receive_body) != CURLE_OK ||
+                  curl_easy_setopt(h,CURLOPT_WRITEDATA,&b) != CURLE_OK ||
+                  curl_easy_perform(h) != CURLE_OK ||
+                  curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&status) != CURLE_OK ||
+                  status != 200) goto done;
+              tok = json_tokener_new();
+              if (!tok) goto done;
+              json_tokener_set_flags(tok,JSON_TOKENER_STRICT | JSON_TOKENER_VALIDATE_UTF8);
+              obj = json_tokener_parse_ex(tok,b.data,(int)b.n);
+              if (json_tokener_get_error(tok) != json_tokener_success ||
+                  json_tokener_get_parse_end(tok) != b.n ||
+                  !obj || !json_object_is_type(obj,json_type_object)) {
+                  if (obj) json_object_put(obj);
+                  obj = NULL;
+              }
+          done:
+              if (tok) json_tokener_free(tok);
+              curl_easy_cleanup(h);
+              return obj;
+          }
+          static int fixture_score(void *owner,int i) {
+              struct json_object *scores = NULL;
+              struct json_object *v = NULL;
+              if (!owner || i < 0 || i >= 2 ||
+                  !json_object_object_get_ex(owner,"scores",&scores) ||
+                  !json_object_is_type(scores,json_type_array) ||
+                  json_object_array_length(scores) != 2) return -1;
+              v = json_object_array_get_idx(scores,(size_t)i);
+              if (!v || !json_object_is_type(v,json_type_int)) return -1;
+              int64_t n = json_object_get_int64(v);
+              return n >= 0 && n <= 100 ? (int)n : -1;
+          }
+          static void fixture_release(void *owner) {
+              if (owner) json_object_put(owner);
+          }
+          C
+          cat > fixture_slice.dats <<'ATS'
+          #include "share/atspre_staload.hats"
+          %{^
+          #include "fixture_ffi.h"
+          %}
+          absvtype response = ptr
+          extern fun init(): int = "mac#fixture_init"
+          extern fun done(): void = "mac#fixture_done"
+          extern fun fetch(url: string): response = "mac#fixture_fetch"
+          extern fun score(r: !response, i: int): int = "mac#fixture_score"
+          extern fun release(r: response): void = "mac#fixture_release"
+          fun select(x: int, y: int): int =
+            if x < 0 then ~1 else if y < 0 then ~1 else if x >= y then x else y
+          fun collect(url: string): int = let
+            val owner = fetch(url)
+            val x = score(owner,0)
+            val y = score(owner,1)
+            val () = release(owner)
+          in select(x,y) end
+          fun repeat(url: string, n: int): void =
+            if n > 0 then let
+              val () = assertloc(collect(url) = 42)
+            in repeat(url,n-1) end else ()
+          implement main0(argc,argv) = let
+            val () = assertloc(argc = 6)
+            val () = assertloc(init() = 0)
+            val () = repeat(argv[1],100)
+            val () = assertloc(collect(argv[2]) = ~1)
+            val () = assertloc(collect(argv[3]) = ~1)
+            val () = assertloc(collect(argv[4]) = ~1)
+            val () = assertloc(collect(argv[5]) = ~1)
+            val () = done()
+          in
+            println!("<p>42</p>")
+          end
+          ATS
+          patscc -DATS_MEMALLOC_LIBC -I. -fsanitize=address,undefined -fno-sanitize-recover=all -g -o fixture_slice fixture_slice.dats $(pkg-config --cflags --libs libcurl json-c)
+          base="http://127.0.0.1:$port"
+          ASAN_OPTIONS=detect_leaks=1 ./fixture_slice "$base/ok" "$base/bad" "$base/syntax" "$base/large" "$base/missing" | tee fixture.out
+          grep -Fx '<p>42</p>' fixture.out
+          sed 's/val () = release(owner)/val () = release(owner)\n            val () = release(owner)/' fixture_slice.dats > fixture_double.dats
+          if patsopt -tc -d fixture_double.dats > fixture_double.log 2>&1; then
+            echo FFI_DOUBLE_RELEASE=UNEXPECTED_ACCEPTANCE
+            exit 1
+          fi
+          cat fixture_double.log
+          grep -F 'no longer available' fixture_double.log
+          echo NATIVE_HTTP_JSON_OWNERSHIP_SLICE=PASS
