@@ -87,7 +87,8 @@ jobs:
             rc=$?
             set -e
             echo "COMPILER_EXIT[$name]=$rc"
-            sed -n '1,60p' "OUTS/$name.stderr"
+            tail -n 65 "OUTS/$name.stderr"
+            echo "EMITTED_BYTES[$name]=$(wc -c < "OUTS/$name.emit.js")"
             if [ "$rc" -ne 0 ]; then return 0; fi
             cat "$runtime/xats2js_js1emit.js" "$runtime/srcgen2_precats.js" "$runtime/srcgen2_prelude.js" "OUTS/$name.emit.js" > "OUTS/$name.js"
             set +e
@@ -165,4 +166,129 @@ jobs:
             wc -c fpath000.dats "$RUNNER_TEMP/file-io.txt"
             head -c 400 "$RUNNER_TEMP/file-io.txt"
           fi
+          echo '=== Separate upstream type checker ==='
+          checker="$XATSHOME/xassets/JS/xatsopt/bin/xatsopt_tcheck01_ats3_opt1.js"
+          if [ -f "$checker" ]; then
+            cat > probe_ml_bad.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          val x: sint = "not an integer"
+          ATS
+            for name in probe_poly probe_ml_bad probe_hkt probe_dependent_ok probe_dependent_bad pstrm000 probe_linear_bad; do
+              echo "=== CHECK $name ==="
+              set +e
+              timeout 30s node --stack-size=8801 "$checker" "$name.dats" > "OUTS/$name.check.out" 2> "OUTS/$name.check.err"
+              rc=$?
+              set -e
+              echo "CHECK_EXIT[$name]=$rc"
+              tail -n 65 "OUTS/$name.check.err"
+              tail -n 15 "OUTS/$name.check.out"
+            done
+          else
+            echo 'DISTRIBUTED_CHECKER=ABSENT'
+            git -C "$XATSHOME" ls-tree -r --name-only HEAD | grep -i 'tcheck' | sed -n '1,50p' || true
+          fi
+          cat > probe_template.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun<> seed(): sint
+          fun<> get_seed(): sint = seed<>()
+          local
+          #impltmp seed<>() = 11
+          in
+          val a = get_seed<>()
+          end
+          local
+          #impltmp seed<>() = 22
+          in
+          val b = get_seed<>()
+          end
+          val () = printsln("CONTEXT_TEMPLATE=", a, ",", b)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > probe_hkt_unary.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype box(a:t0) = Box of a
+          datatype wrap(a:t0) = Wrap of a
+          fun<f:(t0)->t0><a:t0> hid(x: f(a)): f(a) = x
+          val+ Box(x) = hid<box><sint>(Box(42))
+          val+ Wrap(y) = hid<wrap><strn>(Wrap("ats"))
+          val () = printsln("HKT_UNARY=", x, ",", y)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > probe_applicative.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun<a:t0><b:t0> apply(fs: optn(a -> b), xs: optn(a)): optn(b) =
+            case+ fs of
+            | optn_nil() => optn_nil_()
+            | optn_cons(f) => f1un_map$optn<a><b>(f)(xs)
+          val fs = optn_cons_(lam(x: sint) => x+2)
+          val () = printsln("APPLY_SOME=", apply<sint><sint>(fs, optn_cons_(40)))
+          val () = printsln("APPLY_NONE=", apply<sint><sint>(fs, optn_nil_()))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          for name in probe_template probe_hkt_unary probe_applicative; do
+            probe "$name"
+          done
           echo 'Probe exit status is evidence only: no automatic language adoption or proof PASS.'
+
+  ats2-baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install distro ATS2 compiler and record version
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          apt-cache policy ats2-lang
+          sudo apt-get install -y --no-install-recommends ats2-lang
+          dpkg-query -W ats2-lang
+          patscc --version
+          patsopt --version
+      - name: Native dependent and linear type controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          cat > ats2_ok.dats <<'ATS'
+          #include "share/atspre_staload.hats"
+          dataprop ADDOK(int, int, int) =
+            | {m,n:int} ADD_intro(m,n,m+n) of ()
+          prfn add_proof{m,n:int}(): ADDOK(m,n,m+n) = ADD_intro()
+          fun checked_add{m,n:nat}(x: int(m), y: int(n)): int(m+n) = x+y
+          datavtype token = Token of int
+          fun consume(t: token): int = let
+            val+ ~Token(n) = t
+          in n end
+          implement main0() = let
+            prval pf = add_proof{20,22}()
+            val n = checked_add(20,22)
+            val t = Token(n)
+            val result = consume(t)
+          in
+            println!("ATS2_NATIVE=", result)
+          end
+          ATS
+          patscc -DATS_MEMALLOC_LIBC -fsanitize=address,undefined -g -o ats2_ok ats2_ok.dats
+          ASAN_OPTIONS=detect_leaks=1 ./ats2_ok | tee ats2.out
+          grep -Fx 'ATS2_NATIVE=42' ats2.out
+          ldd ats2_ok
+          file ats2_ok
+          echo ATS2_NATIVE_LINEAR_PROOF_POSITIVE=PASS
+          sed 's/int(m+n) = x+y/int(m+n) = x+y+1/' ats2_ok.dats > ats2_bad_index.dats
+          sed 's/val result = consume(t)/val result = consume(t) + consume(t)/' ats2_ok.dats > ats2_bad_linear.dats
+          sed 's/ADDOK(m,n,m+n) = ADD_intro()/ADDOK(m,n,m+n+1) = ADD_intro()/' ats2_ok.dats > ats2_bad_proof.dats
+          for name in ats2_bad_index ats2_bad_linear ats2_bad_proof; do
+            echo "=== CHECK $name ==="
+            if patsopt -tc -d "$name.dats" > "$name.log" 2>&1; then
+              echo "UNEXPECTED_ACCEPTANCE[$name]"
+              cat "$name.log"
+              exit 1
+            else
+              rc=$?
+              echo "REJECT_EXIT[$name]=$rc"
+              cat "$name.log"
+            fi
+          done
+          echo ATS2_NEGATIVE_CONTROLS_REJECTED=PASS
