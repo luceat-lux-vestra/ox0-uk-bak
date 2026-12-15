@@ -1513,21 +1513,12 @@ else:
         self.assertIsNone(result)
         self.assertEqual(reason, "ambiguous_page_metadata")
 
-    def test_implied_closure_uses_index_not_ancestor_scan(self):
+    def test_deep_html_tree_preserves_unscoped_date(self):
         parser = publications.PageMeta()
-        parser.feed("<div>" * 10000)
-        class NoIndex(list):
-            def __getitem__(self, index):
-                raise AssertionError("ancestor scan")
-
-            def __iter__(self):
-                raise AssertionError("ancestor scan")
-
-            def __reversed__(self):
-                raise AssertionError("ancestor scan")
-        parser.html_ancestors = NoIndex(parser.html_ancestors)
-        parser.close_implied({"p"}, {"html"})
-        self.assertEqual(len(parser.html_ancestors), 10000)
+        parser.feed('<html lang="en"><body>' + "<div>" * 1000
+                    + "</div>" * 1000 + f'<meta itemprop="datePublished" content="{PAST}">')
+        parser.close()
+        self.assertEqual(parser.published, [("meta", PAST)])
 
     def test_time_text_publication_evidence_requires_absent_datetime(self):
         prefix = self.html(date=None).replace("</html>", "<body>")
@@ -1608,76 +1599,36 @@ else:
             parser.close()
             self.assertEqual(parser.canonicals, [url] if accepted else [])
 
-    def test_html_ancestor_tracking_avoids_stack_scans(self):
-        class NoScanStack(list):
-            def __contains__(self, item):
-                raise AssertionError("ancestor membership must use the index")
-
-            def __getitem__(self, key):
-                if isinstance(key, slice):
-                    raise AssertionError("ancestor stack must not be copied")
-                return super().__getitem__(key)
-
+    def test_deep_html_tree_preserves_scoped_ownership(self):
         parser = publications.PageMeta()
-        parser.html_ancestors = NoScanStack()
-        parser.feed("<html lang='en'><div>" + "<section>" * 10000
-                    + "</section>" * 10000 + "</div>")
-        self.assertEqual(parser.html_ancestors, ["html"])
-        self.assertEqual(parser.html_positions, {"html": [0]})
-        parser.feed("<div><span><div><em></div></span></div>")
-        self.assertEqual(parser.html_ancestors, ["html"])
-        self.assertEqual(parser.html_positions, {"html": [0]})
-        parser.feed("<article><svg></article></svg></article></html>")
+        parser.feed('<html lang="en"><body><div itemscope>' + "<section>" * 1000
+                    + f'<meta itemprop="datePublished" content="{PAST}">'
+                    + "</section>" * 1000 + "</div>")
         parser.close()
-        self.assertTrue(parser.ambiguous)
-        self.assertEqual(parser.html_ancestors, [])
-        self.assertEqual(parser.html_positions, {})
+        self.assertEqual(parser.published, [])
 
-    def test_foreign_context_membership_uses_counts(self):
-        class NoScanStack(list):
-            def __contains__(self, item):
-                raise AssertionError("foreign membership must use tag counts")
-
+    def test_deep_foreign_tree_cannot_supply_html_metadata(self):
         parser = publications.PageMeta()
-        parser.foreign_contexts = NoScanStack()
-        parser.feed("<html><article>" + "<svg>" * 10000)
-        self.assertEqual(parser.foreign_counts, {"svg": 10000})
-        parser.feed("</article>" * 10000)
-        self.assertTrue(parser.ambiguous)
-        parser.feed("</svg>" * 10000 + "</article></html>")
-        self.assertEqual(parser.foreign_contexts, [])
-        self.assertEqual(parser.foreign_counts, {})
-
-        parser = publications.PageMeta()
-        parser.foreign_contexts = NoScanStack()
-        parser.feed("<html><svg><math><mi>x</mi></math><svg/></svg></html>")
+        parser.feed("<html><body>" + "<svg>" * 1000
+                    + '<link rel="canonical" href="https://ek.ox0.uk/other">'
+                    + "</svg>" * 1000)
         parser.close()
-        self.assertFalse(parser.ambiguous)
-        self.assertEqual(parser.foreign_counts, {})
-        self.assertEqual(parser.foreign_integration, 0)
+        self.assertEqual(parser.canonicals, [])
 
     def test_plaintext_eof_preserves_only_preceding_metadata(self):
-        from unittest.mock import patch
-
         prefix = self.html().replace("</html>", "<body>")
         tail = ('<plaintext>literal <svg><template><script>'
                 '<link rel="canonical" href="https://ek.ox0.uk/other">')
-        modes = publications.PageMeta.CDATA_CONTENT_ELEMENTS
-        # Exercise both tokenizers that do and do not enter a plaintext mode.
-        for cdata in (tuple(tag for tag in modes if tag != "plaintext"),
-                      tuple(tag for tag in modes if tag != "plaintext") + ("plaintext",)):
-            with self.subTest(cdata=cdata), patch.object(
-                    publications.PageMeta, "CDATA_CONTENT_ELEMENTS", cdata):
-                result, reason = publications.verify_publication(
-                    Client(prefix + tail), self.row, self.source, self.cfg, NOW)
-                self.assertIsNone(reason)
-                self.assertEqual(result["url_evidence"], "canonical")
-                self.assertEqual(result["date_source"], "page_publication_metadata")
-                result, reason = publications.verify_publication(
-                    Client('<html lang="en"><plaintext>' + prefix),
-                    self.row, self.source, self.cfg, NOW)
-                self.assertIsNone(result)
-                self.assertEqual(reason, "canonical_not_confirmed")
+        result, reason = publications.verify_publication(
+            Client(prefix + tail), self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(reason)
+        self.assertEqual(result["url_evidence"], "canonical")
+        self.assertEqual(result["date_source"], "page_publication_metadata")
+        result, reason = publications.verify_publication(
+            Client('<html lang="en"><plaintext>' + prefix),
+            self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(result)
+        self.assertEqual(reason, "canonical_not_confirmed")
         result, reason = publications.verify_publication(
             Client(prefix + "<script>unfinished"), self.row, self.source, self.cfg, NOW)
         self.assertIsNone(result)

@@ -3,7 +3,7 @@ from datetime import timezone
 from email.utils import parsedate_to_datetime
 from html import unescape
 from html.entities import html5
-from html.parser import HTMLParser
+from html_tree import HTML, HTMLTreeError, parse_html
 import re
 import time
 from urllib.parse import unquote, urlsplit
@@ -263,577 +263,144 @@ def refresh_directive(tag, attrs):
             (value or "").strip(" \t\r\n\f").lower() == "refresh" for key, value in attrs)
 
 
-class PageMeta(HTMLParser):
-    # Treat scripting-enabled noscript and other text-only elements as
-    # opaque, including fake nested tags in their literal text.
-    CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + (
-        "noscript", "title", "textarea", "xmp", "iframe", "noembed", "noframes")
+class PageMeta:
+    """Extract publication evidence from a parsed HTML5 document.
 
-    # HTML foreign-content parsing can pop SVG/MathML on these tokens.
-    # This tokenizer is not an HTML5 tree builder: reject the transition
-    # rather than risk treating hidden HTML metadata as absent.
-    FOREIGN_BREAKOUT = frozenset(
-        "b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 "
-        "head hr i img li listing menu meta nobr ol p pre ruby s small span strong strike "
-        "sub sup table tt u ul var".split())
-    FOREIGN_INTEGRATION = frozenset(
-        ("foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml"))
-    # Active formatting elements may be reconstructed by the HTML tree
-    # builder after a stack pop. A tokenizer cannot prove their new owners.
-    RECONSTRUCTABLE = frozenset(
-        "a b big code em font i nobr s small strike strong tt u".split())
-    PARAGRAPH_BARRIERS = frozenset(
-        "button table template html td th caption applet marquee object".split())
-    # Special elements stop the generic HTML end-tag algorithm.
-    SPECIAL = frozenset(
-        "address applet area article aside base basefont bgsound blockquote body br button "
-        "caption center col colgroup dd details dir div dl dt embed fieldset figcaption figure "
-        "footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html iframe img "
-        "input li link listing main marquee menu meta nav noembed noframes noscript object ol "
-        "p param plaintext pre script search section select source style summary table tbody "
-        "td template textarea tfoot th thead title tr track ul wbr xmp".split())
-    HEAD_TOKENS = frozenset(
-        "html head base basefont bgsound link meta title noscript noframes style script template".split())
-
+    Ownership is inherited from actual parent nodes, not tokenizer stacks.
+    Retain the conservative evidence-value policy independently of parsing.
+    """
     def __init__(self, *, utf8_bom=False, scripting=True, article_url=None):
-        super().__init__(convert_charrefs=True)
         self.article_url = article_url
         self.utf8_bom = utf8_bom
         self.scripting = scripting
-        self.has_noscript = False
-        if not scripting:
-            self.CDATA_CONTENT_ELEMENTS = tuple(tag for tag in self.CDATA_CONTENT_ELEMENTS
-                                                if tag != "noscript")
         self.langs, self.canonicals, self.published, self.og_urls = [], [], [], []
-        self.ambiguous = False
-        self.incompatible_encoding = False
-        self.active_refresh = False
-        self.template_depth = 0
-        self.foreign_contexts = []
-        self.foreign_counts = {}
-        self.html_ancestors = []
-        self.html_positions = {}
-        self.scope_positions = []
-        self.subject_positions = []
-        self.has_itemref = False
-        self.microdata_dates = []
-        self.microdata_ambiguous = False
-        self.foreign_integration = 0
-        self.plaintext = False
-        self.time_text = None
-        # No doctype means quirks; unsupported early declarations have
-        # unknown mode, not a proven quirks mode.
-        self.initial_mode_open = True
-        self.nonquirks = False
-        self.uncertain_microdata_scope = False
-        self.uncertain_subject_scope = False
-        # A formatting element may survive a tokenizer stack pop in the
-        # browser's active formatting list even without ownership attributes.
-        # Bound the remembered names by RECONSTRUCTABLE, not page depth.
-        self.detached_formatting = set()
-        # After-head meta tokens may still belong to the original head.
-        self.after_head_item = False
-        self.after_head_subject = False
-        self.head_finished = False
-        self.head_seen = False
-        # Unlike reconstructed formatting, an otherwise uncomplicated
-        # paragraph/table transition has a known possible owner.
-        self.uncertain_table_items = set()
-        self.uncertain_table_subjects = set()
-        # Structural foster-parenting uncertainty belongs to an active table,
-        # unlike detached formatting which may be reconstructed later.
-        self.foster_table_items = set()
-        self.foster_table_subjects = set()
-        # Keep the bounded original document for evidence text callbacks,
-        # which HTMLParser otherwise supplies only after entity decoding.
-        self.document = ""
-        self.raw_line = 1
-        self.raw_line_start = 0
+        self.ambiguous = self.incompatible_encoding = self.active_refresh = False
+        self.parts = []
 
     def feed(self, data):
-        self.document += data
-        super().feed(data)
-
-    def raw_data_fragment(self):
-        line, column = self.getpos()
-        # Callback positions are monotonic. Walk each newline at most once;
-        # do not rescan the whole page for each time element.
-        while self.raw_line < line:
-            newline = self.document.find("\n", self.raw_line_start)
-            if newline < 0:
-                return None
-            self.raw_line_start = newline + 1
-            self.raw_line += 1
-        start = self.raw_line_start + column
-        end = self.document.find("<", start)
-        return self.document[start:] if end < 0 else self.document[start:end]
-
-    def push_foreign_context(self, tag):
-        self.foreign_contexts.append(tag)
-        self.foreign_counts[tag] = self.foreign_counts.get(tag, 0) + 1
-
-    def handle_decl(self, decl):
-        if self.initial_mode_open:
-            flags = re.IGNORECASE | re.ASCII
-            if re.fullmatch(
-                    r"""doctype[ \t\r\n\f]+html(?:[ \t\r\n\f]+system[ \t\r\n\f]+(?:"about:legacy-compat"|'about:legacy-compat'))?[ \t\r\n\f]*""",
-                    decl, flags):
-                self.nonquirks = True
-            elif re.fullmatch(
-                    r"""doctype[ \t\r\n\f]+html[ \t\r\n\f]+public[ \t\r\n\f]+(?:"-//W3C//DTD HTML 3\.2 Final//EN"|'-//W3C//DTD HTML 3\.2 Final//EN')[ \t\r\n\f]*""",
-                    decl, flags):
-                self.nonquirks = False
-            else:
-                self.nonquirks = None
-        self.initial_mode_open = False
-
-    def handle_data(self, data):
-        if self.plaintext:
-            return
-        if data.strip(" \t\r\n\f"):
-            self.initial_mode_open = False
-            if not self.cdata_elem and not self.foreign_contexts and not self.template_depth:
-                self.after_head_item = self.after_head_subject = False
-                self.head_finished = True
-                self.close_implied({"head"}, {"template", "noscript", "html"})
-        if self.time_text is not None:
-            raw = self.raw_data_fragment()
-            if (not raw or ambiguous_numeric_reference(raw) or unescape(raw) != data):
-                self.microdata_ambiguous = True
-                self.time_text = None
-            else:
-                self.time_text[1].append(data)
-        # HTMLParser does not consistently implement HTML5 script escaped/
-        # double-escaped states. A script comment opener is unsupported.
-        if self.cdata_elem == "script" and "<!--" in data:
-            self.ambiguous = True
-
-    def set_cdata_mode(self, tag, *args, **kwargs):
-        # Foreign title/desc etc. are not HTML RCDATA. Do not hide tokens
-        # that could switch namespace or supply conflicting metadata.
-        if not self.foreign_contexts and (not self.plaintext or tag == "plaintext"):
-            super().set_cdata_mode(tag, *args, **kwargs)
-
-    def pop_html_ancestors(self, index, *, explicit=False):
-        adoption = (explicit and self.html_ancestors[index] in self.RECONSTRUCTABLE
-                    and index < len(self.html_ancestors) - 1)
-        # Only a directly matched paragraph end can safely discharge the
-        # localized mode uncertainty. Other removals remain conservative.
-        closes_possible_paragraph = (explicit and index == len(self.html_ancestors) - 1
-                                     and self.html_ancestors[index] == "p")
-        # A tokenizer pop across an unconfirmed table boundary loses the
-        # insertion mode, not merely the owners in the popped suffix.
-        # Later tokens can affect any surviving ancestor or new evidence.
-        # Reject the representation instead of attempting tree repair.
-        tables = self.html_positions.get("table", ())
-        if (not self.template_depth and tables and tables[-1] >= index
-                and not (explicit and tables[-1] == index)):
-            self.ambiguous = True
-        while len(self.html_ancestors) > index:
-            position = len(self.html_ancestors) - 1
-            closed = self.html_ancestors.pop()
-            if closed == "table":
-                self.foster_table_items.discard(position)
-                self.foster_table_subjects.discard(position)
-            may_reconstruct = (not self.template_depth and
-                               (adoption or (closed in self.RECONSTRUCTABLE
-                                             and (not explicit or position != index))))
-            if (not self.template_depth and closed in self.RECONSTRUCTABLE
-                    and (not explicit or position != index)):
-                self.detached_formatting.add(closed)
-            if position in self.uncertain_table_items:
-                self.uncertain_table_items.remove(position)
-                self.uncertain_microdata_scope |= not closes_possible_paragraph
-            if position in self.uncertain_table_subjects:
-                self.uncertain_table_subjects.remove(position)
-                self.uncertain_subject_scope |= not closes_possible_paragraph
-            if self.scope_positions and self.scope_positions[-1] == position:
-                self.scope_positions.pop()
-                self.uncertain_microdata_scope |= may_reconstruct
-            if self.subject_positions and self.subject_positions[-1] == position:
-                self.subject_positions.pop()
-                self.uncertain_subject_scope |= may_reconstruct
-            positions = self.html_positions[closed]
-            positions.pop()
-            if not positions:
-                del self.html_positions[closed]
-
-    def close_implied(self, names, barriers, *, uncertain=False):
-        # Indexed nearest positions; stack entries are popped at most once.
-        nearest = max((self.html_positions[tag][-1] for tag in names
-                       if tag in self.html_positions), default=-1)
-        barrier = max((self.html_positions[tag][-1] for tag in barriers
-                       if tag in self.html_positions), default=-1)
-        if nearest > barrier:
-            if uncertain:
-                # A table in an unknown document mode may or may not close
-                # the paragraph. Do not silently hide conflicting evidence.
-                if nearest == len(self.html_ancestors) - 1:
-                    if self.scope_positions and self.scope_positions[-1] == nearest:
-                        self.uncertain_table_items.add(nearest)
-                    if self.subject_positions and self.subject_positions[-1] == nearest:
-                        self.uncertain_table_subjects.add(nearest)
-                else:
-                    self.uncertain_microdata_scope |= bool(
-                        self.scope_positions and self.scope_positions[-1] >= nearest)
-                    self.uncertain_subject_scope |= bool(
-                        self.subject_positions and self.subject_positions[-1] >= nearest)
-            else:
-                self.pop_html_ancestors(nearest)
-
-    def handle_endtag(self, tag):
-        self.initial_mode_open = False
-        if self.plaintext:
-            return
-        if not self.foreign_contexts and not self.template_depth:
-            if tag == "head" and "head" not in self.html_positions:
-                # Close an implicit head, or ignore a repeated close.
-                self.head_seen = self.head_finished = True
-                return
-            if tag in {"body", "html", "br"}:
-                # These end tokens can start an implicit body after head.
-                self.after_head_item = self.after_head_subject = False
-                self.head_seen = self.head_finished = True
-                self.close_implied({"head"}, {"template", "noscript", "html"})
-        if self.time_text is not None:
-            index, chunks = self.time_text
-            self.time_text = None
-            if tag == "time":
-                self.microdata_dates[index] = ("time", "".join(chunks).strip(" \t\r\n\f"))
-        if self.foreign_contexts:
-            # A foreign end token may fall through to HTML parsing,
-            # including a formatting element reconstructed after a stack
-            # pop. Neither current stack membership nor the scoped-owner
-            # flags alone can prove that the foreign boundary survives.
-            if (tag in {"p", "br"} or
-                    ((tag in self.html_positions or tag in self.detached_formatting)
-                     and tag not in self.foreign_counts)):
-                self.ambiguous = True
-            if tag == self.foreign_contexts[-1]:
-                self.foreign_contexts.pop()
-                self.foreign_counts[tag] -= 1
-                if not self.foreign_counts[tag]:
-                    del self.foreign_counts[tag]
-                if tag in self.FOREIGN_INTEGRATION:
-                    self.foreign_integration -= 1
-            elif tag in {"svg", "math"} or tag in self.FOREIGN_INTEGRATION:
-                self.ambiguous = True
-            return
-        # Body/root end tags change insertion mode rather than removing
-        # the active document owners. A later token can still belong to them.
-        if tag in {"body", "html"} and not self.template_depth:
-            return
-        if tag in self.detached_formatting and not self.template_depth:
-            # Repair can affect owners added after the original stack pop,
-            # including blocks with no formatting attributes of their own.
-            self.uncertain_microdata_scope |= bool(self.scope_positions)
-            self.uncertain_subject_scope |= bool(self.subject_positions)
-        if tag in self.html_positions:
-            index = self.html_positions[tag][-1]
-            if (self.template_depth and tag != "template" and
-                    index < self.html_positions["template"][-1]):
-                return
-            if not self.template_depth:
-                if tag == "head":
-                    self.head_finished = True
-                    self.after_head_item = index in self.scope_positions
-                    self.after_head_subject = index in self.subject_positions
-                elif tag not in self.SPECIAL and tag not in self.RECONSTRUCTABLE:
-                    # An ignored generic close can invalidate later ownership.
-                    if any(self.html_positions[name][-1] > index
-                           for name in self.SPECIAL if name in self.html_positions):
-                        self.ambiguous = True
-            # Each tracked element is removed at most once, including
-            # mismatched closes that implicitly discard intervening tags.
-            self.pop_html_ancestors(index, explicit=True)
-        if tag == "template" and self.template_depth:
-            self.template_depth -= 1
-
-    def handle_startendtag(self, tag, attrs):
-        if self.plaintext:
-            return
-        # HTML non-void elements are not closed by a trailing slash.
-        self.handle_starttag(tag, attrs)
-        if self.foreign_contexts and self.foreign_contexts[-1] == tag:
-            self.handle_endtag(tag)
-        if tag in self.CDATA_CONTENT_ELEMENTS and not self.foreign_contexts:
-            self.set_cdata_mode(tag)
-
-    def has_unverified_subject(self, tag, attrs):
-        # Only a document-root explicit absolute article subject is supported.
-        # Do not interpret arbitrary RDFa graphs, prefixes or relative subjects.
-        subjects = [(key, value) for key, value in attrs
-                    if key in {"about", "resource", "typeof", "rel", "rev", "href", "src"}]
-        if not subjects:
-            return False
-        if tag == "html" and self.article_url and subjects == [("about", self.article_url)]:
-            raw = raw_evidence_attributes(self.get_starttag_text() or "", tag, attrs)
-            if raw is not None and all(value is not None and
-                    not ambiguous_attribute_reference(value) and unescape(value) == parsed
-                    for (key, value, _), (_, parsed) in zip(raw, attrs) if key == "about"):
-                return False
-        return True
-
-    def handle_starttag(self, tag, attrs):
-        self.initial_mode_open = False
-        if self.plaintext:
-            return
-        # Encoding prescan precedes template/tree processing. An explicit
-        # UTF-8 BOM fixes browser decoding, but absent that proof even inert
-        # declarations can influence encoding; reject conservatively.
-        if (tag == "meta" and not (self.template_depth and self.utf8_bom) and
-                not compatible_meta_encoding(attrs)):
-            self.incompatible_encoding = True
-        # Ignore repeated/late head tokens before touching time evidence.
-        if not self.foreign_contexts and not self.template_depth:
-            if tag == "head" and (self.head_seen or self.head_finished):
-                return
-            if tag != "html":
-                # The first non-html start token opens either an explicit
-                # head or an implicit head (possibly immediately closed).
-                self.head_seen = True
-        # A time element without datetime must not have element descendants.
-        # Leave its reserved publication value invalid on malformed markup.
-        self.time_text = None
-        # Ignore ordinary foreign content; fail closed on unsupported
-        # namespace transitions or possible HTML metadata at integration
-        # points. Track nested root/integration contexts, not ordinary
-        # foreign elements; a mismatched context close is ambiguous.
-        # A body-content start token implicitly ends head, even when both
-        # head end and body start tags are omitted. Preserve actual head
-        # tokens, inert template content and noscript boundaries.
-        if not self.foreign_contexts and not self.template_depth:
-            if tag not in self.HEAD_TOKENS or (tag == "noscript" and self.head_finished):
-                self.after_head_item = self.after_head_subject = False
-                self.head_finished = True
-                self.close_implied({"head"}, {"template", "noscript", "html"})
-        if tag in {"svg", "math"}:
-            self.push_foreign_context(tag)
-            return
-        if self.foreign_contexts:
-            # A meta token can leave foreign content or enter HTML at an
-            # integration point. Do not miss a possible redirect there.
-            if not self.template_depth and refresh_directive(tag, attrs):
-                self.active_refresh = True
-            if (tag in self.FOREIGN_BREAKOUT or
-                    (tag == "font" and any(key in {"color", "face", "size"} for key, _ in attrs)) or
-                    (self.foreign_integration and tag in {"html", "link", "meta", "time", "template",
-                                                         "plaintext", "script", "style", "textarea",
-                                                         "xmp", "iframe", "noembed", "noframes", "noscript"})):
-                self.ambiguous = True
-            if tag in self.FOREIGN_INTEGRATION:
-                # Nested integration names may themselves be HTML tokens.
-                # Reject that unsupported transition rather than guess.
-                if self.foreign_integration:
-                    self.ambiguous = True
-                self.push_foreign_context(tag)
-                self.foreign_integration += 1
-            return
-        # A repeated active anchor (or nobr) can invoke formatting repair,
-        # not ordinary nesting. Preserve uncertainty about all owners in
-        # the affected suffix instead of silently dropping conflicting dates.
-        if tag in {"a", "nobr"} and not self.template_depth:
-            if tag in self.detached_formatting:
-                # A reconstructed anchor can precede every currently
-                # tracked owner; the tokenizer has no reliable suffix.
-                self.uncertain_microdata_scope |= bool(self.scope_positions)
-                self.uncertain_subject_scope |= bool(self.subject_positions)
-            positions = self.html_positions.get(tag, ())
-            if positions:
-                nearest = positions[-1]
-                marker = max((self.html_positions[name][-1] for name in
-                              {"td", "th", "caption", "applet", "marquee", "object", "html"}
-                              if name in self.html_positions), default=-1)
-                if nearest > marker:
-                    self.uncertain_microdata_scope |= bool(
-                        self.scope_positions and self.scope_positions[-1] >= nearest)
-                    self.uncertain_subject_scope |= bool(
-                        self.subject_positions and self.subject_positions[-1] >= nearest)
-        # Close common optional-end-tag scopes before attributing dates.
-        # Never infer a closure across a nested list, table or template.
-        if tag == "li":
-            self.close_implied({"li"}, {"ul", "ol", "menu", "table", "template", "html"})
-        if tag in {"dt", "dd"}:
-            self.close_implied({"dt", "dd"}, {"dl", "table", "template", "html"})
-        if (tag in {"address", "article", "aside", "blockquote", "center", "details", "dialog",
-                    "dir", "div", "dl", "fieldset", "figcaption", "figure", "footer", "form",
-                    "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "listing",
-                    "main", "menu", "nav", "ol", "p", "pre", "search", "section", "summary",
-                    "ul", "li", "dt", "dd", "xmp"} or
-                (tag == "table" and self.nonquirks is True)):
-            self.close_implied({"p"}, self.PARAGRAPH_BARRIERS)
-        elif tag == "table" and self.nonquirks is None and not self.template_depth:
-            self.close_implied({"p"}, self.PARAGRAPH_BARRIERS, uncertain=True)
-        if tag in {"caption", "colgroup", "thead", "tbody", "tfoot", "tr"}:
-            self.close_implied({"colgroup", "caption"}, {"table", "template", "html"})
-        if tag in {"td", "th", "tr", "thead", "tbody", "tfoot"}:
-            self.close_implied({"td", "th"}, {"table", "template", "html"})
-        if tag in {"tr", "thead", "tbody", "tfoot"}:
-            self.close_implied({"tr"}, {"table", "template", "html"})
-        if tag in {"thead", "tbody", "tfoot"}:
-            self.close_implied({"thead", "tbody", "tfoot"}, {"table", "template", "html"})
-        if not self.template_depth and tag in {"caption", "colgroup", "thead", "tbody", "tfoot", "tr", "td", "th"}:
-            # A structural table token may pop foster-parented wrappers before
-            # entering a row/cell. Preserve uncertainty across the transition,
-            # rather than letting the new cell mask the table-mode ambiguity.
-            table = self.html_positions.get("table", ())
-            boundary = max((self.html_positions[name][-1] for name in
-                            ("td", "th", "caption", "template")
-                            if name in self.html_positions), default=-1)
-            if table and table[-1] > boundary:
-                structural = {"table", "thead", "tbody", "tfoot", "tr", "colgroup"}
-                if (self.scope_positions and self.scope_positions[-1] > table[-1]
-                        and self.html_ancestors[self.scope_positions[-1]] not in structural):
-                    self.foster_table_items.add(table[-1])
-                if (self.subject_positions and self.subject_positions[-1] > table[-1]
-                        and self.html_ancestors[self.subject_positions[-1]] not in structural):
-                    self.foster_table_subjects.add(table[-1])
-        if tag not in {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
-                       "meta", "param", "source", "track", "wbr"}:
-            if any(key == "itemscope" for key, _ in attrs):
-                self.scope_positions.append(len(self.html_ancestors))
-            if self.has_unverified_subject(tag, attrs):
-                self.subject_positions.append(len(self.html_ancestors))
-            self.html_positions.setdefault(tag, []).append(len(self.html_ancestors))
-            self.html_ancestors.append(tag)
-        if tag == "plaintext":
-            self.plaintext = True
-        if self.plaintext:
-            return
-        if tag == "template":
-            self.template_depth += 1
-        if tag == "noscript":
-            self.has_noscript = True
-        if self.template_depth:
-            return
-        if refresh_directive(tag, attrs):
-            self.active_refresh = True
-        # Frameset insertion modes are outside the supported metadata subset.
-        # Do not treat tokens discarded by the HTML tree builder as evidence.
-        if tag == "frameset":
-            self.ambiguous = True
-            return
-        # The alternate scripting-disabled pass is only a redirect guard;
-        # never use fallback markup as publication evidence.
-        if not self.scripting:
-            return
-        relevant = {"html": {"lang"}, "link": {"rel", "href"},
-                    "meta": {"property", "itemprop", "content"}, "time": {"itemprop", "datetime"}}
-        # Check evidence selectors before using their decoded values, and
-        # then only the fields actually supplying publication evidence. Reject
-        # a leading extra equals in unquoted evidence across parser versions.
-        raw = self.get_starttag_text() or ""
-        if tag in relevant:
-            raw_attrs = raw_evidence_attributes(raw, tag, attrs)
-            if raw_attrs is None:
-                self.ambiguous = True
-                return
-            selectors = {"html": {"lang"}, "link": {"rel"},
-                         "meta": {"property", "itemprop"}, "time": {"itemprop"}}[tag]
-            selected = dict(attrs)
-            fields = set(selectors)
-            if tag == "link" and "canonical" in re.split(r"[ \t\r\n\f]+", (selected.get("rel") or "").lower()):
-                fields.add("href")
-            properties = re.split(r"[ \t\r\n\f]+", selected.get("itemprop") or "")
-            document_date = (not self.scope_positions and "itemscope" not in selected
-                             and not (tag == "meta" and self.after_head_item))
-            rdfa_document = (not self.subject_positions and not self.has_unverified_subject(tag, attrs)
-                             and not (tag == "meta" and self.after_head_subject))
-            deferred_fields = set()
-            if tag == "meta":
-                if rdfa_document and (selected.get("property") in {"og:url", "article:published_time"} or
-                                      (document_date and selected.get("property") == "datePublished")):
-                    fields.add("content")
-                elif document_date and any(prop in {"article:published_time", "datePublished"}
-                                           for prop in properties):
-                    deferred_fields.add("content")
-            if tag == "time" and document_date and "datePublished" in properties:
-                deferred_fields.add("datetime")
-            for (key, value, unquoted), (_, parsed) in zip(raw_attrs, attrs):
-                if key not in fields and key not in deferred_fields:
-                    continue
-                if ((value is not None and (ambiguous_attribute_reference(value) or
-                                             (unquoted and value.startswith("=")))) or
-                        (unescape(value) if value is not None else None) != parsed):
-                    if key in fields:
-                        self.ambiguous = True
-                        return
-                    # itemref can appear later in the page and invalidate
-                    # ownership of every Microdata candidate.
-                    self.microdata_ambiguous = True
-        names = [key for key, _ in attrs if key in relevant.get(tag, set())]
-        if len(names) != len(set(names)):
-            self.ambiguous = True
-            return
-        data = dict(attrs)
-        if tag == "html":
-            self.langs.append(data.get("lang") or "")
-        if tag == "link" and "canonical" in re.split(r"[ \t\r\n\f]+", (data.get("rel") or "").lower()):
-            self.canonicals.append(data.get("href"))
-        rdfa_document = (not self.subject_positions and not self.has_unverified_subject(tag, attrs)
-                         and not (tag == "meta" and self.after_head_subject))
-        if tag == "meta" and rdfa_document and data.get("property") == "og:url":
-            self.og_urls.append(data.get("content"))
-        properties = re.split(r"[ \t\r\n\f]+", data.get("itemprop") or "")
-        # A potentially reconstructed item/subject or uncertain table
-        # transition must not promote OR hide a later publication candidate.
-        # Keep independent Open Graph evidence usable when only Microdata
-        # ownership is uncertain and no affected candidate is encountered.
-        prop = data.get("property")
-        uncertain_item = (self.uncertain_microdata_scope or bool(self.uncertain_table_items)
-                          or bool(self.foster_table_items))
-        uncertain_subject = (self.uncertain_subject_scope or bool(self.uncertain_table_subjects)
-                             or bool(self.foster_table_subjects))
-        # Metadata in table insertion modes outside a cell or caption may
-        # be foster-parented before the table. A scoped suffix is therefore
-        # not reliable evidence for either presence or absence of a date.
-        table = self.html_positions.get("table", ())
-        if table:
-            boundary = max((self.html_positions[name][-1] for name in
-                            ("td", "th", "caption", "template")
-                            if name in self.html_positions), default=-1)
-            if table[-1] > boundary:
-                uncertain_item |= bool(self.scope_positions and self.scope_positions[-1] >= table[-1])
-                uncertain_subject |= bool(self.subject_positions and self.subject_positions[-1] >= table[-1])
-        if tag == "meta" and (
-                (uncertain_subject and prop in {"og:url", "article:published_time", "datePublished"})
-                or (uncertain_item and prop == "datePublished")):
-            self.ambiguous = True
-        if uncertain_item and (
-                (tag == "meta" and any(p in {"article:published_time", "datePublished"} for p in properties))
-                or (tag == "time" and "datePublished" in properties)):
-            self.microdata_ambiguous = True
-        # Without a verified mapping from a Microdata item to the candidate
-        # URL, its dates are not document-level publication evidence.
-        # Fall back to the origin's existing date authority instead.
-        document_date = (not self.scope_positions and "itemscope" not in data
-                         and not (tag == "meta" and self.after_head_item))
-        # itemref can attach a distant subtree (including a forward reference)
-        # to another item. Without a browser-grade ownership graph, do not use
-        # Microdata dates from such a document. Open Graph is independent.
-        if "itemscope" in data and any(key == "itemref" and (value or "").strip(" \t\r\n\f")
-                                       for key, value in attrs):
-            self.has_itemref = True
-        # Open Graph is independent of Microdata, but an explicit RDFa
-        # subject or a scoped generic property is not document evidence.
-        if tag == "meta" and rdfa_document and (
-                data.get("property") == "article:published_time" or
-                (document_date and data.get("property") == "datePublished")):
-            self.published.append(("meta", data.get("content")))
-        elif document_date and tag == "meta" and any(
-                prop in {"article:published_time", "datePublished"} for prop in properties):
-            self.microdata_dates.append(("meta", data.get("content")))
-        if document_date and tag == "time" and "datePublished" in properties:
-            if "datetime" not in data:
-                self.time_text = (len(self.microdata_dates), [])
-            self.microdata_dates.append(("time", data.get("datetime")))
+        self.parts.append(data)
 
     def close(self):
-        super().close()
-        if not self.has_itemref:
-            self.ambiguous |= self.microdata_ambiguous
-            self.published.extend(self.microdata_dates)
-        self.microdata_dates.clear()
+        source = "".join(self.parts)
+        tree = parse_html(source, scripting=self.scripting)
+        nodes = tree["nodes"]
+        children = [[] for _ in nodes]
+        for i, node in enumerate(nodes):
+            if node["parent"] >= 0:
+                children[node["parent"]].append(i)
+
+        # Character-reference diagnostics are evaluated only where values
+        # supply evidence. Other parser recovery is conservatively rejected,
+        # except for omitted doctype in otherwise usable source documents.
+        reference_errors = {"control-character-reference", "noncharacter-character-reference",
+                            "null-character-reference", "character-reference-outside-unicode-range",
+                            "surrogate-character-reference", "missing-semicolon-after-character-reference",
+                            "unknown-named-character-reference"}
+        errors = set(tree["errors"]) - reference_errors - {"missing-doctype"}
+        if errors:
+            self.ambiguous = True
+
+        item_scope, subject_scope = [], []
+        microdata, microdata_ambiguous, has_itemref = [], False, False
+
+        def bad_value(raw_values, key):
+            for name, value, unquoted in raw_values:
+                if name == key and value is not None:
+                    if ambiguous_attribute_reference(value) or (unquoted and value.startswith("=")):
+                        return True
+            return False
+
+        for i, node in enumerate(nodes):
+            tag, parent = node["name"], node["parent"]
+            attrs = dict(node["attrs"])
+            active = not node["inert"] and node["ns"] == HTML
+            scoped = parent >= 0 and item_scope[parent]
+            subject = parent >= 0 and subject_scope[parent]
+            if active:
+                scoped = scoped or "itemscope" in attrs
+                subjects = {key: value for key, value in attrs.items()
+                            if key in {"about", "resource", "typeof", "rel", "rev", "href", "src"}}
+                # RDFa subject ownership for ancestor elements. A link's own
+                # href/rel is not used as RDFa publication evidence.
+                subject = subject or bool(subjects and not
+                    (tag == "html" and self.article_url and subjects == {"about": self.article_url}))
+            item_scope.append(scoped)
+            subject_scope.append(subject)
+            if node["ns"] == HTML and tag == "meta" and not (
+                    node["inert"] and self.utf8_bom):
+                if not compatible_meta_encoding(node["attrs"]):
+                    self.incompatible_encoding = True
+            if not active:
+                continue
+            if refresh_directive(tag, node["attrs"]):
+                self.active_refresh = True
+            if not self.scripting:
+                continue
+            if tag == "frameset":
+                self.ambiguous = True
+            if "itemscope" in attrs and (attrs.get("itemref") or "").strip(" \t\r\n\f"):
+                has_itemref = True
+            if tag not in {"html", "link", "meta", "time"}:
+                continue
+
+            start = node["start"]
+            # Implied nodes cannot supply source-authored evidence. A root
+            # with merged attributes is also not an authenticated declaration.
+            if start is None:
+                if attrs:
+                    self.ambiguous = True
+                continue
+            raw = raw_evidence_attributes(source[start[0]:start[1]], tag, node["attrs"])
+            if raw is None:
+                self.ambiguous = True
+                continue
+            selectors = {"html": {"lang", "about"}, "link": {"rel"},
+                         "meta": {"property", "itemprop"}, "time": {"itemprop"}}[tag]
+            if any(bad_value(raw, key) for key in selectors):
+                self.ambiguous = True
+                continue
+            if tag == "html":
+                self.langs.append(attrs.get("lang") or "")
+            elif tag == "link" and "canonical" in re.split(
+                    r"[ \t\r\n\f]+", (attrs.get("rel") or "").lower()):
+                if bad_value(raw, "href"):
+                    self.ambiguous = True
+                self.canonicals.append(attrs.get("href"))
+            prop = attrs.get("property")
+            props = re.split(r"[ \t\r\n\f]+", attrs.get("itemprop") or "")
+            if tag == "meta" and not subject and (
+                    prop in {"og:url", "article:published_time"} or
+                    (not scoped and prop == "datePublished")):
+                if bad_value(raw, "content"):
+                    self.ambiguous = True
+                if prop == "og:url":
+                    self.og_urls.append(attrs.get("content"))
+                else:
+                    self.published.append(("meta", attrs.get("content")))
+            elif not scoped and tag == "meta" and any(
+                    key in {"article:published_time", "datePublished"} for key in props):
+                microdata_ambiguous |= bad_value(raw, "content")
+                microdata.append(("meta", attrs.get("content")))
+            elif not scoped and tag == "time" and "datePublished" in props:
+                value = attrs.get("datetime")
+                if "datetime" in attrs:
+                    microdata_ambiguous |= bad_value(raw, "datetime")
+                elif node["end"] is not None and all(
+                        nodes[j]["name"] in {"#text", "#comment"} for j in children[i]):
+                    parts = []
+                    for j in children[i]:
+                        child = nodes[j]
+                        if child["name"] != "#text":
+                            continue
+                        span = child["span"]
+                        if span is None or ambiguous_numeric_reference(source[span[0]:span[1]]):
+                            microdata_ambiguous = True
+                        parts.append(child["text"] or "")
+                    value = "".join(parts).strip(" \t\r\n\f")
+                microdata.append(("time", value))
+        if not has_itemref:
+            self.ambiguous |= microdata_ambiguous
+            self.published.extend(microdata)
 
 
 def decode_public_text(data, encoding):
@@ -1038,33 +605,30 @@ def verify_publication(client, row, source, cfg, now, sitemap=None):
     if not compatible_prescan_encoding(data):
         return None, "invalid_article_representation"
     meta = PageMeta(utf8_bom=data.startswith(RAW_UTF8_BOM), article_url=row["url"])
-    # Marked sections are context-dependent in HTML5 and not handled
-    # consistently by HTMLParser across versions. Reject unsupported syntax
-    # before tokenization, even in otherwise inert markup.
-    # HTMLParser differs from HTML5 on abruptly closed comments. Reject
-    # unsupported delimiters conservatively, even in inert text.
+    # Retain conservative rejection of unsupported authored source syntax
+    # until the exact HTML5 behavioral regression matrix is reconciled.
     if "<![" in text or re.search(r"<!--(?:>|->)|--!>|--[ \t\r\n\f]+>", text):
         return None, "ambiguous_page_metadata"
     try:
         meta.feed(text)
         meta.close()
         alternate = None
-        if meta.has_noscript:
+        # Parse the full document under both scripting modes when noscript
+        # tokens might be present, including malformed template boundaries.
+        if "noscript" in text.lower():
             alternate = PageMeta(utf8_bom=meta.utf8_bom, scripting=False)
             alternate.feed(text)
             alternate.close()
+    except HTMLTreeError as exc:
+        # Missing runtime or resource-limited parse is not proof of article
+        # absence. Preserve the typed collection failure.
+        raise core.CollectionError("HTML5 parser failed") from exc
     except ValueError:
-        # Malformed character references in active markup cannot establish
-        # trustworthy metadata, but must not discard healthy sibling articles.
         return None, "ambiguous_page_metadata"
     if (meta.incompatible_encoding or meta.active_refresh or
             (alternate is not None and alternate.active_refresh)):
         return None, "invalid_article_representation"
-    if alternate is not None and (alternate.ambiguous or alternate.foreign_contexts or
-            alternate.template_depth or alternate.cdata_elem not in (None, "plaintext")):
-        return None, "ambiguous_page_metadata"
-    if (meta.ambiguous or meta.foreign_contexts or meta.template_depth or
-            meta.cdata_elem not in (None, "plaintext")):
+    if meta.ambiguous or (alternate is not None and alternate.ambiguous):
         return None, "ambiguous_page_metadata"
     if len(meta.langs) != 1 or not publication_language(meta.langs[0], ("en", "ko")):
         return None, "page_language_not_confirmed"
