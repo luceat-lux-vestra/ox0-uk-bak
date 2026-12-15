@@ -1,0 +1,118 @@
+name: ATS3 pure domain core diagnostic
+on:
+  push:
+    branches: [diagnostics/ats3-domain-core]
+permissions:
+  contents: read
+jobs:
+  domain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout pinned ATS3 distribution
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/XATSHOME
+          ref: 0dd32fde0ec1ae11ba48cdc4663bac3b6e00ff4d
+          path: XATSHOME
+          persist-credentials: false
+      - name: Compile and compare normalized latest-rank selection
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/XATSHOME"
+          cd "$RUNNER_TEMP"
+          cat > rank.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          // Normalized fixture domain: id, timestamp rank, source rank, URL rank.
+          // Source and URL ranks preserve lexicographic order and equality.
+          datatype candidate = Candidate of (sint, sint, sint, sint)
+          fun before(x: candidate, y: candidate): bool =
+            let
+              val+ Candidate(_,tx,sx,ux) = x
+              val+ Candidate(_,ty,sy,uy) = y
+            in
+              if tx > ty then true else if tx < ty then false else
+              if sx < sy then true else if sx > sy then false else ux <= uy
+            end
+          fun insert(x: candidate, xs: list(candidate)): list(candidate) =
+            case+ xs of
+            | list_nil() => list_cons_(x,list_nil_())
+            | list_cons(y,ys) => if before(x,y) then list_cons_(x,xs)
+                                 else list_cons_(y,insert(x,ys))
+          fun rank(xs: list(candidate)): list(candidate) =
+            case+ xs of
+            | list_nil() => list_nil_()
+            | list_cons(x,ys) => insert(x,rank(ys))
+          fun contains(xs: list(sint), x: sint): bool =
+            case+ xs of
+            | list_nil() => false
+            | list_cons(y,ys) => if x = y then true else contains(ys,x)
+          fun pick(xs: list(candidate), sources: list(sint), urls: list(sint), remaining: sint): list(sint) =
+            if remaining <= 0 then list_nil_() else
+            case+ xs of
+            | list_nil() => list_nil_()
+            | list_cons(x,ys) =>
+              let val+ Candidate(id,_,s,u) = x in
+                if contains(sources,s) then pick(ys,sources,urls,remaining)
+                else if contains(urls,u) then pick(ys,sources,urls,remaining)
+                else list_cons_(id,pick(ys,list_cons_(s,sources),list_cons_(u,urls),remaining-1))
+              end
+          fun select(xs: list(candidate), slots: sint): list(sint) =
+            pick(rank(xs),list_nil_(),list_nil_(),slots)
+          ATS
+          # Independent normalized oracle mirrors latest_rank in scripts/curation_rank.py.
+          # Python is a test generator only; ATS owns the entire exercised domain core.
+          python3 - <<'PY'
+          from itertools import permutations
+          from pathlib import Path
+          import random
+          def oracle(rows, limit):
+              out, sources, urls = [], set(), set()
+              for ident, timestamp, source, url in sorted(rows, key=lambda r: (-r[1],r[2],r[3])):
+                  if source in sources or url in urls:
+                      continue
+                  out.append(ident)
+                  sources.add(source)
+                  urls.add(url)
+                  if len(out) == limit:
+                      break
+              return out
+          def ats_list(rows):
+              out = "list_nil_()"
+              for r in reversed(rows):
+                  out = "list_cons_(Candidate(" + ",".join(map(str,r)) + ")," + out + ")"
+              return out
+          cases = [([],1)]
+          base = [(1,9,1,2),(2,10,1,3),(3,10,2,3),(4,10,2,1)]
+          cases += [(list(p),limit) for p in permutations(base) for limit in (1,2,4)]
+          cases += [([(1,3,1,1),(2,3,1,1)],2), ([(2,3,1,1),(1,3,1,1)],2)]
+          rng = random.Random(909)
+          for _ in range(25):
+              rows = [(i+1,rng.randint(1,5),rng.randint(1,4),rng.randint(1,4)) for i in range(rng.randint(0,8))]
+              cases.append((rows,rng.randint(1,5)))
+          expected = []
+          with Path("rank.dats").open("a") as f:
+              for i,(rows,limit) in enumerate(cases):
+                  label=f"CASE_{i:03d}="
+                  f.write(f'val () = printsln("{label}",select({ats_list(rows)},{limit}))\n')
+                  expected.append(label+"list("+",".join(map(str,oracle(rows,limit)))+")")
+              f.write("val () = console_log(the_print_store_flush((*void*)))\n")
+          Path("expected.txt").write_text("\n".join(expected)+"\n")
+          print("ORACLE_CASES=",len(cases))
+          PY
+          compiler="$XATSHOME/xassets/JS/xats2js/bin/xats2js_jsemit01_ats3_opt1.js"
+          runtime="$XATSHOME/xassets/JS/xats2js/runtime"
+          node --stack-size=8801 "$compiler" rank.dats > rank.emit.js 2> rank.err
+          if grep -Eq 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' rank.err; then
+            grep -E 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' rank.err | cut -c1-1000 | sed -n '1,30p'
+            exit 1
+          fi
+          cat "$runtime/xats2js_js1emit.js" "$runtime/srcgen2_precats.js" "$runtime/srcgen2_prelude.js" rank.emit.js > rank.js
+          node --check rank.js
+          timeout 15s node rank.js > actual.raw
+          sed '/^[[:space:]]*$/d' actual.raw > actual.txt
+          diff -u expected.txt actual.txt
+          echo ATS3_NORMALIZED_LATEST_RANK=PASS
+          echo 'SCOPE=normalized bounded fixture inputs; not production timestamps, proof or native backend'
