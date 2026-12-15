@@ -317,6 +317,10 @@ class PageMeta(HTMLParser):
         self.nonquirks = False
         self.uncertain_microdata_scope = False
         self.uncertain_subject_scope = False
+        # Unlike reconstructed formatting, an otherwise uncomplicated
+        # paragraph/table transition has a known possible owner.
+        self.uncertain_table_items = set()
+        self.uncertain_table_subjects = set()
         # Keep the bounded original document for evidence text callbacks,
         # which HTMLParser otherwise supplies only after entity decoding.
         self.document = ""
@@ -386,11 +390,24 @@ class PageMeta(HTMLParser):
             super().set_cdata_mode(tag, *args, **kwargs)
 
     def pop_html_ancestors(self, index, *, explicit=False):
+        adoption = (explicit and self.html_ancestors[index] in self.RECONSTRUCTABLE
+                    and index < len(self.html_ancestors) - 1)
+        # Only a directly matched paragraph end can safely discharge the
+        # localized mode uncertainty. Other removals remain conservative.
+        closes_possible_paragraph = (explicit and index == len(self.html_ancestors) - 1
+                                     and self.html_ancestors[index] == "p")
         while len(self.html_ancestors) > index:
             position = len(self.html_ancestors) - 1
             closed = self.html_ancestors.pop()
-            may_reconstruct = (not self.template_depth and closed in self.RECONSTRUCTABLE
-                               and (not explicit or position != index))
+            may_reconstruct = (not self.template_depth and
+                               (adoption or (closed in self.RECONSTRUCTABLE
+                                             and (not explicit or position != index))))
+            if position in self.uncertain_table_items:
+                self.uncertain_table_items.remove(position)
+                self.uncertain_microdata_scope |= not closes_possible_paragraph
+            if position in self.uncertain_table_subjects:
+                self.uncertain_table_subjects.remove(position)
+                self.uncertain_subject_scope |= not closes_possible_paragraph
             if self.scope_positions and self.scope_positions[-1] == position:
                 self.scope_positions.pop()
                 self.uncertain_microdata_scope |= may_reconstruct
@@ -412,10 +429,16 @@ class PageMeta(HTMLParser):
             if uncertain:
                 # A table in an unknown document mode may or may not close
                 # the paragraph. Do not silently hide conflicting evidence.
-                self.uncertain_microdata_scope |= bool(
-                    self.scope_positions and self.scope_positions[-1] >= nearest)
-                self.uncertain_subject_scope |= bool(
-                    self.subject_positions and self.subject_positions[-1] >= nearest)
+                if nearest == len(self.html_ancestors) - 1:
+                    if self.scope_positions and self.scope_positions[-1] == nearest:
+                        self.uncertain_table_items.add(nearest)
+                    if self.subject_positions and self.subject_positions[-1] == nearest:
+                        self.uncertain_table_subjects.add(nearest)
+                else:
+                    self.uncertain_microdata_scope |= bool(
+                        self.scope_positions and self.scope_positions[-1] >= nearest)
+                    self.uncertain_subject_scope |= bool(
+                        self.subject_positions and self.subject_positions[-1] >= nearest)
             else:
                 self.pop_html_ancestors(nearest)
 
@@ -521,6 +544,21 @@ class PageMeta(HTMLParser):
                 self.push_foreign_context(tag)
                 self.foreign_integration += 1
             return
+        # A repeated active anchor (or nobr) can invoke formatting repair,
+        # not ordinary nesting. Preserve uncertainty about all owners in
+        # the affected suffix instead of silently dropping conflicting dates.
+        if tag in {"a", "nobr"} and not self.template_depth:
+            positions = self.html_positions.get(tag, ())
+            if positions:
+                nearest = positions[-1]
+                marker = max((self.html_positions[name][-1] for name in
+                              {"td", "th", "caption", "applet", "marquee", "object", "html"}
+                              if name in self.html_positions), default=-1)
+                if nearest > marker:
+                    self.uncertain_microdata_scope |= bool(
+                        self.scope_positions and self.scope_positions[-1] >= nearest)
+                    self.uncertain_subject_scope |= bool(
+                        self.subject_positions and self.subject_positions[-1] >= nearest)
         # Close common optional-end-tag scopes before attributing dates.
         # Never infer a closure across a nested list, table or template.
         if tag == "li":
@@ -633,11 +671,13 @@ class PageMeta(HTMLParser):
         # Keep independent Open Graph evidence usable when only Microdata
         # ownership is uncertain and no affected candidate is encountered.
         prop = data.get("property")
+        uncertain_item = self.uncertain_microdata_scope or bool(self.uncertain_table_items)
+        uncertain_subject = self.uncertain_subject_scope or bool(self.uncertain_table_subjects)
         if tag == "meta" and (
-                (self.uncertain_subject_scope and prop in {"og:url", "article:published_time", "datePublished"})
-                or (self.uncertain_microdata_scope and prop == "datePublished")):
+                (uncertain_subject and prop in {"og:url", "article:published_time", "datePublished"})
+                or (uncertain_item and prop == "datePublished")):
             self.ambiguous = True
-        if self.uncertain_microdata_scope and (
+        if uncertain_item and (
                 (tag == "meta" and any(p in {"article:published_time", "datePublished"} for p in properties))
                 or (tag == "time" and "datePublished" in properties)):
             self.microdata_ambiguous = True

@@ -1158,6 +1158,61 @@ else:
         self.assertIsNone(result)
         self.assertEqual(reason, "ambiguous_page_metadata")
 
+    def test_misnested_formatting_end_cannot_lose_intervening_owner(self):
+        prefix = self.html(date=None).replace("</html>", "<body>")
+        date = f'<time itemprop="datePublished" datetime="{PAST}"></time>'
+        for fragment in (f'<b><div itemscope>Caption</b>{date}</div>',
+                         f'<b itemscope><div>Caption</b>{date}</div>',
+                         f'<em><section itemscope>Caption</em>{date}</section>',
+                         f'<b><div about="/related">Caption</b><meta property="article:published_time" content="{PAST}"></div>'):
+            with self.subTest(fragment=fragment):
+                result, reason = publications.verify_publication(
+                    Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(result)
+                self.assertEqual(reason, "ambiguous_page_metadata")
+        result, reason = publications.verify_publication(
+            Client(prefix + f'<b><div itemscope>Caption</div></b>{date}</body></html>'),
+            self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(reason)
+        self.assertEqual(result["date_source"], "page_publication_metadata")
+
+    def test_nested_active_anchor_cannot_hide_conflicting_date(self):
+        prefix = self.html().replace("</html>", "<body>")
+        date = '<time itemprop="datePublished" datetime="2026-12-08T10:00:00Z"></time>'
+        for tag in ("a", "nobr"):
+            with self.subTest(tag=tag):
+                result, reason = publications.verify_publication(
+                    Client(prefix + f'<{tag} itemscope>Related<{tag}>Next</{tag}>' + date + "</body></html>"),
+                    self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(result)
+                self.assertEqual(reason, "ambiguous_page_metadata")
+        result, reason = publications.verify_publication(
+            Client(prefix + '<a itemscope>Related</a><a>Next</a>' + date + "</body></html>"),
+            self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(result)
+        self.assertEqual(reason, "conflicting_publication_date")
+
+    def test_uncertain_table_owner_ends_at_direct_paragraph_close(self):
+        prefix = '<!DOCTYPE html SYSTEM "unrecognized">' + self.html(date=None).replace("</html>", "<body>")
+        date = f'<time itemprop="datePublished" datetime="{PAST}"></time>'
+        result, reason = publications.verify_publication(
+            Client(prefix + '<p itemscope>Caption<table></table></p>' + date + "</body></html>"),
+            self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(reason)
+        self.assertEqual(result["date_source"], "page_publication_metadata")
+        result, reason = publications.verify_publication(
+            Client(prefix + '<p itemscope>Caption<table><tr><td>' + date +
+                   '</td></tr></table></p>' + date + "</body></html>"),
+            self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(result)
+        self.assertEqual(reason, "ambiguous_page_metadata")
+        result, reason = publications.verify_publication(
+            Client(prefix + '<p about="/related">Caption<table></table></p>' +
+                   f'<meta property="article:published_time" content="{PAST}"></body></html>'),
+            self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(reason)
+        self.assertEqual(result["date_source"], "page_publication_metadata")
+
     def test_itemref_discards_only_microdata_value_ambiguity(self):
         prefix = self.html().replace("</html>", "<body>")
         owner = '<aside itemscope itemref="related"></aside>'

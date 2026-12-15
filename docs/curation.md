@@ -108,8 +108,13 @@ HTML5 and legacy-compatible doctypes, conservatively treats other unsupported
 early doctypes as unknown, and rejects later date evidence whose ownership
 could change at an uncertain table/paragraph transition. Scoped active
 formatting elements removed by implicit or mismatched closures may be
-reconstructed by a browser; affected later date or RDFa evidence is rejected
-instead of guessed. Independent evidence remains usable when no affected
+reconstructed by a browser; misnested formatting ends and repeated active
+anchors or nobr can also change the ownership of intervening elements.
+Affected later date or RDFa evidence is rejected instead of guessed.
+For a direct paragraph/table transition with unknown mode, a matching
+paragraph end can discharge localized ownership uncertainty but cannot
+erase ambiguity of a candidate encountered earlier. More complex repairs
+remain conservative. Independent evidence remains usable when no affected
 candidate is encountered. Foreign-content breakout tokens and possible
 metadata at foreign integration points make
 the page ambiguous, even if the foreign root later closes. Integration
