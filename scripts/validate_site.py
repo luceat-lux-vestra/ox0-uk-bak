@@ -175,21 +175,24 @@ class Site(HTMLParser):
                 self.document_ids.add(ident)
             if active:
                 self.ids.add(ident)
-        if tag == "html":
+        # Foreign elements share document ID uniqueness, but cannot
+        # supply the authored HTML navigation and landmark contract.
+        active_html = active and not self.foreign_roots
+        if active_html and tag == "html":
             require(attrs.get("lang"), "missing document language")
-        if active and tag == "h1":
+        if active_html and tag == "h1":
             self.h1 += 1
-        if active and tag == "main":
+        if active_html and tag == "main":
             self.main += 1
         if tag == "a":
             href = attrs.get("href") or ""
             require(navigation_allowed(href),
                     f"unsupported navigation: {href}")
-            if active:
+            if active_html:
                 self.links.add(href)
-        if active and tag == "link" and attrs.get("rel") == "canonical":
+        if active_html and tag == "link" and attrs.get("rel") == "canonical":
             self.canonicals.append(attrs.get("href"))
-        if active and tag == "link" and attrs.get("rel") == "stylesheet":
+        if active_html and tag == "link" and attrs.get("rel") == "stylesheet":
             self.stylesheets.append(attrs.get("href"))
 
 

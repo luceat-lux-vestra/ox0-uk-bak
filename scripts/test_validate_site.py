@@ -95,6 +95,25 @@ class SiteValidationTest(unittest.TestCase):
         self.insert_html('<svg><title>Decoration</title><g id="decoration"/></svg>')
         site.validate()
 
+    def test_foreign_content_cannot_supply_html_contract(self):
+        for root in ("svg", "math"):
+            with self.subTest(root=root):
+                parser = site.Site()
+                parser.feed(f'<{root}><link rel="canonical" href="{site.CANONICAL}"/>'
+                            '<link rel="stylesheet" href="./styles.css"/>'
+                            '<h1>Heading</h1><main id="decoration"></main>'
+                            '<a href="#projects">Projects</a>'
+                            f'</{root}>')
+                parser.close()
+                self.assertEqual(parser.canonicals, [])
+                self.assertEqual(parser.stylesheets, [])
+                self.assertEqual((parser.h1, parser.main), (0, 0))
+                self.assertEqual(parser.links, set())
+                self.assertIn("decoration", parser.document_ids)
+        parser = site.Site()
+        with self.assertRaisesRegex(SystemExit, "unsupported navigation"):
+            parser.feed('<svg><a href="javascript:alert(1)">Bad</a></svg>')
+
     def test_template_links_do_not_supply_live_navigation(self):
         original = self.html.read_text(encoding="utf-8")
         self.insert_html('<template><a href="#card">Card</a><span id="card">Details</span></template>')
