@@ -103,7 +103,14 @@ not DTDs and remain admissible. A missing
 or invalid RSS date is not fatal when verified page publication metadata
 supplies the date; fallback requires a usable RSS date. Incomplete foreign
 or inert metadata contexts cannot establish absence of a canonical.
-The metadata tokenizer is not an HTML5 tree builder: foreign-content
+The metadata tokenizer is not an HTML5 tree builder. It recognizes the
+HTML5 and legacy-compatible doctypes, conservatively treats other unsupported
+early doctypes as unknown, and rejects later date evidence whose ownership
+could change at an uncertain table/paragraph transition. Scoped active
+formatting elements removed by implicit or mismatched closures may be
+reconstructed by a browser; affected later date or RDFa evidence is rejected
+instead of guessed. Independent evidence remains usable when no affected
+candidate is encountered. The tokenizer also treats foreign-content
 breakout tokens and possible metadata at foreign integration points make
 the page ambiguous, even if the foreign root later closes. Integration
 contexts are scoped to their matching close tokens, including self-closing

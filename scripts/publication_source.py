@@ -278,6 +278,12 @@ class PageMeta(HTMLParser):
         "sub sup table tt u ul var".split())
     FOREIGN_INTEGRATION = frozenset(
         ("foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml"))
+    # Active formatting elements may be reconstructed by the HTML tree
+    # builder after a stack pop. A tokenizer cannot prove their new owners.
+    RECONSTRUCTABLE = frozenset(
+        "a b big code em font i nobr s small strike strong tt u".split())
+    PARAGRAPH_BARRIERS = frozenset(
+        "button table template html td th caption applet marquee object".split())
 
     def __init__(self, *, utf8_bom=False, scripting=True, article_url=None):
         super().__init__(convert_charrefs=True)
@@ -305,9 +311,12 @@ class PageMeta(HTMLParser):
         self.foreign_integration = 0
         self.plaintext = False
         self.time_text = None
-        # Recognize only the unambiguous early HTML5 doctype as non-quirks.
+        # No doctype means quirks; unsupported early declarations have
+        # unknown mode, not a proven quirks mode.
         self.initial_mode_open = True
         self.nonquirks = False
+        self.uncertain_microdata_scope = False
+        self.uncertain_subject_scope = False
         # Keep the bounded original document for evidence text callbacks,
         # which HTMLParser otherwise supplies only after entity decoding.
         self.document = ""
@@ -338,8 +347,17 @@ class PageMeta(HTMLParser):
 
     def handle_decl(self, decl):
         if self.initial_mode_open:
-            self.nonquirks = bool(re.fullmatch(r"doctype[ \t\r\n\f]+html[ \t\r\n\f]*",
-                                                decl, re.IGNORECASE | re.ASCII))
+            flags = re.IGNORECASE | re.ASCII
+            if re.fullmatch(
+                    r"""doctype[ \t\r\n\f]+html(?:[ \t\r\n\f]+system[ \t\r\n\f]+(?:"about:legacy-compat"|'about:legacy-compat'))?[ \t\r\n\f]*""",
+                    decl, flags):
+                self.nonquirks = True
+            elif re.fullmatch(
+                    r"""doctype[ \t\r\n\f]+html[ \t\r\n\f]+public[ \t\r\n\f]+(?:"-//W3C//DTD HTML 3\.2 Final//EN"|'-//W3C//DTD HTML 3\.2 Final//EN')[ \t\r\n\f]*""",
+                    decl, flags):
+                self.nonquirks = False
+            else:
+                self.nonquirks = None
         self.initial_mode_open = False
 
     def handle_data(self, data):
@@ -367,26 +385,39 @@ class PageMeta(HTMLParser):
         if not self.foreign_contexts and (not self.plaintext or tag == "plaintext"):
             super().set_cdata_mode(tag, *args, **kwargs)
 
-    def pop_html_ancestors(self, index):
-        while self.scope_positions and self.scope_positions[-1] >= index:
-            self.scope_positions.pop()
-        while self.subject_positions and self.subject_positions[-1] >= index:
-            self.subject_positions.pop()
+    def pop_html_ancestors(self, index, *, explicit=False):
         while len(self.html_ancestors) > index:
+            position = len(self.html_ancestors) - 1
             closed = self.html_ancestors.pop()
+            may_reconstruct = (not self.template_depth and closed in self.RECONSTRUCTABLE
+                               and (not explicit or position != index))
+            if self.scope_positions and self.scope_positions[-1] == position:
+                self.scope_positions.pop()
+                self.uncertain_microdata_scope |= may_reconstruct
+            if self.subject_positions and self.subject_positions[-1] == position:
+                self.subject_positions.pop()
+                self.uncertain_subject_scope |= may_reconstruct
             positions = self.html_positions[closed]
             positions.pop()
             if not positions:
                 del self.html_positions[closed]
 
-    def close_implied(self, names, barriers):
+    def close_implied(self, names, barriers, *, uncertain=False):
         # Indexed nearest positions; stack entries are popped at most once.
         nearest = max((self.html_positions[tag][-1] for tag in names
                        if tag in self.html_positions), default=-1)
         barrier = max((self.html_positions[tag][-1] for tag in barriers
                        if tag in self.html_positions), default=-1)
         if nearest > barrier:
-            self.pop_html_ancestors(nearest)
+            if uncertain:
+                # A table in an unknown document mode may or may not close
+                # the paragraph. Do not silently hide conflicting evidence.
+                self.uncertain_microdata_scope |= bool(
+                    self.scope_positions and self.scope_positions[-1] >= nearest)
+                self.uncertain_subject_scope |= bool(
+                    self.subject_positions and self.subject_positions[-1] >= nearest)
+            else:
+                self.pop_html_ancestors(nearest)
 
     def handle_endtag(self, tag):
         self.initial_mode_open = False
@@ -415,7 +446,7 @@ class PageMeta(HTMLParser):
             index = self.html_positions[tag][-1]
             # Each tracked element is removed at most once, including
             # mismatched closes that implicitly discard intervening tags.
-            self.pop_html_ancestors(index)
+            self.pop_html_ancestors(index, explicit=True)
         if tag == "template" and self.template_depth:
             self.template_depth -= 1
 
@@ -501,9 +532,10 @@ class PageMeta(HTMLParser):
                     "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "listing",
                     "main", "menu", "nav", "ol", "p", "pre", "search", "section", "summary",
                     "ul", "li", "dt", "dd", "xmp"} or
-                (tag == "table" and self.nonquirks)):
-            self.close_implied({"p"}, {"button", "table", "template", "html", "td", "th", "caption",
-                                       "applet", "marquee", "object"})
+                (tag == "table" and self.nonquirks is True)):
+            self.close_implied({"p"}, self.PARAGRAPH_BARRIERS)
+        elif tag == "table" and self.nonquirks is None and not self.template_depth:
+            self.close_implied({"p"}, self.PARAGRAPH_BARRIERS, uncertain=True)
         if tag in {"caption", "colgroup", "thead", "tbody", "tfoot", "tr"}:
             self.close_implied({"colgroup", "caption"}, {"table", "template", "html"})
         if tag in {"td", "th", "tr", "thead", "tbody", "tfoot"}:
@@ -596,6 +628,19 @@ class PageMeta(HTMLParser):
         if tag == "meta" and rdfa_document and data.get("property") == "og:url":
             self.og_urls.append(data.get("content"))
         properties = re.split(r"[ \t\r\n\f]+", data.get("itemprop") or "")
+        # A potentially reconstructed item/subject or uncertain table
+        # transition must not promote OR hide a later publication candidate.
+        # Keep independent Open Graph evidence usable when only Microdata
+        # ownership is uncertain and no affected candidate is encountered.
+        prop = data.get("property")
+        if tag == "meta" and (
+                (self.uncertain_subject_scope and prop in {"og:url", "article:published_time", "datePublished"})
+                or (self.uncertain_microdata_scope and prop == "datePublished")):
+            self.ambiguous = True
+        if self.uncertain_microdata_scope and (
+                (tag == "meta" and any(p in {"article:published_time", "datePublished"} for p in properties))
+                or (tag == "time" and "datePublished" in properties)):
+            self.microdata_ambiguous = True
         # Without a verified mapping from a Microdata item to the candidate
         # URL, its dates are not document-level publication evidence.
         # Fall back to the origin's existing date authority instead.

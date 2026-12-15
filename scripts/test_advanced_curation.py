@@ -1098,6 +1098,8 @@ else:
         for declaration, expected in (
                 ("", "feed_order_only"),
                 ("<!DOCTYPE html>", "page_publication_metadata"),
+                ('<!DOCTYPE html SYSTEM "about:legacy-compat">', "page_publication_metadata"),
+                ("<!DOCTYPE html SYSTEM 'about:legacy-compat'>", "page_publication_metadata"),
                 ('<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">', "feed_order_only")):
             for end in ("", "</p>"):
                 with self.subTest(declaration=declaration, end=end):
@@ -1110,6 +1112,51 @@ else:
         result, reason = publications.verify_publication(Client(late), self.row, self.source, self.cfg, NOW)
         self.assertIsNone(reason)
         self.assertEqual(result["date_source"], "feed_order_only")
+
+    def test_unknown_doctype_cannot_hide_conflicting_date(self):
+        prefix = self.html().replace("</html>", "<body>")
+        date = '<time itemprop="datePublished" datetime="2026-12-08T10:00:00Z"></time>'
+        fragment = '<p itemscope>Caption<table><tr><td>' + date + "</td></tr></table></body></html>"
+        for declaration, expected in (
+                ('<!DOCTYPE html SYSTEM "about:legacy-compat">', "conflicting_publication_date"),
+                ('<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" '
+                 '"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">', "ambiguous_page_metadata")):
+            with self.subTest(declaration=declaration):
+                result, reason = publications.verify_publication(
+                    Client(declaration + prefix + fragment), self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(result)
+                self.assertEqual(reason, expected)
+        result, reason = publications.verify_publication(
+            Client('<!DOCTYPE html SYSTEM "unrecognized">' + prefix +
+                   '<p itemscope>Caption<table><tr><td>No date</td></tr></table></body></html>'),
+            self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(reason)
+        self.assertEqual(result["date_source"], "page_publication_metadata")
+
+    def test_reconstructed_formatting_scope_cannot_supply_or_hide_date(self):
+        prefix = self.html(date=None).replace("</html>", "<body>")
+        date = f'<time itemprop="datePublished" datetime="{PAST}"></time>'
+        for fragment in (f'<p><b itemscope>Caption<center>{date}</center>',
+                         f'<p><em itemscope>Caption</p><div>{date}</div>',
+                         f'<ul><li><i itemscope>Caption<li>{date}</ul>'):
+            with self.subTest(fragment=fragment):
+                result, reason = publications.verify_publication(
+                    Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(result)
+                self.assertEqual(reason, "ambiguous_page_metadata")
+        for fragment in (f'<p><b itemscope>Caption</b><center>{date}</center>',
+                         f'<p><b>Caption<center>{date}</center>',
+                         f'<template><p><b itemscope>Caption<center></center></template>{date}'):
+            with self.subTest(fragment=fragment):
+                result, reason = publications.verify_publication(
+                    Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+                self.assertIsNone(reason)
+                self.assertEqual(result["date_source"], "page_publication_metadata")
+        fragment = f'<p><b about="/related">Caption<center><meta property="article:published_time" content="{PAST}"></center>'
+        result, reason = publications.verify_publication(
+            Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(result)
+        self.assertEqual(reason, "ambiguous_page_metadata")
 
     def test_itemref_discards_only_microdata_value_ambiguity(self):
         prefix = self.html().replace("</html>", "<body>")
