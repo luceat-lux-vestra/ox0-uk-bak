@@ -440,12 +440,21 @@ class PublicationTest(unittest.TestCase):
 
     def test_oversize_state_fails_before_output_commit_and_can_retry(self):
         original = self.p["publication"]["max_state_bytes"]
+        def small_snapshot():
+            snapshot = cp.empty_snapshot(self.p, NOW)
+            snapshot["sections"]["latest"] = fixture(self.p)["sections"]["latest"][:1]
+            snapshot["content_sha256"] = cp.content_digest(snapshot["sections"])
+            return snapshot
+
         files = {name: "0" * 64 for name in vs.PUBLIC}
+        self.s = small_snapshot()
         cap = max(len(cp.snapshot_bytes(self.s)),
                   len(pub.observation_bytes(cp.empty_snapshot(self.p, NOW), files)))
         self.assertLess(cap, len(pub.observation_bytes(self.s, files)))
         self.p["publication"]["max_state_bytes"] = cap
-        self.s = fixture(self.p)
+        self.s = small_snapshot()
+        self.assertLessEqual(len(cp.snapshot_bytes(self.s)), cap)
+        self.assertGreater(len(pub.observation_bytes(self.s, files)), cap)
         pub.require_observation_capacity(self.p, NOW)
         with patch.object(cp, "collect", return_value=(self.s, {})) as collect, \
              patch.object(pub, "safe_shell") as shell, \
