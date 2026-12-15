@@ -123,7 +123,7 @@ class Site:
                 start = node["start"]
                 require(start is not None and (node["end"] is not None or
                         source[start[0]:start[1]].endswith("/>")),
-                        "unclosed foreign or text-only context")
+                        "unsupported foreign decoration: unclosed context")
             elif tag in self.TEXT_ONLY:
                 require(node["end"] is not None, "unclosed foreign or text-only context")
             self.check_element(tag, attrs, node, foreign_context[-1], datalist)

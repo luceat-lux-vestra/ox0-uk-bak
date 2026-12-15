@@ -12,11 +12,10 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Install exact parser and capture dependency lock
+      - name: Install locked build dependency
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Test shared tree, site contract and template rendering
         run: |
-          npm install --ignore-scripts --no-audit --no-fund
-          echo LOCKFILE_BEGIN
-          cat package-lock.json
-          echo LOCKFILE_END
-      - name: Test shared tree and static site validation
-        run: python3 -m unittest discover -s scripts -p 'test_html_tree.py' -v && python3 -m unittest discover -s scripts -p 'test_validate_site.py' -v
+          python3 -m unittest discover -s scripts -p 'test_html_tree.py' -v
+          python3 -m unittest discover -s scripts -p 'test_validate_site.py' -v
+          python3 -m unittest discover -s scripts -p 'test_curation_preview.py' -v

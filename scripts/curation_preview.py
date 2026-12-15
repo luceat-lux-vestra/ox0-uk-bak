@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from html import escape
-from html.parser import HTMLParser
+from html_tree import HTML, HTMLTreeError, parse_html
 import argparse
 import ctypes
 import errno
@@ -462,134 +462,99 @@ def unavailable_message():
     return '<p class="curation-empty">Automatic updates are temporarily unavailable.</p>'
 
 
-class TemplateMarkers(HTMLParser):
-    """Check slots in the explicit, static site template, not arbitrary HTML."""
-    VOID = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input",
-                      "link", "meta", "param", "source", "track", "wbr"})
+class TemplateMarkers:
+    """Authored template slot policy, independent of HTML tree construction."""
     SLOTS = {"FOCUS": ("focus-title", "focus-grid"),
              "FEATURED": ("projects-title", "project-grid"),
              "LATEST": ("updates-title", "update-list"),
              "NOTABLE": ("notable-title", "update-list")}
 
-    def __init__(self, template):
-        super().__init__(convert_charrefs=True)
-        self.template = template
-        self.line_offsets = [0]
-        self.line_offsets.extend(match.end() for match in re.finditer("\n", template))
-        self.stack = []
-        self.positions = {}
-        self.heading_sections = {}
-        self.heading_text = set()
-        self.active_heading = None
-        self.slot_sections = {}
-
-    def foreign_content(self):
-        # Support balanced SVG/MathML decorations outside the card slots.
-        # HTML integration points use the ordinary HTML element rules.
-        for tag, attrs in reversed(self.stack):
-            if tag in {"foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext"}:
-                return False
-            if tag == "annotation-xml" and (attrs.get("encoding") or "").lower() in {
-                    "text/html", "application/xhtml+xml"}:
-                return False
-            if tag in {"svg", "math"}:
-                return True
-        return False
-
-    def require_no_foreign_breakout(self, tag, attrs):
-        if self.foreign_content():
-            core.need(tag not in publications.PageMeta.FOREIGN_BREAKOUT and
-                      not (tag == "font" and any(key in {"color", "face", "size"}
-                                                for key, _ in attrs)),
-                      "template marker structure: foreign content breakout")
-
-    def handle_starttag(self, tag, attrs):
-        self.require_no_foreign_breakout(tag, attrs)
-        if tag == "h2":
-            heading = dict(attrs).get("id")
-            if heading in {value[0] for value in self.SLOTS.values()}:
-                section = next((owner for name, owner in reversed(self.stack)
-                                if name == "section"), None)
-                core.need(section is not None and heading not in self.heading_sections and
-                          not self.foreign_content() and
-                          all(name not in {"template", "noscript", "textarea", "svg", "math", "details", "dialog"}
-                              and not ({"hidden", "inert", "popover", "style"} & owner.keys())
-                              and (owner.get("aria-hidden") or "").strip().lower() != "true"
-                              for name, owner in self.stack + [(tag, dict(attrs))]),
-                          "template marker accessible heading")
-                self.heading_sections[heading] = section
-                # The authored template uses ordinary visible heading text;
-                # alternate ARIA naming and roles are outside this contract.
-                core.need(not ({"aria-label", "aria-labelledby", "role"} & dict(attrs).keys()),
-                          "template marker accessible heading")
-                self.active_heading = (heading, len(self.stack))
-        if tag not in self.VOID or self.foreign_content():
-            self.stack.append((tag, dict(attrs)))
-
-    def handle_startendtag(self, tag, attrs):
-        self.require_no_foreign_breakout(tag, attrs)
-        core.need(tag in self.VOID or tag in {"svg", "math"} or self.foreign_content(),
-                  "template marker structure: non-void self-closing tag")
-
-    def handle_data(self, data):
-        if self.active_heading is None or not data.strip():
-            return
-        heading, depth = self.active_heading
-        # Ordinary text and visible inline formatting only.
-        if all(tag in {"h2", "span", "em", "strong", "b", "i", "small", "mark", "code",
-                       "abbr", "bdi", "bdo", "cite", "data", "dfn", "kbd", "q", "s",
-                       "samp", "sub", "sup", "time", "u", "var"}
-               and not ({"hidden", "inert", "popover", "style", "aria-label",
-                         "aria-labelledby", "role"} & attrs.keys())
-               and (attrs.get("aria-hidden") or "").strip().lower() != "true"
-               for tag, attrs in self.stack[depth:]):
-            self.heading_text.add(heading)
-
-    def handle_endtag(self, tag):
-        core.need(bool(self.stack) and self.stack[-1][0] == tag,
-                  "template marker structure: unbalanced element")
-        self.stack.pop()
-        if self.active_heading is not None and len(self.stack) == self.active_heading[1]:
-            self.active_heading = None
-
-    def handle_comment(self, data):
-        if not data.startswith(" CURATION:"):
-            return
-        name = data.removeprefix(" CURATION:").removesuffix(" ")
-        core.need(name in self.SLOTS and name not in self.positions, "template marker mismatch")
-        line, column = self.getpos()
-        start = self.line_offsets[line - 1] + column
-        marker = "<!-- CURATION:" + name + " -->"
-        core.need(self.template.startswith(marker, start), "template marker spelling mismatch")
-        tags = [tag for tag, _ in self.stack]
-        heading, grid = self.SLOTS[name]
-        # Each slot is a direct child of the known section's card container.
-        # An explicit ancestry contract rejects inert, raw-text, foreign and
-        # context-changing wrappers instead of attempting browser tree repair.
-        core.need(tags == ["html", "body", "main", "div",
-                          "aside" if name == "LATEST" else "div", "section", "div"],
-                  "template marker outside active section")
-        core.need(self.stack[-2][1].get("aria-labelledby") == heading and
-                  grid in (self.stack[-1][1].get("class") or "").split() and
-                  all(not ({"hidden", "inert", "popover", "style"} & attrs.keys()) and
-                      (attrs.get("aria-hidden") or "").strip().lower() != "true"
-                      for _, attrs in self.stack),
-                  "template marker outside active section")
-        self.slot_sections[name] = self.stack[-2][1]
-        self.positions[name] = (start, start + len(marker))
-
 
 def validate_template_markers(template):
-    parser = TemplateMarkers(template)
-    parser.feed(template)
-    parser.close()
-    core.need(not parser.stack and set(parser.positions) == set(parser.SLOTS),
-              "template marker mismatch")
-    core.need(all(parser.heading_sections.get(heading) is parser.slot_sections[name]
-                  and heading in parser.heading_text
-                  for name, (heading, _) in parser.SLOTS.items()),
-              "template marker accessible heading")
-    return parser.positions
+    try:
+        tree = parse_html(template)
+    except HTMLTreeError as exc:
+        raise core.CollectionError("template marker parser failure") from exc
+    nodes = tree["nodes"]
+    attrs = [dict(node["attrs"]) for node in nodes]
+    children = [[] for _ in nodes]
+    for index, node in enumerate(nodes):
+        if node["parent"] >= 0:
+            children[node["parent"]].append(index)
+        if node["ns"] not in (None, HTML):
+            start = node["start"]
+            core.need(start is not None and (node["end"] is not None or
+                      template[start[0]:start[1]].endswith("/>")),
+                      "template marker foreign content breakout or unclosed decoration")
+    core.need(not tree["errors"], "template marker structure: invalid HTML")
+
+    def ancestry(index):
+        owners = []
+        while index >= 0:
+            if nodes[index]["ns"] is not None:
+                owners.append(index)
+            index = nodes[index]["parent"]
+        return owners[::-1]
+
+    def visible(index):
+        owner = attrs[index]
+        return (nodes[index]["ns"] == HTML and not nodes[index]["inert"] and
+                nodes[index]["name"] not in {"template", "noscript", "textarea", "details", "dialog"}
+                and not ({"hidden", "inert", "popover", "style"} & owner.keys())
+                and (owner.get("aria-hidden") or "").strip().lower() != "true")
+
+    inline = frozenset("span em strong b i small mark code abbr bdi bdo cite data dfn kbd q s "
+                       "samp sub sup time u var".split())
+
+    def has_visible_heading_text(index):
+        pending = list(children[index])
+        while pending:
+            child = pending.pop()
+            node = nodes[child]
+            if node["name"] == "#text" and (node["text"] or "").strip():
+                return True
+            if (node["name"] in inline and visible(child) and
+                    not ({"aria-label", "aria-labelledby", "role"} & attrs[child].keys())):
+                pending.extend(children[child])
+        return False
+
+    positions = {}
+    slot_sections = {}
+    for index, node in enumerate(nodes):
+        if node["name"] != "#comment" or not (node["text"] or "").startswith(" CURATION:"):
+            continue
+        name = node["text"].removeprefix(" CURATION:").removesuffix(" ")
+        core.need(name in TemplateMarkers.SLOTS and name not in positions and not node["inert"],
+                  "template marker mismatch")
+        span = node["span"]
+        marker = "<!-- CURATION:" + name + " -->"
+        core.need(span is not None and template[span[0]:span[1]] == marker,
+                  "template marker spelling mismatch")
+        owners = ancestry(node["parent"])
+        tags = [nodes[i]["name"] for i in owners]
+        heading, grid = TemplateMarkers.SLOTS[name]
+        core.need(tags == ["html", "body", "main", "div",
+                          "aside" if name == "LATEST" else "div", "section", "div"] and
+                  all(visible(i) for i in owners), "template marker outside active section")
+        section, container = owners[-2:]
+        core.need(attrs[section].get("aria-labelledby") == heading and
+                  grid in (attrs[container].get("class") or "").split(),
+                  "template marker outside active section")
+        positions[name] = tuple(span)
+        slot_sections[name] = section
+    core.need(set(positions) == set(TemplateMarkers.SLOTS), "template marker mismatch")
+    for name, (heading, _) in TemplateMarkers.SLOTS.items():
+        matches = [i for i, node in enumerate(nodes)
+                   if node["name"] == "h2" and attrs[i].get("id") == heading and not node["inert"]]
+        core.need(len(matches) == 1, "template marker accessible heading")
+        index = matches[0]
+        owners = ancestry(index)
+        sections = [i for i in owners if nodes[i]["name"] == "section"]
+        core.need(sections and sections[-1] == slot_sections[name] and
+                  all(visible(i) for i in owners) and
+                  not ({"aria-label", "aria-labelledby", "role"} & attrs[index].keys()) and
+                  has_visible_heading_text(index), "template marker accessible heading")
+    return positions
 
 
 def render(p, snapshot, now, template):
