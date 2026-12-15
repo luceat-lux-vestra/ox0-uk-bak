@@ -110,7 +110,11 @@ could change at an uncertain table/paragraph transition. Scoped active
 formatting elements removed by implicit or mismatched closures may be
 reconstructed by a browser; misnested formatting ends and repeated active
 anchors or nobr can also change the ownership of intervening elements.
-Affected later date or RDFa evidence is rejected instead of guessed.
+Formatting names detached by stack pops are remembered conservatively for
+the rest of the document, even when the original element carried no owner:
+a later repair can affect newly opened owners. Ordinary directly matched
+closures do not create detached-formatting uncertainty. Affected later
+date or RDFa evidence is rejected instead of guessed.
 For a direct paragraph/table transition with unknown mode, a matching
 paragraph end can discharge localized ownership uncertainty but cannot
 erase ambiguity of a candidate encountered earlier. More complex repairs

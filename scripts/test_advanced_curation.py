@@ -1192,6 +1192,34 @@ else:
         self.assertIsNone(result)
         self.assertEqual(reason, "conflicting_publication_date")
 
+    def test_detached_formatting_repair_cannot_hide_later_owners(self):
+        prefix = self.html().replace("</html>", "<body>")
+        date = '<time itemprop="datePublished" datetime="2026-12-08T10:00:00Z"></time>'
+        for tag in ("a", "nobr"):
+            for repair in (f'<{tag}>second</{tag}>', f'</{tag}>'):
+                with self.subTest(tag=tag, repair=repair):
+                    fragment = f'<p><{tag}>first</p><span itemscope>{repair}{date}</span>'
+                    result, reason = publications.verify_publication(
+                        Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+                    self.assertIsNone(result)
+                    self.assertEqual(reason, "ambiguous_page_metadata")
+            # Ordinary, explicitly closed formatting does not establish
+            # uncertainty, nor does inert template-only formatting.
+            for fragment in (
+                    f'<p><{tag}>first</{tag}></p><span itemscope><{tag}>second</{tag}>{date}</span>',
+                    f'<template><p><{tag}>first</p></template><span itemscope><{tag}>second</{tag}>{date}</span>'):
+                with self.subTest(tag=tag, fragment=fragment):
+                    result, reason = publications.verify_publication(
+                        Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+                    self.assertIsNone(reason)
+                    self.assertEqual(result["date_source"], "page_publication_metadata")
+        fragment = ('<p><a>first</p><span about="/related"><a>second</a>'
+                    '<meta property="article:published_time" content="2026-12-08T10:00:00Z"></span>')
+        result, reason = publications.verify_publication(
+            Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(result)
+        self.assertEqual(reason, "ambiguous_page_metadata")
+
     def test_uncertain_table_owner_ends_at_direct_paragraph_close(self):
         prefix = '<!DOCTYPE html SYSTEM "unrecognized">' + self.html(date=None).replace("</html>", "<body>")
         date = f'<time itemprop="datePublished" datetime="{PAST}"></time>'

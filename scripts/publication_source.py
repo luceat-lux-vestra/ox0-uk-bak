@@ -317,6 +317,10 @@ class PageMeta(HTMLParser):
         self.nonquirks = False
         self.uncertain_microdata_scope = False
         self.uncertain_subject_scope = False
+        # A formatting element may survive a tokenizer stack pop in the
+        # browser's active formatting list even without ownership attributes.
+        # Bound the remembered names by RECONSTRUCTABLE, not page depth.
+        self.detached_formatting = set()
         # Unlike reconstructed formatting, an otherwise uncomplicated
         # paragraph/table transition has a known possible owner.
         self.uncertain_table_items = set()
@@ -402,6 +406,9 @@ class PageMeta(HTMLParser):
             may_reconstruct = (not self.template_depth and
                                (adoption or (closed in self.RECONSTRUCTABLE
                                              and (not explicit or position != index))))
+            if (not self.template_depth and closed in self.RECONSTRUCTABLE
+                    and (not explicit or position != index)):
+                self.detached_formatting.add(closed)
             if position in self.uncertain_table_items:
                 self.uncertain_table_items.remove(position)
                 self.uncertain_microdata_scope |= not closes_possible_paragraph
@@ -465,6 +472,11 @@ class PageMeta(HTMLParser):
             elif tag in {"svg", "math"} or tag in self.FOREIGN_INTEGRATION:
                 self.ambiguous = True
             return
+        if tag in self.detached_formatting and not self.template_depth:
+            # Repair can affect owners added after the original stack pop,
+            # including blocks with no formatting attributes of their own.
+            self.uncertain_microdata_scope |= bool(self.scope_positions)
+            self.uncertain_subject_scope |= bool(self.subject_positions)
         if tag in self.html_positions:
             index = self.html_positions[tag][-1]
             # Each tracked element is removed at most once, including
@@ -548,6 +560,11 @@ class PageMeta(HTMLParser):
         # not ordinary nesting. Preserve uncertainty about all owners in
         # the affected suffix instead of silently dropping conflicting dates.
         if tag in {"a", "nobr"} and not self.template_depth:
+            if tag in self.detached_formatting:
+                # A reconstructed anchor can precede every currently
+                # tracked owner; the tokenizer has no reliable suffix.
+                self.uncertain_microdata_scope |= bool(self.scope_positions)
+                self.uncertain_subject_scope |= bool(self.subject_positions)
             positions = self.html_positions.get(tag, ())
             if positions:
                 nearest = positions[-1]
