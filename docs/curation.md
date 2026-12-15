@@ -110,8 +110,8 @@ could change at an uncertain table/paragraph transition. Scoped active
 formatting elements removed by implicit or mismatched closures may be
 reconstructed by a browser; affected later date or RDFa evidence is rejected
 instead of guessed. Independent evidence remains usable when no affected
-candidate is encountered. The tokenizer also treats foreign-content
-breakout tokens and possible metadata at foreign integration points make
+candidate is encountered. Foreign-content breakout tokens and possible
+metadata at foreign integration points make
 the page ambiguous, even if the foreign root later closes. Integration
 contexts are scoped to their matching close tokens, including self-closing
 foreign elements; mismatched contexts fail closed. Ordinary
