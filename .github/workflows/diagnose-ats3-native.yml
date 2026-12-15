@@ -16,45 +16,46 @@ jobs:
           ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
           path: source
           persist-credentials: false
-      - uses: actions/checkout@v7.0.1
+      - name: Restore exact source-built compiler
+        uses: actions/cache/restore@v6
         with:
-          repository: githwxi/XATSHOME
-          ref: 0dd32fde0ec1ae11ba48cdc4663bac3b6e00ff4d
-          path: distribution
-          persist-credentials: false
+          path: |
+            source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          key: ats3-compiler-ubuntu2604-v1-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
+          fail-on-cache-miss: true
       - name: Build official XATS2XC tool with pinned compiler
         shell: bash
         run: |
           set -euo pipefail
           export XATSHOME="$GITHUB_WORKSPACE/source"
-          dist="$GITHUB_WORKSPACE/distribution"
           cd "$XATSHOME"
           node --version
           git rev-parse HEAD
-          git ls-files 'xassets/JS/*/bin/*' | grep -E '(jsemit00|tcheck00)' || true
-          # Prefer the compiler assets selected by upstream's own Makefiles.
-          emitter="$XATSHOME/xassets/JS/xats2js/bin/xats2js_jsemit00_ats2_opt1.js"
-          checker="$XATSHOME/xassets/JS/xatsopt/bin/xatsopt_tcheck00_ats2_opt1.js"
-          if [ ! -s "$emitter" ]; then
-            emitter="$dist/xassets/JS/xats2js/bin/xats2js_jsemit00_ats3_opt1.js"
-          fi
-          if [ ! -s "$checker" ]; then
-            checker="$dist/xassets/JS/xatsopt/bin/xatsopt_tcheck00_ats3_opt1.js"
-          fi
-          test -s "$emitter"
-          test -s "$checker"
-          sha256sum "$emitter" "$checker"
+          test "$(git rev-parse HEAD)" = 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          emitter="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js"
+          checker="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck01_ats2.js"
+          sha256sum -c <<'SHA'
+          10b6da30b879cf7573352db135d6bd025ce1502599fee0185350e2102dfbc528  srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          434b059245dd8b01625120cbca7d419e82c1e7225513caaf328a40c798332be0  srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+          SHA
+          node --check "$emitter"
+          node --check "$checker"
+          build_stage() {
+            local log="$1"
+            shift
+            if ! "$@" > "$log" 2>&1; then tail -c 16000 "$log"; return 1; fi
+            if grep -Eq 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$log"; then
+              grep -E 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$log" | cut -c1-500 | sed -n '1,15p'
+              return 1
+            fi
+            echo "BUILD_STAGE[$(basename "$log")]=PASS"
+          }
           # Sequential upstream build: generated symbol prefixes depend on make order.
           mkdir -p srcgen2/BUILD/JS srcgen2/lib srcgen2/xats2xc/srcgen1/BUILD/JS srcgen2/xats2xc/srcgen1/lib
-          make -j1 -C srcgen2 -f Makefile_xjsemit lib2xatsopt XATS2JS_JSEMIT00="$emitter" XATSOPT_TCHECK00="$checker" > "$RUNNER_TEMP/xatsopt.log" 2>&1 || { tail -c 16000 "$RUNNER_TEMP/xatsopt.log"; exit 1; }
-          make -j1 -C srcgen2/xats2xc/srcgen1 -f Makefile lib2xats2xc XATS2JS_JSEMIT00="$emitter" XATSOPT_TCHECK00="$checker" > "$RUNNER_TEMP/xats2xc.log" 2>&1 || { tail -c 16000 "$RUNNER_TEMP/xats2xc.log"; exit 1; }
-          make -j1 -C srcgen2/xats2xc/srcgen1/UTIL -f Makefile xats2xc_xcemit01 XATS2JS_JSEMIT00="$emitter" XATSOPT_TCHECK00="$checker" > "$RUNNER_TEMP/xats2xc-util.log" 2>&1 || { tail -c 16000 "$RUNNER_TEMP/xats2xc-util.log"; exit 1; }
-          for f in "$RUNNER_TEMP/xatsopt.log" "$RUNNER_TEMP/xats2xc.log" "$RUNNER_TEMP/xats2xc-util.log"; do
-            if grep -Eq 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$f"; then
-              grep -E 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$f" | cut -c1-500 | sed -n '1,15p'
-              exit 1
-            fi
-          done
+          build_stage "$RUNNER_TEMP/xatsopt.log" make -j1 -C srcgen2 -f Makefile_xjsemit lib2xatsopt XATS2JS_JSEMIT00="$emitter" XATSOPT_TCHECK00="$checker"
+          build_stage "$RUNNER_TEMP/xats2xc.log" make -j1 -C srcgen2/xats2xc/srcgen1 -f Makefile lib2xats2xc XATS2JS_JSEMIT00="$emitter" XATSOPT_TCHECK00="$checker"
+          build_stage "$RUNNER_TEMP/xats2xc-util.log" make -j1 -C srcgen2/xats2xc/srcgen1/UTIL -f Makefile xats2xc_xcemit01 XATS2JS_JSEMIT00="$emitter" XATSOPT_TCHECK00="$checker"
           tool=srcgen2/xats2xc/srcgen1/UTIL/xats2xc_xcemit01_ats3.js
           test -s "$tool"
           node --check "$tool"
