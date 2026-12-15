@@ -1,0 +1,118 @@
+name: HTML parser replacement diagnostic
+on:
+  push:
+    branches: [diagnostics/html-parser-replacement]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Probe parse5 on actual template and regression boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SOURCE_ROOT="$GITHUB_WORKSPACE"
+          probe="$(mktemp -d)"
+          cd "$probe"
+          npm install --ignore-scripts --no-audit --no-fund --save-exact parse5@8.1.1
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          import {parse} from 'parse5';
+          const HTML = 'http://www.w3.org/1999/xhtml';
+          const SVG = 'http://www.w3.org/2000/svg';
+          const MATH = 'http://www.w3.org/1998/Math/MathML';
+          const parseDoc = (source, scriptingEnabled=true) => {
+            const errors = [];
+            const tree = parse(source, {
+              scriptingEnabled, sourceCodeLocationInfo: true,
+              onParseError: e => { if (errors.length < 100) errors.push(e); }
+            });
+            return {tree, errors};
+          };
+          function* walk(root) {
+            const stack = [root];
+            while (stack.length) {
+              const node = stack.pop();
+              yield node;
+              for (let i=(node.childNodes?.length ?? 0)-1;i>=0;i--) stack.push(node.childNodes[i]);
+            }
+          }
+          const elements = (tree, tag, ns=HTML) => [...walk(tree)].filter(n => n.tagName === tag && n.namespaceURI === ns);
+          const attr = (node, name) => node.attrs?.find(a => a.name === name && !a.namespace)?.value;
+          const doc = body => '<!doctype html><html lang="en"><head><title>Test</title></head><body>'+body+'</body></html>';
+          const count = (tree, tag, ns=HTML) => elements(tree, tag, ns).length;
+          const checks = [];
+          function check(name, test) { test(); checks.push(name); console.log('PASS '+name); }
+          check('duplicate-attribute-reported-first-wins', () => {
+            const {tree, errors} = parseDoc(doc('<a href="/first" href="/second">A</a>'));
+            assert(errors.some(e => e.code === 'duplicate-attribute'));
+            assert.equal(attr(elements(tree,'a')[0], 'href'), '/first');
+          });
+          check('template-is-separate-document-fragment', () => {
+            const {tree} = parseDoc(doc('<template id="outer"><div id="hidden">x</div></template><div id="visible">y</div>'));
+            const template = elements(tree,'template')[0];
+            assert.equal(count(tree,'div'),1);
+            assert.equal(attr(elements(template.content,'div')[0], 'id'),'hidden');
+          });
+          check('foreign-namespaces-and-html-breakout', () => {
+            const {tree} = parseDoc(doc('<svg><title>x</title><foreignObject><div id="inner">y</div></foreignObject><p id="breakout">z</p></svg><math><mi>x</mi></math>'));
+            assert.equal(count(tree,'title',SVG),1);
+            assert.equal(count(tree,'div'),1);
+            assert.equal(count(tree,'p'),1);
+            assert.equal(elements(tree,'p')[0].parentNode.tagName,'body');
+            assert.equal(count(tree,'mi',MATH),1);
+          });
+          check('scripting-mode-noscript', () => {
+            const input = '<!doctype html><html><head><noscript><link rel="canonical" href="/hidden"></noscript><meta name="x" content="y"></head><body></body></html>';
+            assert.equal(count(parseDoc(input,true).tree,'link'),0);
+            assert.equal(count(parseDoc(input,false).tree,'link'),1);
+          });
+          check('textarea-is-text-not-markup', () => {
+            const {tree} = parseDoc(doc('<textarea><template id="x">&amp;</template></textarea>'));
+            assert.equal(count(tree,'template'),0);
+            assert.equal(elements(tree,'textarea')[0].childNodes[0].value,'<template id="x">&</template>');
+          });
+          check('implied-head-and-foster-parenting', () => {
+            const {tree} = parseDoc('<!doctype html><title>x</title><table><div id="foster">y</div><tr><td>z</td></tr></table>');
+            assert.equal(elements(tree,'title')[0].parentNode.tagName,'head');
+            assert.equal(elements(tree,'div')[0].parentNode.tagName,'body');
+          });
+          check('actual-static-index', () => {
+            const source = readFileSync(process.env.SOURCE_ROOT+'/index.html','utf8');
+            const {tree,errors} = parseDoc(source);
+            assert.equal(errors.length,0,JSON.stringify(errors));
+            assert.equal(count(tree,'h1'),1);
+            assert.equal(count(tree,'main'),1);
+            assert.equal(attr(elements(tree,'link').find(n => attr(n,'rel')==='canonical'),'href'),'https://ox0.uk/');
+          });
+          check('actual-template-markers-source-offsets-and-ancestry', () => {
+            const source = readFileSync(process.env.SOURCE_ROOT+'/templates/index.html','utf8');
+            const {tree,errors} = parseDoc(source);
+            assert.equal(errors.length,0,JSON.stringify(errors));
+            const expected = {FOCUS:'focus-title',FEATURED:'projects-title',NOTABLE:'notable-title',LATEST:'updates-title'};
+            const markers = [...walk(tree)].filter(n => n.nodeName==='#comment' && n.data.startsWith(' CURATION:'));
+            assert.equal(markers.length,4);
+            const seen = new Set();
+            for (const marker of markers) {
+              const match = /^ CURATION:([A-Z]+) $/.exec(marker.data);
+              assert(match);
+              const name = match[1];
+              assert(Object.hasOwn(expected,name) && !seen.has(name));
+              seen.add(name);
+              const loc = marker.sourceCodeLocation;
+              assert.equal(source.slice(loc.startOffset,loc.endOffset),'<!-- CURATION:'+name+' -->');
+              const section = marker.parentNode.parentNode;
+              assert.equal(section.tagName,'section');
+              assert.equal(section.namespaceURI,HTML);
+              assert.equal(attr(section,'aria-labelledby'),expected[name]);
+              assert.equal(elements(section,'h2').filter(n=>attr(n,'id')===expected[name]).length,1);
+            }
+          });
+          console.log('HTML_PARSER_PROBE=PASS '+checks.length+'/'+checks.length);
+          JS
