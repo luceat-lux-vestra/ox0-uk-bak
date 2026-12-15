@@ -119,7 +119,10 @@ For a direct paragraph/table transition with unknown mode, a matching
 paragraph end can discharge localized ownership uncertainty but cannot
 erase ambiguity of a candidate encountered earlier. More complex repairs
 remain conservative. Independent evidence remains usable when no affected
-candidate is encountered. Foreign-content breakout tokens and possible
+candidate is encountered. An unmatched foreign end tag that can reach an
+active or detached HTML formatting element is an unsupported namespace
+transition, even when the foreign root later closes. Foreign-content
+breakout tokens and possible
 metadata at foreign integration points make
 the page ambiguous, even if the foreign root later closes. Integration
 contexts are scoped to their matching close tokens, including self-closing

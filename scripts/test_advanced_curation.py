@@ -562,6 +562,28 @@ class PublicationTest(unittest.TestCase):
                 self.assertIsNone(reason)
                 self.assertEqual(result["url_evidence"], "og_url_and_public_sitemap")
 
+    def test_foreign_end_cannot_repair_detached_html_formatting(self):
+        prefix = self.html().replace("</html>", "<body>")
+        date = '<time itemprop="datePublished" datetime="2026-12-08T10:00:00Z"></time>'
+        for formatting in ("b", "a", "nobr", "em"):
+            for foreign in ("svg", "math"):
+                with self.subTest(formatting=formatting, foreign=foreign):
+                    fragment = (f'<p><{formatting}>first</p><span itemscope>'
+                                f'<{foreign}></{formatting}></{foreign}>' + date + "</span>")
+                    result, reason = publications.verify_publication(
+                        Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
+                    self.assertIsNone(result)
+                    self.assertEqual(reason, "ambiguous_page_metadata")
+        # Ordinary matched foreign contexts remain admissible even when
+        # earlier malformed formatting has left a detached HTML name.
+        for foreign in ("<svg><title>Diagram</title><path d='M0 0'/></svg>",
+                        "<math><mi>x</mi></math>"):
+            result, reason = publications.verify_publication(
+                Client(prefix + '<p><b>first</p><span itemscope>' + foreign +
+                       date + "</span></body></html>"), self.row, self.source, self.cfg, NOW)
+            self.assertIsNone(reason)
+            self.assertEqual(result["date_source"], "page_publication_metadata")
+
     def test_foreign_integration_scope_ends_at_matching_close(self):
         prefix = self.html().replace("</head></html>", "</head>")
         for foreign in ("<svg><title>Diagram</title><style>path { fill: red; }</style></svg>",

@@ -459,8 +459,13 @@ class PageMeta(HTMLParser):
             if tag == "time":
                 self.microdata_dates[index] = ("time", "".join(chunks).strip(" \t\r\n\f"))
         if self.foreign_contexts:
-            if tag in {"p", "br"} or (tag in self.html_positions and
-                                      tag not in self.foreign_counts):
+            # A foreign end token may fall through to HTML parsing,
+            # including a formatting element reconstructed after a stack
+            # pop. Neither current stack membership nor the scoped-owner
+            # flags alone can prove that the foreign boundary survives.
+            if (tag in {"p", "br"} or
+                    ((tag in self.html_positions or tag in self.detached_formatting)
+                     and tag not in self.foreign_counts)):
                 self.ambiguous = True
             if tag == self.foreign_contexts[-1]:
                 self.foreign_contexts.pop()
