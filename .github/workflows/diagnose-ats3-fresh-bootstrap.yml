@@ -1,0 +1,68 @@
+name: ATS3 fresh compiler bootstrap preflight
+on:
+  push:
+    branches: [diagnostics/ats3-capability]
+    paths: [.github/workflows/diagnose-ats3-fresh-bootstrap.yml]
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/ATS-Xanadu
+          ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          path: source
+          persist-credentials: false
+      - name: Restore exact verified compiler artifacts from source-build run 49628108026
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          key: ats3-compiler-ubuntu2604-v1-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
+          fail-on-cache-miss: true
+      - name: Verify exact source-built compiler artifact identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          sha256sum -c <<'SHA'
+          434b059245dd8b01625120cbca7d419e82c1e7225513caaf328a40c798332be0  source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+          10b6da30b879cf7573352db135d6bd025ce1502599fee0185350e2102dfbc528  source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          SHA
+          node --version
+          node --check source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+          node --check source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+      - name: Compare checked-in bootstrap and fresh compiler on blocked units
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          checked="$XATSHOME/xassets/JS/xats2js/bin/xats2js_jsemit00_ats2_opt1.js"
+          fresh="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js"
+          pattern='PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR'
+          probe() {
+            local name="$1" compiler="$2" work="$3" unit="$4" rc count
+            cd "$XATSHOME/$work"
+            echo "=== PREFLIGHT $name ==="
+            set +e
+            timeout 60s node --stack-size=8801 "$compiler" "$unit" > "$RUNNER_TEMP/$name.js" 2> "$RUNNER_TEMP/$name.err"
+            rc=$?
+            set -e
+            count=$(grep -Ec "$pattern" "$RUNNER_TEMP/$name.err" || true)
+            echo "COMPILE_EXIT[$name]=$rc DIAGNOSTICS=$count"
+            grep -E "$pattern|Error:" "$RUNNER_TEMP/$name.err" | cut -c1-400 | sed -n '1,5p' || true
+            if [ "$rc" -eq 0 ] && [ "$count" -eq 0 ] && [ -s "$RUNNER_TEMP/$name.js" ] && node --check "$RUNNER_TEMP/$name.js"; then
+              echo "BOOTSTRAP_PREFLIGHT[$name]=PASS"
+            else
+              echo "BOOTSTRAP_PREFLIGHT[$name]=FAIL"
+            fi
+          }
+          probe sync-checked "$checked" srcgen2/xsyncpy/srcgen1 DATS/statyp2.dats
+          probe sync-fresh "$fresh" srcgen2/xsyncpy/srcgen1 DATS/statyp2.dats
+          probe xc-checked "$checked" srcgen2/xats2xc/srcgen1 DATS/intrep0_utils0.dats
+          probe xc-fresh "$fresh" srcgen2/xats2xc/srcgen1 DATS/intrep0_utils0.dats
+          echo 'Diagnostic only: clean emission of individual translation units does not establish working checker/native emitter.'
