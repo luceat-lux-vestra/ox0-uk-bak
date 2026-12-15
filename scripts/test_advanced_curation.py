@@ -1333,11 +1333,39 @@ else:
                 self.assertIsNone(result)
                 self.assertEqual(reason, "ambiguous_page_metadata")
         for fragment in ('<table itemscope><tr><td>' + date + "</td></tr></table>",
-                         '<table itemscope><caption>' + date + "</caption></table>"):
+                         '<table itemscope><caption>' + date + "</caption></table>",
+                         '<table><tbody itemscope><tr><td>' + date + "</td></tr></tbody></table>",
+                         '<table><tr itemscope><td>' + date + "</td></tr></table>",
+                         '<table><tr><td itemscope>' + date + "</td></tr></table>"):
             result, reason = publications.verify_publication(
                 Client(prefix + fragment + "</body></html>"), self.row, self.source, self.cfg, NOW)
             self.assertIsNone(reason)
             self.assertEqual(result["date_source"], "page_publication_metadata")
+
+    def test_table_structural_transition_cannot_hide_foster_parented_owner(self):
+        prefix = self.html().replace("</html>", "<body>")
+        date = '<time itemprop="datePublished" datetime="2026-12-08T10:00:00Z"></time>'
+        rdfa = '<meta property="article:published_time" content="2026-12-08T10:00:00Z">'
+        for owner, evidence in (("itemscope", date), ('about="/related"', rdfa)):
+            for opening, closing in (("<tr><td>", "</td></tr>"),
+                                     ("<tbody><tr><td>", "</td></tr></tbody>"),
+                                     ("<caption>", "</caption>")):
+                fragment = f"<table><div {owner}>" + opening + evidence + closing + "</table>"
+                with self.subTest(fragment=fragment):
+                    result, reason = publications.verify_publication(
+                        Client(prefix + fragment + "</body></html>"),
+                        self.row, self.source, self.cfg, NOW)
+                    self.assertIsNone(result)
+                    self.assertEqual(reason, "ambiguous_page_metadata")
+
+    def test_shared_foreign_formatting_name_is_conservatively_unsupported(self):
+        prefix = self.html().replace("</html>", "<body>")
+        fragment = '<p><a>first</p><svg><a href="#diagram"><path/></a></svg>'
+        result, reason = publications.verify_publication(
+            Client(prefix + fragment + "</body></html>"),
+            self.row, self.source, self.cfg, NOW)
+        self.assertIsNone(result)
+        self.assertEqual(reason, "ambiguous_page_metadata")
 
     def test_implied_closure_uses_index_not_ancestor_scan(self):
         parser = publications.PageMeta()

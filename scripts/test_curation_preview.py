@@ -406,6 +406,18 @@ class SnapshotTest(unittest.TestCase):
         with self.assertRaisesRegex(core.CollectionError, "template marker accessible heading"):
             cp.render(self.p, self.s, NOW, template)
 
+    def test_template_heading_requires_visible_text(self):
+        for replacement in ("", "   ", '<span aria-hidden="true">Decoration</span>',
+                            "<span hidden>Hidden</span>", "<script>not text</script>",
+                            "<template>Inert text</template>"):
+            with self.subTest(replacement=replacement):
+                template = self.template.replace("Current Focus</h2>", replacement + "</h2>")
+                with self.assertRaisesRegex(core.CollectionError, "template marker accessible heading"):
+                    cp.render(self.p, self.s, NOW, template)
+        for replacement in ("Current Focus", "<span>Current <strong>Focus</strong></span>"):
+            template = self.template.replace("Current Focus</h2>", replacement + "</h2>")
+            self.assertIn(replacement, cp.render(self.p, self.s, NOW, template))
+
     def test_datalist_display_values_in_rendered_template(self):
         marker = "<!-- CURATION:FOCUS -->"
         for fragment in ('<input list="topics"><datalist id="topics"><option value="&#x4E2D;"></option></datalist>',

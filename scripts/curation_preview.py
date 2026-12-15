@@ -479,6 +479,8 @@ class TemplateMarkers(HTMLParser):
         self.stack = []
         self.positions = {}
         self.heading_sections = {}
+        self.heading_text = set()
+        self.active_heading = None
         self.slot_sections = {}
 
     def foreign_content(self):
@@ -516,6 +518,11 @@ class TemplateMarkers(HTMLParser):
                               for name, owner in self.stack + [(tag, dict(attrs))]),
                           "template marker accessible heading")
                 self.heading_sections[heading] = section
+                # The authored template uses ordinary visible heading text;
+                # alternate ARIA naming and roles are outside this contract.
+                core.need(not ({"aria-label", "aria-labelledby", "role"} & dict(attrs).keys()),
+                          "template marker accessible heading")
+                self.active_heading = (heading, len(self.stack))
         if tag not in self.VOID or self.foreign_content():
             self.stack.append((tag, dict(attrs)))
 
@@ -524,10 +531,24 @@ class TemplateMarkers(HTMLParser):
         core.need(tag in self.VOID or tag in {"svg", "math"} or self.foreign_content(),
                   "template marker structure: non-void self-closing tag")
 
+    def handle_data(self, data):
+        if self.active_heading is None or not data.strip():
+            return
+        heading, depth = self.active_heading
+        # Ordinary text and visible inline formatting only.
+        if all(tag in {"h2", "span", "em", "strong", "b", "i", "small", "mark", "code"}
+               and not ({"hidden", "inert", "popover", "style", "aria-label",
+                         "aria-labelledby", "role"} & attrs.keys())
+               and (attrs.get("aria-hidden") or "").strip().lower() != "true"
+               for tag, attrs in self.stack[depth:]):
+            self.heading_text.add(heading)
+
     def handle_endtag(self, tag):
         core.need(bool(self.stack) and self.stack[-1][0] == tag,
                   "template marker structure: unbalanced element")
         self.stack.pop()
+        if self.active_heading is not None and len(self.stack) == self.active_heading[1]:
+            self.active_heading = None
 
     def handle_comment(self, data):
         if not data.startswith(" CURATION:"):
@@ -563,6 +584,7 @@ def validate_template_markers(template):
     core.need(not parser.stack and set(parser.positions) == set(parser.SLOTS),
               "template marker mismatch")
     core.need(all(parser.heading_sections.get(heading) is parser.slot_sections[name]
+                  and heading in parser.heading_text
                   for name, (heading, _) in parser.SLOTS.items()),
               "template marker accessible heading")
     return parser.positions

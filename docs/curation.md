@@ -121,9 +121,14 @@ erase ambiguity of a candidate encountered earlier. More complex repairs
 remain conservative. Independent evidence remains usable when no affected
 candidate is encountered. Template end tags cannot remove an outer owner.
 Date and RDFa ownership affected by possible table foster-parenting outside
-cells and captions is rejected rather than guessed. An unmatched foreign end tag that can reach an
-active or detached HTML formatting element is an unsupported namespace
-transition, even when the foreign root later closes. Foreign-content
+cells and captions is rejected rather than guessed, including uncertainty
+that carries into a subsequently opened row, cell or caption. A foreign end
+tag that may reach an active or detached HTML formatting element is an
+unsupported namespace transition, even when the foreign root later closes.
+Ordinary foreign elements are not individually tracked; consequently a
+matching SVG anchor sharing a detached HTML anchor name can also be rejected.
+This is an intentional false-negative boundary, not evidence of invalid
+source markup. Foreign-content
 breakout tokens and possible
 metadata at foreign integration points make
 the page ambiguous, even if the foreign root later closes. Integration

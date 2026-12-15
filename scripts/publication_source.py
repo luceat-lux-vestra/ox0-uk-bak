@@ -607,6 +607,22 @@ class PageMeta(HTMLParser):
             self.close_implied({"tr"}, {"table", "template", "html"})
         if tag in {"thead", "tbody", "tfoot"}:
             self.close_implied({"thead", "tbody", "tfoot"}, {"table", "template", "html"})
+        if tag in {"caption", "colgroup", "thead", "tbody", "tfoot", "tr", "td", "th"}:
+            # A structural table token may pop foster-parented wrappers before
+            # entering a row/cell. Preserve uncertainty across the transition,
+            # rather than letting the new cell mask the table-mode ambiguity.
+            table = self.html_positions.get("table", ())
+            boundary = max((self.html_positions[name][-1] for name in
+                            ("td", "th", "caption", "template")
+                            if name in self.html_positions), default=-1)
+            if table and table[-1] > boundary:
+                structural = {"table", "thead", "tbody", "tfoot", "tr", "colgroup"}
+                self.uncertain_microdata_scope |= bool(
+                    self.scope_positions and self.scope_positions[-1] > table[-1]
+                    and self.html_ancestors[self.scope_positions[-1]] not in structural)
+                self.uncertain_subject_scope |= bool(
+                    self.subject_positions and self.subject_positions[-1] > table[-1]
+                    and self.html_ancestors[self.subject_positions[-1]] not in structural)
         if tag not in {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
                        "meta", "param", "source", "track", "wbr"}:
             if any(key == "itemscope" for key, _ in attrs):
