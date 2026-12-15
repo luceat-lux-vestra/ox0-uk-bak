@@ -1,0 +1,168 @@
+name: ATS3 extended functional and static checks
+on:
+  push:
+    branches: [diagnostics/ats3-capability]
+    paths: [.github/workflows/diagnose-ats3-extended.yml]
+permissions:
+  contents: read
+jobs:
+  features:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/ATS-Xanadu
+          ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          path: source
+          persist-credentials: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          key: ats3-compiler-ubuntu2604-v1-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
+          fail-on-cache-miss: true
+      - name: Test exact fresh compiler on independent feature controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          test "$(git -C source rev-parse HEAD)" = 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          sha256sum -c <<'SHA'
+          434b059245dd8b01625120cbca7d419e82c1e7225513caaf328a40c798332be0  source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+          10b6da30b879cf7573352db135d6bd025ce1502599fee0185350e2102dfbc528  source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          SHA
+          compiler="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js"
+          checker="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck01_ats2.js"
+          runtime="$XATSHOME/srcgen2/xats2js/srcgenx/xshared/runtime"
+          mkdir -p "$RUNNER_TEMP/features"
+          cd "$RUNNER_TEMP/features"
+          pattern='PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR'
+          probe() {
+            local n="$1" expected="$2" rc count
+            echo "=== PROBE $n ==="
+            set +e
+            timeout 45s node --stack-size=8801 "$compiler" "$n.dats" > "$n.emit.js" 2> "$n.err"
+            rc=$?
+            set -e
+            count=$(grep -Ec "$pattern" "$n.err" || true)
+            echo "COMPILE_EXIT[$n]=$rc DIAGNOSTICS=$count"
+            grep -Ei "$pattern|warning|non.?exhaust|non.?total|unreachable|Error:|Exception" "$n.err" | cut -c1-700 | sed -n '1,15p' || true
+            if [ "$rc" -ne 0 ] || [ "$count" -ne 0 ] || [ ! -s "$n.emit.js" ]; then
+              echo "COMPILE_GATE[$n]=FAIL"
+              return 0
+            fi
+            cat "$runtime/xats2js_js1emit.js" "$runtime/srcgen2_precats.js" "$runtime/srcgen2_prelude.js" "$n.emit.js" > "$n.js"
+            set +e
+            node --check "$n.js" && timeout 15s node "$n.js" > "$n.out" 2> "$n.run.err"
+            rc=$?
+            set -e
+            echo "RUNTIME_EXIT[$n]=$rc"
+            sed -n '1,10p' "$n.out" 2>/dev/null || true
+            sed -n '1,8p' "$n.run.err" 2>/dev/null || true
+            if [ "$rc" -eq 0 ] && printf '%s\n' "$expected" | cmp -s - "$n.out"; then
+              echo "RUNTIME_EXPECTATION[$n]=PASS"
+            else
+              echo "RUNTIME_EXPECTATION[$n]=FAIL"
+            fi
+          }
+          cat > generic_functor.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype maybe(a:t0) = Nothing of () | Just of a
+          datatype bag(a:t0) = Empty of () | Item of (a, bag(a))
+          fun<f:(t0)->t0><a:t0><b:t0>
+          fmap(xs: f(a), k: a -> b, mapping: (f(a), a -> b) -> f(b)): f(b) = mapping(xs,k)
+          fun<a:t0><b:t0> mmap(xs: maybe(a), k: a -> b): maybe(b) =
+            case+ xs of | Nothing() => Nothing() | Just(x) => Just(k(x))
+          fun<a:t0><b:t0> bmap(xs: bag(a), k: a -> b): bag(b) =
+            case+ xs of | Empty() => Empty() | Item(x, rest) => Item(k(x), bmap(rest,k))
+          val+ Just(s) = fmap<maybe><sint><strn>(Just(42), lam(x: sint) => "ats", lam(xs: maybe(sint), k: sint -> strn) => mmap<sint><strn>(xs,k))
+          val+ Item(a,Item(b,Empty())) = fmap<bag><sint><sint>(Item(20,Item(40,Empty())),lam(x: sint) => x+2,lam(xs: bag(sint), k: sint -> sint) => bmap<sint><sint>(xs,k))
+          val () = printsln("GENERIC_FUNCTOR=",s,",",a,",",b)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > generic_applicative.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype maybe(a:t0) = Nothing of () | Just of a
+          datatype bag(a:t0) = Empty of () | Item of (a, bag(a))
+          fun<f:(t0)->t0><a:t0><b:t0>
+          ap(fs: f(a -> b), xs: f(a), apply: (f(a -> b), f(a)) -> f(b)): f(b) = apply(fs,xs)
+          fun<a:t0><b:t0> map_bag(xs: bag(a), k: a -> b): bag(b) =
+            case+ xs of | Empty() => Empty() | Item(x, rest) => Item(k(x),map_bag(rest,k))
+          fun<a:t0> append_bag(xs: bag(a), ys: bag(a)): bag(a) =
+            case+ xs of | Empty() => ys | Item(x, rest) => Item(x,append_bag(rest,ys))
+          fun<a:t0><b:t0> ap_bag(fs: bag(a -> b), xs: bag(a)): bag(b) =
+            case+ fs of | Empty() => Empty() | Item(f, rest) => append_bag<b>(map_bag<a><b>(xs,f),ap_bag(rest,xs))
+          fun<a:t0><b:t0> ap_maybe(fs: maybe(a -> b), xs: maybe(a)): maybe(b) =
+            case+ fs of | Nothing() => Nothing() | Just(f) => (case+ xs of | Nothing() => Nothing() | Just(x) => Just(f(x)))
+          val fs = Item(lam(x: sint) => x+1,Item(lam(x: sint) => x*2,Empty()))
+          val xs = Item(20,Item(21,Empty()))
+          val+ Item(a,Item(b,Item(c,Item(d,Empty())))) = ap<bag><sint><sint>(fs,xs,lam(fs: bag(sint -> sint), xs: bag(sint)) => ap_bag<sint><sint>(fs,xs))
+          val+ Just(e) = ap<maybe><sint><sint>(Just(lam(x: sint) => x+2),Just(40),lam(fs: maybe(sint -> sint), xs: maybe(sint)) => ap_maybe<sint><sint>(fs,xs))
+          val+ Nothing() = ap<maybe><sint><sint>(Just(lam(x: sint) => x+2),Nothing(),lam(fs: maybe(sint -> sint), xs: maybe(sint)) => ap_maybe<sint><sint>(fs,xs))
+          val () = printsln("GENERIC_APPLICATIVE=",a,",",b,",",c,",",d,",",e)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > bag_laws.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype bag(a:t0) = Empty of () | Item of (a, bag(a))
+          fun<a:t0> pure(x: a): bag(a) = Item(x,Empty())
+          fun<a:t0> append_bag(xs: bag(a),ys: bag(a)): bag(a) =
+            case+ xs of | Empty() => ys | Item(x,rest) => Item(x,append_bag(rest,ys))
+          fun<a:t0><b:t0> bind_bag(xs: bag(a), k: a -> bag(b)): bag(b) =
+            case+ xs of | Empty() => Empty() | Item(x,rest) => append_bag<b>(k(x),bind_bag(rest,k))
+          fun same(xs: bag(sint), ys: bag(sint)): bool =
+            case+ xs of
+            | Empty() => (case+ ys of | Empty() => true | Item(_,_) => false)
+            | Item(x,rest) => (case+ ys of | Empty() => false | Item(y,next) => if x = y then same(rest,next) else false)
+          fun f(x: sint): bag(sint) = if x > 0 then Item(x,Item(x+1,Empty())) else Empty()
+          fun g(x: sint): bag(sint) = if x > 1 then Item(x*2,Item(x*3,Empty())) else Empty()
+          fun both(x: bool,y: bool): bool = if x then y else false
+          fun check(xs: bag(sint), x: sint): bool =
+            both(same(bind_bag<sint><sint>(pure<sint>(x),f),f(x)),
+            both(same(bind_bag<sint><sint>(xs,lam(a: sint) => pure<sint>(a)),xs),
+            same(bind_bag<sint><sint>(bind_bag<sint><sint>(xs,f),g),bind_bag<sint><sint>(xs,lam(a: sint) => bind_bag<sint><sint>(f(a),g)))))
+          val ok = both(check(Empty(),0),both(check(pure<sint>(1),1),check(Item(1,Item(3,Empty())),3)))
+          val () = if ok then printsln("BAG_MONAD_LAWS=PASS") else printsln("BAG_MONAD_LAWS=FAIL")
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > inference_ok.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun<a:t0> ident(x: a): a = x
+          val n: sint = ident(42)
+          val s: strn = ident("ats")
+          val () = printsln("INFERENCE=",n,",",s)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          sed 's/val n: sint = ident(42)/val n: sint = ident("bad")/' inference_ok.dats > inference_bad.dats
+          cat > coverage_ok.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype choice = Left of sint | Right of sint
+          fun select(x: choice): sint =
+            case+ x of | Left(n) => n | Right(n) => n+1
+          val () = printsln("COVERAGE=",select(Left(42)),",",select(Right(41)))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          sed 's/ | Right(n) => n+1//' coverage_ok.dats > coverage_bad.dats
+          probe generic_functor 'GENERIC_FUNCTOR=ats,22,42'
+          probe generic_applicative 'GENERIC_APPLICATIVE=21,22,40,42,42'
+          probe bag_laws 'BAG_MONAD_LAWS=PASS'
+          probe inference_ok 'INFERENCE=42,ats'
+          probe inference_bad 'INFERENCE=42,ats'
+          probe coverage_ok 'COVERAGE=42,42'
+          probe coverage_bad 'COVERAGE=42,42'
+          for n in inference_ok inference_bad coverage_ok coverage_bad; do
+            set +e
+            timeout 45s node --stack-size=8801 "$checker" "$n.dats" > "$n.check.out" 2> "$n.check.err"
+            rc=$?
+            set -e
+            echo "CHECK_EXIT[$n]=$rc DIAGNOSTICS=$(grep -Ec "$pattern" "$n.check.err" || true)"
+            grep -Ei "$pattern|warning|non.?exhaust|non.?total|unreachable|Error:|Exception" "$n.check.err" | cut -c1-700 | sed -n '1,15p' || true
+          done
+          echo 'Independent diagnostics only. Explicit dictionaries do not establish typeclass inference; finite laws do not establish proofs. Inspect negative controls separately from positive expected-output gates.'
