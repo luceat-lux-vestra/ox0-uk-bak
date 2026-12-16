@@ -1,0 +1,101 @@
+name: ATS3 concrete prelude Option and List algebra
+on:
+  push:
+    branches: [diagnostics/ats3-capability]
+    paths: [.github/workflows/diagnose-ats3-prelude-algebra.yml]
+permissions:
+  contents: read
+jobs:
+  prelude-algebra:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/ATS-Xanadu
+          ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          path: source
+          persist-credentials: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            source/srcgen2/UTIL/xatsopt_tcheck00_ats2.js
+            source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit00_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          key: ats3-compiler-ubuntu2604-v2-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
+          fail-on-cache-miss: true
+      - name: Run concrete Option and List map, apply, pure and bind
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          test "$(git -C "$XATSHOME" rev-parse HEAD)" = 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          compiler="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js"
+          checker="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck01_ats2.js"
+          runtime="$XATSHOME/srcgen2/xats2js/srcgenx/xshared/runtime"
+          sha256sum "$checker" "$compiler"
+          cd "$(mktemp -d)"
+          cat > concrete_option.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun<a:t0> pure(x:a): optn(a) = optn_cons_<a>(x)
+          fun<a:t0><b:t0> bind(xs:optn(a), k:a->optn(b)): optn(b) =
+            case+ xs of | optn_nil() => optn_nil_() | optn_cons(x) => k(x)
+          fun<a:t0><b:t0> fmap(xs:optn(a), k:a->b): optn(b) =
+            case+ xs of | optn_nil() => optn_nil_() | optn_cons(x) => pure<b>(k(x))
+          fun<a:t0><b:t0> apply(fs:optn(a->b), xs:optn(a)): optn(b) =
+            case+ fs of | optn_nil() => optn_nil_() | optn_cons(k) => fmap<a><b>(xs,k)
+          val+ optn_cons(n) = fmap<sint><sint>(pure<sint>(20),lam(x:sint) => x+1)
+          val+ optn_cons(v) = apply<sint><sint>(pure<sint->sint>(lam(x:sint) => x*2),pure<sint>(n))
+          val+ optn_cons(s) = bind<sint><strn>(pure<sint>(v),lam(x:sint) => if x=42 then pure<strn>("ats") else optn_nil_())
+          val+ optn_nil() = apply<sint><sint>(pure<sint->sint>(lam(x:sint) => x+1),optn_nil_())
+          val+ optn_nil() = bind<sint><sint>(optn_nil_(),lam(x:sint) => pure<sint>(x+1))
+          val () = printsln("OPTION=",n,",",v,",",s)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > concrete_list.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun<a:t0> pure(x:a): list(a) = list_cons_(x,list_nil_())
+          fun<a:t0><b:t0> fmap(xs:list(a), k:a->b): list(b) =
+            case+ xs of | list_nil() => list_nil_() | list_cons(x,rest) => list_cons_(k(x),fmap(rest,k))
+          fun<a:t0><b:t0> apply(fs:list(a->b), xs:list(a)): list(b) =
+            case+ fs of | list_nil() => list_nil_() | list_cons(k,rest) => list_append<b>(fmap<a><b>(xs,k),apply(rest,xs))
+          fun<a:t0><b:t0> bind(xs:list(a), k:a->list(b)): list(b) =
+            case+ xs of | list_nil() => list_nil_() | list_cons(x,rest) => list_append<b>(k(x),bind(rest,k))
+          val fs = list_make_2val(lam(x:sint) => x+1,lam(x:sint) => x*2)
+          val+ list_cons(a,tail1) = apply<sint><sint>(fs,list_make_2val(2,4))
+          val+ list_cons(b,tail2) = tail1
+          val+ list_cons(c,tail3) = tail2
+          val+ list_cons(d,tail4) = tail3
+          val+ list_nil() = tail4
+          val+ list_cons(s,tail5) = bind<sint><strn>(pure<sint>(d),lam(x:sint) => if x=8 then pure<strn>("ats") else list_nil_())
+          val+ list_nil() = tail5
+          val+ list_nil() = apply<sint><sint>(fs,list_nil_())
+          val () = printsln("LIST=",a,",",b,",",c,",",d,",",s)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          pattern='PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR'
+          result=0
+          for src in concrete_option concrete_list; do
+            cr=0; er=0
+            timeout 60s node --stack-size=8801 "$checker" "$src.dats" > "$src.check.out" 2> "$src.check.err" || cr=$?
+            timeout 60s node --stack-size=8801 "$compiler" "$src.dats" > "$src.emit.js" 2> "$src.emit.err" || er=$?
+            if [ "$cr" != 0 ] || [ "$er" != 0 ] || grep -Eq "$pattern" "$src.check.err" "$src.emit.err" || [ ! -s "$src.emit.js" ]; then
+              echo "COMPILER_DIAGNOSTIC[$src] CHECK_EXIT=$cr EMIT_EXIT=$er"
+              grep -E "$pattern" "$src.check.err" "$src.emit.err" | cut -c1-530 | sed -n '1,14p' || true
+              result=1
+              continue
+            fi
+            cat "$runtime/xats2js_js1emit.js" "$runtime/srcgen2_precats.js" \
+              "$runtime/srcgen2_prelude.js" "$src.emit.js" > "$src.js"
+            if [ "$src" = concrete_option ]; then expected='OPTION=21,42,ats'; else expected='LIST=3,5,4,8,ats'; fi
+            if node --check "$src.js" && actual=$(timeout 15s node "$src.js") && [ "$actual" = "$expected" ]; then
+              echo "PRELUDE_ALGEBRA[$src]=PASS OUTPUT=$actual"
+            else
+              echo "PRELUDE_ALGEBRA[$src]=FAIL"
+              result=1
+            fi
+          done
+          exit "$result"
