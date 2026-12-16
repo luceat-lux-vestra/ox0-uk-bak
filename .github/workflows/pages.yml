@@ -3,7 +3,7 @@ name: Pages
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, diagnostics/haskell-curation-cutover]
   schedule:
     - cron: '27 3 * * *'
   workflow_dispatch:
@@ -18,20 +18,97 @@ concurrency:
 
 jobs:
   validate:
-    name: Validate static site
+    name: Validate static site and build curation executable
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Run offline regression tests
-        run: python3 -m unittest discover -s scripts -v
-      - name: Validate original public contract
-        run: python3 scripts/validate_site.py --stage "$RUNNER_TEMP/ox0-static"
+      - name: Set up pinned GHC and Cabal
+        uses: haskell-actions/setup@96f3dafd067155f32643c2a0757ab71d2910e2c2 # v2.8.0
+        with:
+          ghc-version: '9.12.2'
+          cabal-version: '3.14.2.0'
+      - name: Check native dependencies
+        run: |
+          if ! pkg-config --exists libpcre2-8 expat; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y libpcre2-dev libexpat1-dev pkg-config
+          fi
+      - name: Validate and bind executable to this source and attempt
+        working-directory: research/haskell-topn
+        run: |
+          set -euo pipefail
+          test -z "$(git -C ../.. ls-files '*.py')"
+          cabal update
+          cabal build exe:ox0-haskell-topn
+          cabal test topn-contract site-contract focus-source curation-rank publications-contract github-evidence artifact-contract observation-state impact-source --test-show-details=direct
+          exe=$(cabal list-bin exe:ox0-haskell-topn)
+          bash tests/render-contract.sh "$exe"
+          "$exe" validate-site ../.. --stage "$RUNNER_TEMP/ox0-static"
+          mkdir "$RUNNER_TEMP/ox0-binary"
+          cp "$exe" "$RUNNER_TEMP/ox0-binary/curation"
+          ( cd "$RUNNER_TEMP/ox0-binary"
+            printf '%s:%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" > revision
+            sha256sum curation revision > SHA256SUMS
+          )
+      - name: Save exact executable for this run attempt
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/diagnostics/haskell-curation-cutover')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ox0-binary-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ox0-binary
+          if-no-files-found: error
+          retention-days: 1
+
+  qualify_cutover:
+    name: Read-only Haskell cutover acceptance
+    if: github.repository == 'luceat-lux-vestra/ox0-uk' && github.ref == 'refs/heads/diagnostics/haskell-curation-cutover'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read exact executable for this run attempt
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ox0-binary-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ox0-binary
+      - name: Validate isolated release chain
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash scripts/verify-native-artifact.sh "$RUNNER_TEMP/ox0-binary" "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT"
+          exe="$RUNNER_TEMP/ox0-binary/curation"
+          state="$RUNNER_TEMP/ox0-acceptance-state.json"
+          output="$RUNNER_TEMP/ox0-acceptance-public"
+          runtime=$(mktemp -d)
+          ln -s "$(command -v curl)" "$runtime/curl"
+          if "$exe" refresh-pages "$GITHUB_WORKSPACE" "$output" "$state"; then
+            echo 'Publisher accepted a non-main ref.' >&2
+            exit 1
+          fi
+          test ! -e "$output"
+          test ! -e "$state"
+          PATH="$runtime" "$exe" candidate "$GITHUB_WORKSPACE" "$output" --state "$state" > "$RUNNER_TEMP/ox0-acceptance.json"
+          "$exe" validate-site "$output"
+          test "$(LC_ALL=C ls -1A "$output")" = $'index.html\nrobots.txt\nsitemap.xml\nstyles.css'
+          jq -e '.mode=="Fresh" and .publish_ready==false and .cards=={"focus":2,"featured":4,"latest":3,"notable":4} and (.unavailable_origins|length)==0' "$RUNNER_TEMP/ox0-acceptance.json"
+          jq -e --slurpfile candidate "$RUNNER_TEMP/ox0-acceptance.json" '.schema==3 and .files==$candidate[0].manifest and (.cards.focus|length)==2 and (.cards.latest|length)==3' "$state"
+          jq -c '{mode,cards,unavailable_origins,publish_ready}' "$RUNNER_TEMP/ox0-acceptance.json"
+          bash research/haskell-topn/tests/verify-workflow.sh
 
   refresh:
     name: Refresh public curation
@@ -50,9 +127,6 @@ jobs:
       manifest: ${{ steps.refresh.outputs.manifest }}
       attempt: ${{ steps.attempt.outputs.value }}
     steps:
-      - name: Record refresh budget start
-        id: budget
-        run: python3 -c 'import time; print("started=" + str(time.monotonic()))' >> "$GITHUB_OUTPUT"
       - name: Checkout
         uses: actions/checkout@v7.0.1
         with:
@@ -71,25 +145,30 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/ox0-curation-state/state.json
-          key: ox0-curation-state-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ox0-curation-state-v1-
+          key: ox0-curation-native-v3-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ox0-curation-native-v3-
+      - name: Read exact executable for this run attempt
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ox0-binary-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ox0-binary
+      - name: Verify executable and exact source binding
+        run: bash scripts/verify-native-artifact.sh "$RUNNER_TEMP/ox0-binary" "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT"
       - name: Collect, validate and decide publication
         id: refresh
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          REFRESH_JOB_STARTED: ${{ steps.budget.outputs.started }}
-        run: >-
-          python3 scripts/curation_publish.py refresh
-          --job-started "$REFRESH_JOB_STARTED"
-          --output "$RUNNER_TEMP/ox0-preview"
-          --state "$RUNNER_TEMP/ox0-curation-state/state.json"
+        run: |
+          mkdir -p "$RUNNER_TEMP/ox0-curation-state"
+          "$RUNNER_TEMP/ox0-binary/curation" refresh-pages "$GITHUB_WORKSPACE" \
+            "$RUNNER_TEMP/ox0-preview-public" "$RUNNER_TEMP/ox0-curation-state/state.json"
       - name: Persist successful observation only
         continue-on-error: true
         if: steps.refresh.outputs.fresh == 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ox0-curation-state/state.json
-          key: ox0-curation-state-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ox0-curation-native-v3-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Upload changed public artifact
         if: steps.refresh.outputs.deploy == 'true'
         uses: actions/upload-pages-artifact@v5.0.0
@@ -153,15 +232,24 @@ jobs:
             test "$DEPLOY_REQUIRED" = false
             test "$DEPLOY_RESULT" = skipped
           fi
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
+      - name: Checkout verifier support script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Read exact executable for this run attempt
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ox0-binary-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ox0-binary
+      - name: Verify executable and exact source binding
+        run: bash scripts/verify-native-artifact.sh "$RUNNER_TEMP/ox0-binary" "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT"
       - name: Verify actual public bytes
         env:
           CURATION_FILE_MANIFEST: ${{ needs.refresh.outputs.manifest }}
         # Eight minutes for verification, leaving two for setup and teardown.
-        run: python3 scripts/curation_publish.py verify --budget-seconds 480
+        run: |
+          printf '%s\n' "$CURATION_FILE_MANIFEST" > "$RUNNER_TEMP/expected-manifest.json"
+          "$RUNNER_TEMP/ox0-binary/curation" verify-live "$RUNNER_TEMP/expected-manifest.json" 480
       - name: Surface degraded refresh even after safe publication
         env:
           FRESH: ${{ needs.refresh.outputs.fresh }}
