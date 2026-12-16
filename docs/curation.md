@@ -27,6 +27,7 @@ are used for the corresponding low-level contracts. Undated Knowledge and Resear
 when neither origin has a verified date, their cross-origin order is a
 stable source-name tie-break, not a claim of cross-feed freshness.
 Linked articles may be Korean; their landing-page card titles must be English/Latin-script.
+Article admission rejects HTTP or document-level refresh redirects.
 No private credentials,
 raw source bodies or cached state belong in published files.
 
