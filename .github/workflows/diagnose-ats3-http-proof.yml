@@ -1,0 +1,314 @@
+name: ATS3 JS HTTP slice and proof erasure control
+on:
+  push:
+    branches: [diagnostics/ats3-capability]
+    paths: [.github/workflows/diagnose-ats3-http-proof.yml]
+permissions:
+  contents: read
+jobs:
+  curation-slice:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/ATS-Xanadu
+          ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          path: source
+          persist-credentials: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            source/srcgen2/UTIL/xatsopt_tcheck00_ats2.js
+            source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit00_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          key: ats3-compiler-ubuntu2604-v2-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
+          fail-on-cache-miss: true
+      - name: Exercise HTTP, JSON, HTML and ATS3 ordering with a Python oracle
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          test "$(git -C "$XATSHOME" rev-parse HEAD)" = 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          compiler="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js"
+          checker="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck01_ats2.js"
+          runtime="$XATSHOME/srcgen2/xats2js/srcgenx/xshared/runtime"
+          sha256sum "$checker" "$compiler"
+          cd "$(mktemp -d)"
+          cat > rank.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype entryrow = Entry of (sint, sint)
+          datatype rowset = Rnil of () | Rcons of (entryrow, rowset)
+          fun better(a:entryrow, b:entryrow): bool =
+            let
+              val+ Entry(aid, sca) = a
+              val+ Entry(bid, scb) = b
+            in
+              if sca = scb then aid < bid else sca > scb
+            end
+          fun ins(x:entryrow, xs:rowset): rowset =
+            case+ xs of
+            | Rnil() => Rcons(x, Rnil())
+            | Rcons(y, ys) =>
+                if better(x, y) then Rcons(x, xs) else Rcons(y, ins(x, ys))
+          fun rankall(xs:rowset): rowset =
+            case+ xs of
+            | Rnil() => Rnil()
+            | Rcons(x, ys) => ins(x, rankall(ys))
+          fun limit(xs:rowset, cap:sint): rowset =
+            if cap <= 0 then Rnil() else
+            case+ xs of
+            | Rnil() => Rnil()
+            | Rcons(x, ys) => Rcons(x, limit(ys, cap-1))
+          fun top(cap:sint): (rowset -> rowset) =
+            lam(xs:rowset) => limit(rankall(xs), cap)
+          #extern
+          fun probe_size(): sint = $extnam()
+          #extern
+          fun probe_id(i:sint): sint = $extnam()
+          #extern
+          fun probe_score(i:sint): sint = $extnam()
+          #extern
+          fun probe_cap(): sint = $extnam()
+          #extern
+          fun probe_add(id:sint): void = $extnam()
+          #extern
+          fun probe_write(): void = $extnam()
+          fun ingest(i:sint, n:sint): rowset =
+            if i >= n then Rnil() else
+            Rcons(Entry(probe_id(i), probe_score(i)), ingest(i+1, n))
+          fun report(xs:rowset): void =
+            case+ xs of
+            | Rnil() => ()
+            | Rcons(x, ys) =>
+                let
+                  val+ Entry(id, score) = x
+                  val () = probe_add(id)
+                in
+                  report(ys)
+                end
+          val pick = top(probe_cap())
+          val () = report(pick(ingest(0, probe_size())))
+          val () = probe_write()
+          ATS
+          pattern='PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR'
+          compile() {
+            local name="$1" tool="$2" code=0
+            timeout 60s node --stack-size=8801 "$tool" rank.dats > "$name.out" 2> "$name.err" || code=$?
+            echo "COMPILER_EXIT[$name]=$code"
+            if [ "$code" -ne 0 ] || grep -Eq "$pattern" "$name.err" "$name.out"; then
+              grep -E "$pattern" "$name.err" "$name.out" | cut -c1-550 | sed -n '1,16p' || true
+              tail -n 8 "$name.err"
+              return 1
+            fi
+          }
+          compile check "$checker"
+          compile emit "$compiler"
+          test -s emit.out
+          cat > host.js <<'JS'
+          const probeFs = require("node:fs");
+          const probeInput = JSON.parse(probeFs.readFileSync(process.argv[2], "utf8"));
+          const probeDecisions = [];
+          const probeBounded = n => Number.isSafeInteger(n) && Math.abs(n) <= 1000000;
+          if (
+              !probeInput || !Array.isArray(probeInput.rows) ||
+              !probeBounded(probeInput.cap) || probeInput.cap < 0 || probeInput.rows.length > 64 ||
+              !probeInput.rows.every(r => Array.isArray(r) && r.length === 2 &&
+                  probeBounded(r[0]) && r[0] > 0 && probeBounded(r[1])) ||
+              new Set(probeInput.rows.map(r => r[0])).size !== probeInput.rows.length
+          ) {
+              console.error("INVALID_RANK_FIXTURE");
+              process.exit(65);
+          }
+          function probe_size() { return probeInput.rows.length; }
+          function probe_id(i) { return probeInput.rows[i][0]; }
+          function probe_score(i) { return probeInput.rows[i][1]; }
+          function probe_cap() { return probeInput.cap; }
+          function probe_add(id) { probeDecisions.push(id); }
+          function probe_write() {
+              probeFs.writeFileSync(process.argv[3], JSON.stringify(probeDecisions) + "\n", {flag: "wx"});
+          }
+          JS
+          cat "$runtime/xats2js_js1emit.js" "$runtime/srcgen2_precats.js" \
+            "$runtime/srcgen2_prelude.js" host.js emit.out > candidate.js
+          node --check candidate.js
+          npm install --ignore-scripts --no-audit --no-fund --save-exact parse5@8.0.0 entities@6.0.1
+          npm ls parse5 entities
+          sha256sum package-lock.json
+          cat > serve.py <<'PY'
+          import json
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+          from pathlib import Path
+
+          rows = [{"id":7,"score":8},{"id":3,"score":8},{"id":11,"score":2}]
+          titles = {7:"Rust & SQL",3:"A < B & C",11:"Low score"}
+          class Server(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  code, media, body = 200, "application/json", ""
+                  if self.path == "/ok":
+                      body = json.dumps({"cap":2,"rows":rows})
+                  elif self.path == "/missing":
+                      body = json.dumps({"cap":2,"rows":[*rows,{"id":99,"score":9}]})
+                  elif self.path == "/invalid":
+                      body = "{"
+                  else:
+                      try:
+                          from html import escape
+                          key = int(self.path.removeprefix("/article/"))
+                          body = f"<html><body><h1>{escape(titles[key])}</h1></body></html>"
+                          media = "text/html"
+                      except (KeyError, ValueError):
+                          code, body = 503, "temporarily unavailable"
+                  payload = body.encode()
+                  self.send_response(code)
+                  self.send_header("Content-Type", media + "; charset=utf-8")
+                  self.send_header("Content-Length", str(len(payload)))
+                  self.end_headers()
+                  self.wfile.write(payload)
+
+          with ThreadingHTTPServer(("127.0.0.1", 0), Server) as server:
+              Path("port").write_text(str(server.server_address[1]))
+              server.serve_forever()
+          PY
+          cat > run.cjs <<'JS'
+          const fs = require('node:fs');
+          const {execFileSync} = require('node:child_process');
+          const [origin, scenario, prefix] = process.argv.slice(2);
+          const esc = text => text.replace(/[&<>]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[ch]));
+          async function response(url, type) {
+              const r = await fetch(url, {signal: AbortSignal.timeout(4000), redirect: 'error'});
+              if (!r.ok) throw Error('HTTP_STATUS_' + r.status);
+              if (!(r.headers.get('content-type') || '').startsWith(type + ';')) throw Error('REPRESENTATION');
+              return r;
+          }
+          async function main() {
+              const {parse} = await import('parse5');
+              const listing = await (await response(origin + '/' + scenario, 'application/json')).json();
+              const titles = new Map();
+              for (const {id} of listing.rows) {
+                  if (!Number.isSafeInteger(id) || id <= 0 || titles.has(id)) throw Error('INVALID_ID');
+                  const tree = parse(await (await response(origin + '/article/' + id, 'text/html')).text());
+                  const search = node => [
+                      ...(node.nodeName === 'h1' ? [node] : []),
+                      ...(node.childNodes || []).flatMap(search)
+                  ];
+                  const text = node => node.nodeName === '#text' ? node.value : (node.childNodes || []).map(text).join('');
+                  const headings = search(tree);
+                  if (headings.length !== 1 || !text(headings[0]).trim()) throw Error('INVALID_TITLE');
+                  titles.set(id, text(headings[0]).trim());
+              }
+              const data = {cap: listing.cap, rows: listing.rows.map(({id,score}) => [id,score])};
+              fs.writeFileSync(prefix + '.input', JSON.stringify(data), {flag:'wx'});
+              execFileSync(process.execPath, ['candidate.js', prefix + '.input', prefix + '.selected'], {timeout: 5000});
+              const ids = JSON.parse(fs.readFileSync(prefix + '.selected', 'utf8'));
+              if (!ids.every(id => titles.has(id))) throw Error('INVALID_SELECTION');
+              const html = '<ol>' + ids.map(id => '<li data-id="' + id + '">' + esc(titles.get(id)) + '</li>').join('') + '</ol>\n';
+              fs.writeFileSync(prefix + '.html', html, {flag:'wx'});
+          }
+          main().catch(e => { console.error(e.code || e.message); process.exitCode=1; });
+          JS
+          cat > oracle.py <<'PY'
+          import json
+          import sys
+          from html import escape
+          from html.parser import HTMLParser
+          from urllib.request import urlopen
+
+          class Heading(HTMLParser):
+              def __init__(self):
+                  super().__init__(convert_charrefs=True)
+                  self.in_h1 = False
+                  self.parts = []
+              def handle_starttag(self, tag, attrs):
+                  if tag == "h1":
+                      self.in_h1 = True
+              def handle_endtag(self, tag):
+                  if tag == "h1":
+                      self.in_h1 = False
+              def handle_data(self, data):
+                  if self.in_h1:
+                      self.parts.append(data)
+
+          origin = sys.argv[1]
+          with urlopen(origin + "/ok", timeout=4) as response:
+              fixture = json.load(response)
+          rows = sorted(fixture["rows"], key=lambda row: (-row["score"], row["id"]))
+          cards = []
+          for row in rows[:fixture["cap"]]:
+              with urlopen(origin + "/article/" + str(row["id"]), timeout=4) as response:
+                  parser = Heading()
+                  parser.feed(response.read().decode())
+              title = escape("".join(parser.parts).strip(), quote=False)
+              cards.append(f'<li data-id="{row["id"]}">{title}</li>')
+          print("<ol>" + "".join(cards) + "</ol>")
+          PY
+          python3 serve.py > server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 35); do test ! -s port || break; sleep 0.2; done
+          test -s port
+          origin="http://127.0.0.1:$(cat port)"
+          timeout 20s node run.cjs "$origin" ok valid
+          timeout 20s python3 oracle.py "$origin" > expected.html
+          diff -u expected.html valid.html
+          cat valid.html
+          echo "HTTP_JSON_HTML_ATS3_RANK_RENDER=PASS"
+          for scenario in missing invalid; do
+            rc=0
+            timeout 20s node run.cjs "$origin" "$scenario" "$scenario" 2> "$scenario.err" || rc=$?
+            test "$rc" = 1
+            if [ "$scenario" = missing ]; then
+              grep -Fx HTTP_STATUS_503 "$scenario.err"
+            else
+              grep -Ei 'JSON|expected|unexpected' "$scenario.err"
+            fi
+            test ! -e "$scenario.html"
+            test ! -e "$scenario.selected"
+            echo "NO_ARTIFACT_ON_INVALID_INPUT[$scenario]=PASS"
+          done
+          echo "Scope: local fixture with Node and parse5 host, not native FFI or full production source-policy parity."
+      - name: Separate proof erasure from formal validity on the actual JS path
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          compiler="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js"
+          checker="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck01_ats2.js"
+          runtime="$XATSHOME/srcgen2/xats2js/srcgenx/xshared/runtime"
+          cd "$(mktemp -d)"
+          cat > correct.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          dataprop SUM(int,int,int) = | {a,b:int} SUMintro(a,b,a+b) of ()
+          prfun proofOnlyReceipt{a,b:int}(): SUM(a,b,a+b) = SUMintro()
+          prval pf = proofOnlyReceipt{20,22}()
+          val () = printsln("RUNTIME_RECEIPT=",20+22)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          sed 's/SUM(a,b,a+b) = SUMintro()/SUM(a,b,a+b+1) = SUMintro()/' correct.dats > incorrect.dats
+          pattern='PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR'
+          for n in correct incorrect; do
+            check=0; emit=0
+            timeout 50s node --stack-size=8801 "$checker" "$n.dats" > "$n.check.out" 2> "$n.check.err" || check=$?
+            timeout 50s node --stack-size=8801 "$compiler" "$n.dats" > "$n.emit.js" 2> "$n.emit.err" || emit=$?
+            check_diagnostics=$(grep -Ec "$pattern" "$n.check.err" || true)
+            emit_diagnostics=$(grep -Ec "$pattern" "$n.emit.err" || true)
+            echo "PROOF_INPUT[$n] CHECK_EXIT=$check CHECK_DIAGNOSTICS=$check_diagnostics EMIT_EXIT=$emit EMIT_DIAGNOSTICS=$emit_diagnostics"
+            if [ "$check" != 0 ] || [ "$emit" != 0 ] || [ "$check_diagnostics" != 0 ] || [ "$emit_diagnostics" != 0 ]; then
+              cut -c1-550 "$n.check.err" "$n.emit.err" | tail -n 10
+              continue
+            fi
+            test -s "$n.emit.js"
+            # The emitter can retain source names in comments. Look only at a
+            # symbol on executable lines; this is an observation, not a proof.
+            python3 -c 'import pathlib,re,sys; src=pathlib.Path(sys.argv[1]).read_text(); code=re.sub(r"/\*.*?\*/|//[^\n]*","",src,flags=re.S); print("PROOF_ONLY_RUNTIME_SYMBOL_COUNT="+str(code.count("proofOnlyReceipt")))' "$n.emit.js"
+            cat "$runtime/xats2js_js1emit.js" "$runtime/srcgen2_precats.js" \
+                "$runtime/srcgen2_prelude.js" "$n.emit.js" > "$n.js"
+            node --check "$n.js"
+            code=0
+            output=$(timeout 10s node "$n.js") || code=$?
+            echo "PROOF_RUNTIME[$n] EXIT=$code OUT=$output"
+          done
+          echo "Proof marker disappearance or equal output does not imply proof soundness."
