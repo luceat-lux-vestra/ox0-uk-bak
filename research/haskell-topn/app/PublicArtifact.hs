@@ -64,7 +64,7 @@ render template rows = do
       foldReplace (T.replace marker sectionOutput current) xs
     validateCard slot c = do
       unless (not (T.null (caption c)) && all allowedDisplay [caption c,detail c,label c]) (Left "invalid card display text")
-      unless (T.length (caption c) <= 240 && T.length (label c) <= (if slot == "NOTABLE" then 160 else 100) && T.length (detail c) <= 480 &&
+      unless (T.length (caption c) <= 240 && T.length (label c) <= (if slot == "NOTABLE" then notableLabelLimit else 100) && T.length (detail c) <= 480 &&
         safeUrl (target c)) (Left "invalid card boundary")
       case presentation c of
         Basic -> pure ()
@@ -169,6 +169,11 @@ escape = T.concatMap $ \c -> case c of
   '"' -> "&quot;"
   '\'' -> "&#39;"
   _ -> T.singleton c
+
+-- Maximum provider slug: 39-character owner, slash, 100-character repository.
+-- Keep the complete identity with the longest Notable outcome prefix.
+notableLabelLimit :: Int
+notableLabelLimit = 39 + 1 + 100 + T.length "Verified upstream fix · "
 
 stageRendered :: FilePath -> FilePath -> Text -> IO (M.Map FilePath Text)
 stageRendered root destination html = bracket createScratch cleanup $ \(_,scratch) -> do

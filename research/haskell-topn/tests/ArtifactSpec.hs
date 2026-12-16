@@ -48,7 +48,7 @@ main = do
         Left _ -> True; _ -> False)
     verify "template slots in inert wrapper accepted" (case render (T.replace "<!-- CURATION:LATEST -->" "<template><!-- CURATION:LATEST --></template>" template) bundle of
       Left _ -> True; _ -> False)
-    let longName = "Technical report · owner/" <> T.replicate 100 "r"
+    let longName = "Verified upstream fix · " <> T.replicate 39 "o" <> "/" <> T.replicate 100 "r"
     verify "valid long Notable repository name prevents release"
       (case render template bundle{notableCards=[card{label=longName}]} of
         Right result -> longName `T.isInfixOf` result; _ -> False)

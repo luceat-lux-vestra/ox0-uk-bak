@@ -34,6 +34,8 @@ main = do
       check name result = unless result (die ("FAIL " <> name))
   liveKnowledge <- either die pure (estimate k u valid (html "ko" u "<meta property='og:title' content='Proof &amp; bounds · EK'>"))
   check "decoded editorial title" (headline liveKnowledge == "Proof & bounds")
+  check "ordinary styles and titles remain admissible"
+    (not (isLeft (estimate k u valid (html "ko" u "<style>.x::before{content:'<em>example</em>'}</style>"))))
   check "Quartz timestamp is not publication evidence" (publishedAt liveKnowledge == Nothing)
   let encoded = "https://ek.ox0.uk/concepts/%EA%B0%80"
   check "percent-encoded public path carries a verified English title" (case estimate k encoded valid (html "ko" encoded "") of Right x -> articleUrl x == encoded; _ -> False)

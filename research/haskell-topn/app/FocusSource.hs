@@ -67,7 +67,7 @@ prRevision row = do
   sides <- traverse revision ["head","base"]
   (p,n,r) <- prIdentity row
   login <- prAuthor row
-  let fields = ["state","merged","draft","created_at","merged_at","title","changed_files","updated_at"]
+  let fields = ["state","merged","draft","created_at","merged_at","title","changed_files"]
   pure (sides,(p,n,r),login,map (`M.lookup` row) fields)
   where
     revision key = do
