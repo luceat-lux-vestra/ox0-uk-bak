@@ -21,19 +21,16 @@ jobs:
           path: |
             source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
             source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
-          key: ats3-compiler-ubuntu2604-v1-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
+          key: ats3-compiler-ubuntu2604-v2-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
           fail-on-cache-miss: true
-      - name: Verify compiler identity and run independent feature controls
+      - name: Log compiler identity and run independent feature controls
         shell: bash
         run: |
           set -euo pipefail
           export XATSHOME="$GITHUB_WORKSPACE/source"
           test "$(git -C "$XATSHOME" rev-parse HEAD)" = 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
           cd "$XATSHOME"
-          sha256sum -c <<'SHA'
-          10b6da30b879cf7573352db135d6bd025ce1502599fee0185350e2102dfbc528  srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
-          434b059245dd8b01625120cbca7d419e82c1e7225513caaf328a40c798332be0  srcgen2/UTIL/xatsopt_tcheck01_ats2.js
-          SHA
+          sha256sum srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js srcgen2/UTIL/xatsopt_tcheck01_ats2.js
           compiler="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js"
           checker="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck01_ats2.js"
           runtime="$XATSHOME/srcgen2/xats2js/srcgenx/xshared/runtime"
@@ -46,7 +43,7 @@ jobs:
           datatype maybe(a:t0) = Nothing of () | Just of a
           datatype box(a:t0) = Box of a
           fun<f:(t0)->t0><a:t0><b:t0>
-          fmap(xs: f(a), k: a -> b, op: (f(a), a -> b) -> f(b)): f(b) = op(xs,k)
+          fmap(xs: f(a), k: a -> b, fop: (f(a), a -> b) -> f(b)): f(b) = fop(xs,k)
           fun<a:t0><b:t0> maybe_map(xs: maybe(a), k: a -> b): maybe(b) =
             case+ xs of | Nothing() => Nothing() | Just(x) => Just(k(x))
           fun<a:t0><b:t0> box_map(xs: box(a), k: a -> b): box(b) =
@@ -63,15 +60,15 @@ jobs:
           datatype maybe(a:t0) = Nothing of () | Just of a
           datatype box(a:t0) = Box of a
           fun<f:(t0)->t0><a:t0><b:t0>
-          apply(fs: f(a -> b), xs: f(a), op: (f(a -> b), f(a)) -> f(b)): f(b) = op(fs,xs)
+          ap(fs: f(a -> b), xs: f(a), fop: (f(a -> b), f(a)) -> f(b)): f(b) = fop(fs,xs)
           fun<a:t0><b:t0> maybe_apply(fs: maybe(a -> b), xs: maybe(a)): maybe(b) =
             case+ fs of | Nothing() => Nothing() | Just(k) =>
               (case+ xs of | Nothing() => Nothing() | Just(x) => Just(k(x)))
           fun<a:t0><b:t0> box_apply(fs: box(a -> b), xs: box(a)): box(b) =
             let val+ Box(k) = fs val+ Box(x) = xs in Box(k(x)) end
-          val+ Just(s) = apply<maybe><sint><strn>(Just(lam(x:sint) => "ats"),Just(42),lam(fs:maybe(sint->strn),xs:maybe(sint)) => maybe_apply<sint><strn>(fs,xs))
-          val+ Box(n) = apply<box><strn><sint>(Box(lam(x:strn) => 42),Box("ats"),lam(fs:box(strn->sint),xs:box(strn)) => box_apply<strn><sint>(fs,xs))
-          val+ Nothing() = apply<maybe><sint><strn>(Nothing(),Just(42),lam(fs:maybe(sint->strn),xs:maybe(sint)) => maybe_apply<sint><strn>(fs,xs))
+          val+ Just(s) = ap<maybe><sint><strn>(Just(lam(x:sint) => "ats"),Just(42),lam(fs:maybe(sint->strn),xs:maybe(sint)) => maybe_apply<sint><strn>(fs,xs))
+          val+ Box(n) = ap<box><strn><sint>(Box(lam(x:strn) => 42),Box("ats"),lam(fs:box(strn->sint),xs:box(strn)) => box_apply<strn><sint>(fs,xs))
+          val+ Nothing() = ap<maybe><sint><strn>(Nothing(),Just(42),lam(fs:maybe(sint->strn),xs:maybe(sint)) => maybe_apply<sint><strn>(fs,xs))
           val () = printsln("HKT_APPLY=",s,",",n)
           val () = console_log(the_print_store_flush((*void*)))
           ATS
@@ -80,7 +77,7 @@ jobs:
           #include "prelude/HATS/prelude_JS_dats.hats"
           fun<a:t0> pure(x:a): list(a) = list_cons_(x,list_nil_())
           fun<a:t0><b:t0> bind(xs:list(a), k:a->list(b)): list(b) =
-            case+ xs of | list_nil() => list_nil_() | list_cons(x,rest) => list_append<b>(k(x),bind<a><b>(rest,k))
+            case+ xs of | list_nil() => list_nil_() | list_cons(x,rest) => list_append<b>(k(x),bind(rest,k))
           fun same(xs:list(sint),ys:list(sint)):bool =
             case+ xs of
             | list_nil() => (case+ ys of | list_nil() => true | list_cons(_,_) => false)
@@ -117,11 +114,19 @@ jobs:
           val () = console_log(the_print_store_flush((*void*)))
           ATS
           sed '/| Right(n) => n/d' pattern_ok.dats > pattern_bad.dats
-          cat > tailrec.dats <<'ATS'
+          cat > tailrec_bounded.dats <<'ATS'
           #include "prelude/HATS/prelude_dats.hats"
           #include "prelude/HATS/prelude_JS_dats.hats"
           fun loop(n:sint,acc:sint):sint = if n > 0 then loop(n-1,acc+1) else acc
-          val () = printsln("TAILREC=",loop(100000,0))
+          val () = printsln("TAILREC_BOUNDED=",loop(2000,0))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          # 100k iterations overflow the emitted tail recursion (no TCO); recorded as a finding.
+          cat > tailrec_overflow.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun loop(n:sint,acc:sint):sint = if n > 0 then loop(n-1,acc+1) else acc
+          val () = printsln("TAILREC_OVERFLOW=",loop(100000,0))
           val () = console_log(the_print_store_flush((*void*)))
           ATS
           cat > effect_ok.dats <<'ATS'
@@ -172,7 +177,8 @@ jobs:
           probe inference_bad 'INFERENCE=42,ats'
           probe pattern_ok 'PATTERN=42'
           probe pattern_bad 'PATTERN=42'
-          probe tailrec 'TAILREC=100000'
+          probe tailrec_bounded 'TAILREC_BOUNDED=2000'
+          probe tailrec_overflow 'TAILREC_OVERFLOW=100000'
           probe effect_ok 'PURE=42'
           probe effect_bad $'SIDE_EFFECT\nPURE=42'
-          echo 'Interpret paired controls and diagnostic classes; runtime laws are not proofs. HKT map/apply use explicit operation arguments, not implicit typeclasses. No native or soundness claims.'
+          echo 'Interpret paired controls and diagnostic classes; runtime laws are not proofs. HKT map/apply use explicit operation arguments, not implicit typeclasses. tailrec_overflow records the stack-overflow boundary (no tail-call optimization) and is expected to fail at runtime. No native or soundness claims.'

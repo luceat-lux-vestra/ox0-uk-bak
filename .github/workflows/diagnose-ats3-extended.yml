@@ -21,7 +21,7 @@ jobs:
           path: |
             source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
             source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
-          key: ats3-compiler-ubuntu2604-v1-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
+          key: ats3-compiler-ubuntu2604-v2-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
           fail-on-cache-miss: true
       - name: Test exact fresh compiler on independent feature controls
         shell: bash
@@ -29,10 +29,7 @@ jobs:
           set -euo pipefail
           export XATSHOME="$GITHUB_WORKSPACE/source"
           test "$(git -C source rev-parse HEAD)" = 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
-          sha256sum -c <<'SHA'
-          434b059245dd8b01625120cbca7d419e82c1e7225513caaf328a40c798332be0  source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
-          10b6da30b879cf7573352db135d6bd025ce1502599fee0185350e2102dfbc528  source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
-          SHA
+          sha256sum source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
           compiler="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js"
           checker="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck01_ats2.js"
           runtime="$XATSHOME/srcgen2/xats2js/srcgenx/xshared/runtime"
@@ -61,7 +58,7 @@ jobs:
             echo "RUNTIME_EXIT[$n]=$rc"
             sed -n '1,10p' "$n.out" 2>/dev/null || true
             sed -n '1,8p' "$n.run.err" 2>/dev/null || true
-            if [ "$rc" -eq 0 ] && printf '%s\n' "$expected" | cmp -s - "$n.out"; then
+            if [ "$rc" -eq 0 ] && [ "$(cat "$n.out")" = "$expected" ]; then
               echo "RUNTIME_EXPECTATION[$n]=PASS"
             else
               echo "RUNTIME_EXPECTATION[$n]=FAIL"

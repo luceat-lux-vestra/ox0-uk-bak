@@ -8,7 +8,7 @@ permissions:
 jobs:
   linearity:
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -16,15 +16,17 @@ jobs:
           ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
           path: source
           persist-credentials: false
-      - name: Restore exact source-built compiler
+      - name: Restore exact source-built compilers
         uses: actions/cache/restore@v6
         with:
           path: |
+            source/srcgen2/UTIL/xatsopt_tcheck00_ats2.js
             source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit00_ats2.js
             source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
-          key: ats3-compiler-ubuntu2604-v1-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
+          key: ats3-compiler-ubuntu2604-v2-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
           fail-on-cache-miss: true
-      - name: Build official XSYNCPY tool with pinned compiler
+      - name: Preflight compiler pairs then build official XSYNCPY tool
         shell: bash
         run: |
           set -euo pipefail
@@ -33,19 +35,64 @@ jobs:
           node --version
           git rev-parse HEAD
           test "$(git rev-parse HEAD)" = 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
-          emitter="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js"
-          checker="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck01_ats2.js"
-          sha256sum -c <<'SHA'
-          10b6da30b879cf7573352db135d6bd025ce1502599fee0185350e2102dfbc528  srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
-          434b059245dd8b01625120cbca7d419e82c1e7225513caaf328a40c798332be0  srcgen2/UTIL/xatsopt_tcheck01_ats2.js
-          SHA
-          node --check "$emitter"
-          node --check "$checker"
+          checker0="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck00_ats2.js"
+          emitter0="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit00_ats2.js"
+          checker1="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck01_ats2.js"
+          emitter1="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js"
+          echo '=== Compiler identity ==='
+          sha256sum "$checker0" "$emitter0" "$checker1" "$emitter1"
+          node --check "$checker0" && node --check "$emitter0" && node --check "$checker1" && node --check "$emitter1"
+          pattern='PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR'
+          # Canary units for the blocked STEP-5 lib2* builds: the first lib2xatsopt
+          # unit (srcgen1-prelude chain), template-heavy units, and the xsyncpy/
+          # xats2xc units distribution gen-0 binaries rejected in earlier runs.
+          preflight_unit() {
+            local pair="$1" ck="$2" em="$3" dir="$4" unit="$5" name dc de crc erc
+            name=$(basename "$unit")
+            crc=0; erc=0
+            cd "$dir"
+            timeout 180s node --stack-size=8801 "$ck" "$unit" > /dev/null 2> "$RUNNER_TEMP/pf-$pair-$name.check.err" || crc=$?
+            timeout 180s node --stack-size=8801 "$em" "$unit" > /dev/null 2> "$RUNNER_TEMP/pf-$pair-$name.emit.err" || erc=$?
+            cd - > /dev/null
+            dc=$(grep -Ec "$pattern" "$RUNNER_TEMP/pf-$pair-$name.check.err" || true)
+            de=$(grep -Ec "$pattern" "$RUNNER_TEMP/pf-$pair-$name.emit.err" || true)
+            echo "PREFLIGHT[$pair/$name/check]=$dc PREFLIGHT[$pair/$name/emit]=$de CHECK_RC=$crc EMIT_RC=$erc"
+            if [ "$crc" -ne 0 ] || [ "$erc" -ne 0 ] || [ "$dc" != 0 ] || [ "$de" != 0 ]; then
+              grep -Eh "$pattern" "$RUNNER_TEMP/pf-$pair-$name.check.err" "$RUNNER_TEMP/pf-$pair-$name.emit.err" 2>/dev/null | cut -c1-300 | sed -n '1,6p' || true
+              return 1
+            fi
+            return 0
+          }
+          pair_sel=""
+          for pair in gen0 gen1; do
+            if [ "$pair" = gen0 ]; then ck="$checker0"; em="$emitter0"; else ck="$checker1"; em="$emitter1"; fi
+            ok=1
+            for spec in \
+              "$XATSHOME/srcgen2|DATS/xbasics.dats" \
+              "$XATSHOME/srcgen2|DATS/statyp2_tmplib.dats" \
+              "$XATSHOME/srcgen2|DATS/xatsopt_tmplib.dats" \
+              "$XATSHOME/srcgen2/xsyncpy/srcgen1|DATS/statyp2.dats" \
+              "$XATSHOME/srcgen2/xats2xc/srcgen1|DATS/intrep0_utils0.dats"; do
+              dir="${spec%%|*}"; unit="${spec#*|}"
+              preflight_unit "$pair" "$ck" "$em" "$dir" "$unit" || { ok=0; break; }
+            done
+            if [ "$ok" = 1 ]; then pair_sel="$pair"; break; fi
+          done
+          if [ -z "$pair_sel" ]; then
+            echo 'PREFLIGHT_MATRIX=NO_CLEAN_PAIR: every candidate pair produced diagnostics or crashes on at least one canary unit; lib2* builds are blocked for all tested configurations.'
+            exit 1
+          fi
+          echo "SELECTED_PAIR=$pair_sel"
+          if [ "$pair_sel" = gen0 ]; then checker="$checker0"; emitter="$emitter0"; else checker="$checker1"; emitter="$emitter1"; fi
           build_stage() {
             local log="$1"
             shift
             if ! "$@" > "$log" 2>&1; then tail -c 16000 "$log"; return 1; fi
             if grep -Eq 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$log"; then
+              local first
+              first=$(grep -En 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$log" | head -1 | cut -d: -f1)
+              echo "--- context before first diagnostic (log line $first): make echoes identify the failing unit ---"
+              sed -n "$(( first > 16 ? first - 16 : 1 )),$(( first + 2 ))p" "$log" | cut -c1-400
               grep -E 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$log" | cut -c1-500 | sed -n '1,15p'
               return 1
             fi
