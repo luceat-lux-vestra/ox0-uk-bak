@@ -100,4 +100,13 @@ main = do
   marketDecimal <- F.marketplace (market "42.0") 10 time ("sample.tool",42)
   check "Marketplace rejects a decimal identity while preserving plain integers"
     (marketOK == Right (Nothing,Just 42) && isLeft marketDecimal)
+  shipped <- T.pack <$> readFile "../../config/curation.json"
+  let decodePortfolio content = case decodeWire (T.unpack content) of
+        J.Ok v -> F.decodeFeaturedPolicy v
+        J.Error msg -> Left (SourceFailure msg)
+      longDescription = T.replace "WYSIWYG Markdown editing for JetBrains IDEs." (T.replicate 241 "a") shipped
+      longName = T.replace "\"display_name\": \"MarkFlow\"" ("\"display_name\": \"" <> T.replicate 241 "a" <> "\"") shipped
+  check "the shipped Featured configuration passes the production decoder" (not (isLeft (decodePortfolio shipped)))
+  check "Featured description must respect the configured bound" (isLeft (decodePortfolio longDescription))
+  check "Featured name must respect the renderer and policy bound" (isLeft (decodePortfolio longName))
   putStrLn "PASS: GitHub public identity and release evidence checks"

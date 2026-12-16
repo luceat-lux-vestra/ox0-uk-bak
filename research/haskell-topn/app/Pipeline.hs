@@ -99,9 +99,13 @@ runCandidate root destination statePath = do
           Nothing -> Left "Blog catalogue deadline exceeded"
           Just p -> either (Left . show) Right p)
   latest <- Publication.collectAuthority blogCheck
-  finalEligibility <- bounded "Final project visibility" (recheckProjects source owner
-    (either (const Nothing) Just focusResult) (either (const S.empty) id focused)
-    (either (const []) id featuredResult))
+  finalEligibility <- bounded "Final project visibility" $ do
+    known <- recheckProjects source owner
+      (either (const Nothing) Just focusResult) (either (const S.empty) id focused)
+      (either (const []) id featuredResult)
+    case known of
+      Left why -> pure (Left why)
+      Right () -> recheckImpactRepositories source (either (const []) id contributionsResult)
   let failList = [("FOCUS", either Just (const Nothing) focusRanked),
                   ("FEATURED",either Just (const Nothing) featuredResult),("NOTABLE",either Just (const Nothing) contributionsResult)]
       fatal = either (const True) (const False) finalEligibility || or [isVisibility e | (_,Just e)<-failList]
@@ -132,16 +136,23 @@ runCandidate root destination statePath = do
         (revalidateRetained source owner policy (selection previous) sections partial) previous
       pure (result == Just True)
     _ -> pure False
-  files <- case (retained,old) of
-    (True,Just previous) -> pure (managedFiles previous)
+  (publishedSections,files) <- case (retained,old) of
+    (True,Just previous) -> do
+      snapshot <- maybe (die "retained public snapshot missing") pure (previousCards previous)
+      html <- either die pure (render template snapshot)
+      rebuilt <- renderedManifest root html
+      unless (rebuilt == managedFiles previous) (die "retained public snapshot changed")
+      finished <- stageRendered root destination html
+      unless (finished == rebuilt) (die "retained public artifact changed")
+      pure (snapshot,finished)
     _ -> do
       html <- either die pure (render template sections)
       finished <- stageRendered root destination html
       case (mode,pinned,focusRanked) of
         (Fresh,Just p,Right (picked,_)) -> writeObservation p (Observation bound now picked finished (Just sections))
         _ -> pure ()
-      pure finished
-  pure (Receipt (if retained then Retained else mode) partial sections files)
+      pure (sections,finished)
+  pure (Receipt (if retained then Retained else mode) partial publishedSections files)
   where
     isVisibility (Git.VisibilityFailure _) = True
     isVisibility _ = False

@@ -10,16 +10,15 @@ for control in length membership production-length; do
   mkdir -p "$work"
   source=TopN.hs
   if [[ "$control" == production-length ]]; then source=BoundedSelection.hs; fi
-  cp "$project/src/$source" "$work/$source"
   case "$control" in
     length)
-      sed -i 's/topN n xs = select n/topN n xs = select (n + 1)/' "$work/TopN.hs"
+      sed 's/topN n xs = select n/topN n xs = select (n + 1)/' "$project/src/$source" > "$work/$source"
       ;;
     membership)
-      sed -i 's/^topN n xs = select n \[\] \[\] (rank xs)$/topN n xs = select n [] [] (rank (Candidate 999999 0 0 0 : xs))/' "$work/TopN.hs"
+      sed 's/^topN n xs = select n \[\] \[\] (rank xs)$/topN n xs = select n [] [] (rank (Candidate 999999 0 0 0 : xs))/' "$project/src/$source" > "$work/$source"
       ;;
     production-length)
-      sed -i 's/(n - 1) xs$/n xs/' "$work/$source"
+      sed 's/(n - 1) xs$/n xs/' "$project/src/$source" > "$work/$source"
       ;;
   esac
   if cmp -s "$project/src/$source" "$work/$source"; then

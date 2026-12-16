@@ -8,8 +8,9 @@ if grep -F 'diagnostics/' "$f"; then
   echo 'release workflow must not include diagnostic branch entrypoints' >&2
   exit 1
 fi
-if grep -E 'uses:[[:space:]]+[[:alnum:]_./-]+@[^[:space:]#]+' "$f" |
-  grep -Ev '@[0-9a-f]{40}([[:space:]]|$)'; then
+# Canonical unquoted spelling keeps action references visible to this check.
+if grep -E '^[[:space:]]*(-[[:space:]]+)?uses[[:space:]]*:' "$f" |
+  grep -Ev '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+[[:alnum:]_./-]+@[0-9a-f]{40}[[:space:]]*(#.*)?$'; then
   echo 'release actions must be pinned to full commit SHAs' >&2
   exit 1
 fi
