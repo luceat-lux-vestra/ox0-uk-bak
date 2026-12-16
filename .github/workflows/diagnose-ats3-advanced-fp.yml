@@ -19,7 +19,9 @@ jobs:
       - uses: actions/cache/restore@v6
         with:
           path: |
+            source/srcgen2/UTIL/xatsopt_tcheck00_ats2.js
             source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit00_ats2.js
             source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
           key: ats3-compiler-ubuntu2604-v2-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
           fail-on-cache-miss: true
