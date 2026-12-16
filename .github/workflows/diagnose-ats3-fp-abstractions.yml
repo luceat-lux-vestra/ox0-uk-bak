@@ -1,0 +1,108 @@
+name: ATS3 laziness, namespaces and higher-rank controls
+on:
+  push:
+    branches: [diagnostics/ats3-capability]
+    paths: [.github/workflows/diagnose-ats3-fp-abstractions.yml]
+permissions:
+  contents: read
+jobs:
+  fp-abstractions:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/ATS-Xanadu
+          ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          path: source
+          persist-credentials: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            source/srcgen2/UTIL/xatsopt_tcheck00_ats2.js
+            source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit00_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          key: ats3-compiler-ubuntu2604-v2-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
+          fail-on-cache-miss: true
+      - name: Exercise demand semantics and value-level abstraction
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          test "$(git -C "$XATSHOME" rev-parse HEAD)" = 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          compiler="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js"
+          checker="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck01_ats2.js"
+          runtime="$XATSHOME/srcgen2/xats2js/srcgenx/xshared/runtime"
+          sha256sum "$checker" "$compiler"
+          cd "$(mktemp -d)"
+          cat > lazy.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun make(n:sint):strm(sint) =
+            $lazy(let val () = printsln("FORCE=",n) in strmcon_cons(n,make(n+1)) end)
+          fun head(xs:strm(sint)):sint =
+            case+ $eval(xs) of | strmcon_nil() => ~1 | strmcon_cons(n,_) => n
+          val s = make(20)
+          val () = printsln("BEFORE_FORCE")
+          val a = head(s)
+          val b = head(s)
+          val+ strmcon_cons(_,tail) = $eval(s)
+          val c = head(tail)
+          val () = printsln("LAZY=",a,",",b,",",c)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > left.dats <<'ATS'
+          fun<a:t0> measure(x:a):sint = 11
+          ATS
+          cat > right.dats <<'ATS'
+          fun<a:t0> measure(x:a):sint = 31
+          ATS
+          cat > namespaces.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          #staload L = "./left.dats"
+          #staload R = "./right.dats"
+          val () = printsln("NAMESPACES=",$L.measure<sint>(1),",",$R.measure<strn>("ats"))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > rankn_ok.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          #typedef polyid = {a:t0}(a -> a)
+          fun apply_two(f:polyid): @(sint,strn) = @(f(42),f("ats"))
+          val identity: polyid = lam{a:t0}(x:a) => x
+          val+ @(n,s) = apply_two(identity)
+          val () = printsln("RANKN=",n,",",s)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          sed 's/val identity: polyid = lam{a:t0}(x:a) => x/val identity = lam(x:sint) => x/' rankn_ok.dats > rankn_bad.dats
+          pat='PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR'
+          for n in lazy namespaces rankn_ok rankn_bad; do
+            echo "=== FEATURE $n ==="
+            cr=0; er=0
+            timeout 60s node --stack-size=8801 "$checker" "$n.dats" > "$n.check.out" 2> "$n.check.err" || cr=$?
+            timeout 60s node --stack-size=8801 "$compiler" "$n.dats" > "$n.emit.js" 2> "$n.emit.err" || er=$?
+            check_n=$(grep -Ec "$pat" "$n.check.err" || true)
+            emit_n=$(grep -Ec "$pat" "$n.emit.err" || true)
+            echo "FRONTEND[$n] CHECK_EXIT=$cr CHECK_DIAG=$check_n EMIT_EXIT=$er EMIT_DIAG=$emit_n"
+            if [ "$cr" != 0 ] || [ "$er" != 0 ] || [ "$check_n" != 0 ] || [ "$emit_n" != 0 ] || [ ! -s "$n.emit.js" ]; then
+              grep -Ei "$pat|error:|exception" "$n.check.err" "$n.emit.err" | cut -c1-615 | sed -n '1,9p' || true
+              continue
+            fi
+            cat "$runtime/xats2js_js1emit.js" "$runtime/srcgen2_precats.js" \
+              "$runtime/srcgen2_prelude.js" "$n.emit.js" > "$n.js"
+            rr=0
+            output=$(node --check "$n.js" && timeout 15s node "$n.js" 2> "$n.run.err") || rr=$?
+            echo "RUNTIME[$n] EXIT=$rr"
+            printf '%s\n' "$output"
+            if [ "$rr" != 0 ]; then sed -n '1,12p' "$n.run.err" 2>/dev/null || true; continue; fi
+            case "$n" in
+              lazy) expected=$'BEFORE_FORCE\nFORCE=20\nFORCE=21\nLAZY=20,20,21' ;;
+              namespaces) expected='NAMESPACES=11,31' ;;
+              rankn_ok) expected='RANKN=42,ats' ;;
+              *) expected='INTENTIONALLY_INVALID_SHOULD_NOT_EXECUTE' ;;
+            esac
+            if [ "$expected" = "$output" ]; then echo "EXPECTED_OUTPUT[$n]=PASS"; fi
+          done
+          echo 'Diagnostic harness only. In particular, rank-n syntax failure is not a language-wide feature verdict.'
