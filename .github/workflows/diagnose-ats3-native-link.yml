@@ -1,0 +1,151 @@
+name: ATS3 official-header native link probe
+on:
+  push:
+    branches: [diagnostics/ats3-capability]
+    paths: [.github/workflows/diagnose-ats3-native-link.yml]
+permissions:
+  contents: read
+jobs:
+  native-emitter:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 38
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/ATS-Xanadu
+          ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          path: source
+          persist-credentials: false
+      - name: Restore exact source-built compilers
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            source/srcgen2/UTIL/xatsopt_tcheck00_ats2.js
+            source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit00_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          key: ats3-compiler-ubuntu2604-v2-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
+          fail-on-cache-miss: true
+      - name: Build the proven gen-0 XC path
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          cd "$XATSHOME"
+          test "$(git rev-parse HEAD)" = 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          checker="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck00_ats2.js"
+          emitter="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit00_ats2.js"
+          sha256sum "$checker" "$emitter"
+          node --check "$checker"
+          node --check "$emitter"
+          pattern='PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR'
+          build_stage() {
+            local log="$1"
+            shift
+            if ! "$@" > "$log" 2>&1; then tail -c 16000 "$log"; return 1; fi
+            if grep -Eq 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$log"; then
+              local first
+              first=$(grep -En 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$log" | head -1 | cut -d: -f1)
+              echo "--- context before first diagnostic (log line $first): make echoes identify the failing unit ---"
+              sed -n "$(( first > 16 ? first - 16 : 1 )),$(( first + 2 ))p" "$log" | cut -c1-400
+              grep -E 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR' "$log" | cut -c1-500 | sed -n '1,15p'
+              return 1
+            fi
+            echo "BUILD_STAGE[$(basename "$log")]=PASS"
+          }
+          # Sequential upstream build: generated symbol prefixes depend on make order.
+          mkdir -p srcgen2/BUILD/JS srcgen2/lib srcgen2/xats2xc/srcgen1/BUILD/JS srcgen2/xats2xc/srcgen1/lib
+          build_stage "$RUNNER_TEMP/xatsopt.log" make -j1 -C srcgen2 -f Makefile_xjsemit lib2xatsopt XATS2JS_JSEMIT00="$emitter" XATSOPT_TCHECK00="$checker"
+          build_stage "$RUNNER_TEMP/xats2xc.log" make -j1 -C srcgen2/xats2xc/srcgen1 -f Makefile lib2xats2xc XATS2JS_JSEMIT00="$emitter" XATSOPT_TCHECK00="$checker"
+          build_stage "$RUNNER_TEMP/xats2xc-util.log" make -j1 -C srcgen2/xats2xc/srcgen1/UTIL -f Makefile xats2xc_xcemit01 XATS2JS_JSEMIT00="$emitter" XATSOPT_TCHECK00="$checker"
+          tool=srcgen2/xats2xc/srcgen1/UTIL/xats2xc_xcemit01_ats3.js
+          test -s "$tool"
+          node --check "$tool"
+          sha256sum "$tool"
+      - name: Try the checked-in CC headers and a monomorphic external call
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          tool="$XATSHOME/srcgen2/xats2xc/srcgen1/UTIL/xats2xc_xcemit01_ats3.js"
+          cc="$XATSHOME/srcgen1/prelude/DATS/CATS/CC"
+          cd "$(mktemp -d)"
+          cat > scalar.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_XC_dats.hats"
+          val answer: sint = 42
+          ATS
+          cat > external.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_XC_dats.hats"
+          #extern
+          fun prove_native_receipt(n:sint): void = $extnam()
+          val () = prove_native_receipt(42)
+          ATS
+          cat > driver.c <<'C'
+          #include <stdio.h>
+          #ifdef __cplusplus
+          extern "C" {
+          #endif
+          void prove_native_receipt(int value) { printf("ATS3_NATIVE_RECEIPT=%d\n", value); }
+          #ifdef __cplusplus
+          }
+          #endif
+          void dynload(void);
+          int main(void) { dynload(); return 0; }
+          C
+          for f in runtime.cats basics0.cats prelude.cats runtime.cc basics0.cc prelude.cc; do
+            test -f "$cc/$f"
+            sha256sum "$cc/$f"
+          done
+          pat='PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR'
+          for name in scalar external official01; do
+            unit="$PWD/$name.dats"
+            if [ "$name" = official01 ]; then
+              unit="$XATSHOME/srcgen2/xats2xc/srcgen1/TEST/test01_xats2xc.dats"
+            fi
+            rc=0
+            timeout 90s node --stack-size=8801 "$tool" "$unit" > "$name.xc" 2> "$name.err" || rc=$?
+            echo "EMIT[$name]=$rc BYTES=$(wc -c < "$name.xc")"
+            if [ "$rc" != 0 ] || [ ! -s "$name.xc" ] || grep -Eq "$pat" "$name.err" "$name.xc"; then
+              cut -c1-650 "$name.err" | tail -n 12
+              continue
+            fi
+            for lang in c cxx; do
+              if [ "$lang" = c ]; then
+                toolcc=gcc
+                dialect=gnu11
+                fmt=c
+                ext=cats
+              else
+                toolcc=g++
+                dialect=gnu++17
+                fmt=c++
+                ext=cc
+              fi
+              gen_obj="$name.$lang.o"
+              rc=0
+              "$toolcc" -std="$dialect" -x "$fmt" \
+                -include "$cc/runtime.$ext" -include "$cc/basics0.$ext" -include "$cc/prelude.$ext" \
+                -c "$name.xc" -o "$gen_obj" > "$name.$lang.compile" 2>&1 || rc=$?
+              echo "OFFICIAL_HEADERS_COMPILE[$name/$lang]=$rc"
+              if [ "$rc" != 0 ]; then
+                cut -c1-550 "$name.$lang.compile" | sed -n '1,35p'
+                continue
+              fi
+              nm -u "$gen_obj" || true
+              if [ "$name" != external ]; then continue; fi
+              rc=0
+              "$toolcc" -std="$dialect" "$gen_obj" driver.c -o "probe.$lang" > "link.$lang" 2>&1 || rc=$?
+              echo "LINK_WITH_REAL_DRIVER[$lang]=$rc"
+              if [ "$rc" != 0 ]; then cut -c1-550 "link.$lang" | sed -n '1,30p'; continue; fi
+              if receipt=$(timeout 10s "./probe.$lang") && [ "$receipt" = ATS3_NATIVE_RECEIPT=42 ]; then
+                file "probe.$lang"
+                readelf -d "probe.$lang" | grep NEEDED || true
+                echo "NATIVE_EXECUTABLE_RECEIPT[$lang]=PASS"
+              else
+                echo "NATIVE_EXECUTABLE_RECEIPT[$lang]=FAIL"
+              fi
+            done
+          done
+          echo 'Do not infer pass from workflow conclusion. No compatibility definitions or rewritten generated source in this probe.'
