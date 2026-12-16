@@ -69,7 +69,7 @@ jobs:
             echo "NEGATIVE[$n] EXIT=$rc"
             sed -n '1,14p' "$n.err"
             case "$n" in
-              leak_*|linear_double) expected='linear dynamic variable|linear variable|linearity' ;;
+              leak_*|linear_double) expected='linear dynamic variable|linear variable|linearity|dynamic variable .* is retained .* but it should be consumed' ;;
               *) expected='unsolved constraint|type.*(mismatch|compatible|different)|mismatch of static terms' ;;
             esac
             if [ "$rc" -ne 0 ] && grep -Eqi "$expected" "$n.err" &&
