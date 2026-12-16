@@ -4,7 +4,7 @@ module CurationRank
   , Challenge(..), Selection(..), focusRank, focusSelect
   , FeaturedPolicy(..), Product(..), Featured(..), featuredRank
   , ContributionKind(..), Contribution(..), impactRank
-  , focusCardLimit, featuredCardLimit, notableCardLimit, captionLimit
+  , focusCardLimit, featuredCardLimit, notableCardLimit, captionLimit, confirmationDayLimit
   , Mode(..), PublicationDecision(..), publicationDecision
   ) where
 
@@ -24,6 +24,9 @@ focusCardLimit = 2
 featuredCardLimit = 4
 notableCardLimit = 4
 captionLimit = 240
+
+confirmationDayLimit :: Int
+confirmationDayLimit = 1000
 
 type Family = Integer
 
@@ -53,7 +56,8 @@ finite n = not (isNaN n || isInfinite n)
 validateFocus :: FocusPolicy -> Either String ()
 validateFocus f = do
   require (focusSlots f > 0 && lookbackDays f > 0 && recentDays f > 0 &&
-    completedMinimum f > 0 && openLimit f >= 0 && confirmationDays f > 0) "invalid focus limits"
+    completedMinimum f > 0 && openLimit f >= 0 && confirmationDays f > 0 &&
+    confirmationDays f <= confirmationDayLimit) "invalid focus limits"
   require (halfLifeDays f > 0 && dailyCap f > 0 && activeDayWeight f >= 0 && switchMargin f >= 0 &&
     all finite (halfLifeDays f:dailyCap f:activeDayWeight f:switchMargin f:M.elems (eventWeights f)) &&
     all (>= 0) (M.elems (eventWeights f)) && M.keysSet (eventWeights f) == S.fromList [Merged,Proof,Release,Open]) "invalid focus scoring policy"

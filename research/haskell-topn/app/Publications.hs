@@ -129,7 +129,8 @@ isEditorial value =
 
 metadataHead :: Text -> Either String ([(Text,Text)],[Tag Text],[Tag Text])
 metadataHead html = do
-  tags <- outsideTextOnly (parseTags html)
+  let rawTags = parseTags html
+  tags <- outsideTextOnly rawTags
   let (preamble,fromHead) = break (== TagOpen "head" []) tags
       (inside,endHead) = break (== TagClose "head") (drop 1 fromHead)
       -- Unlike TagSoup's flat tokens, HTML closes the head on a body element.
@@ -139,10 +140,12 @@ metadataHead html = do
       bad (TagClose name) = T.toCaseFold name `notElem` headElements
       bad (TagText v) = not (T.all htmlSpace v)
       bad _ = False
+      -- Check the unfiltered tokens: the metadata-only text filter does
+      -- not establish browser document-wide parsing context.
       refresh (TagOpen name attrs) = T.toCaseFold name == "meta" &&
         any (\(key,v) -> T.toCaseFold key == "http-equiv" && T.toCaseFold (T.strip v) == "refresh") attrs
       refresh _ = False
-  unless (not (null endHead) && not (any bad inside) && not (any refresh tags) && not ("<![" `T.isInfixOf` html) &&
+  unless (not (null endHead) && not (any bad inside) && not (any refresh rawTags) && not ("<![" `T.isInfixOf` html) &&
     all (\t -> case t of
       TagOpen n _ -> n=="html" || n=="!DOCTYPE" || n=="!doctype"
       TagText v -> T.all htmlSpace v

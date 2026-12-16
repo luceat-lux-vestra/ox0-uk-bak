@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
-module FocusCli (focusDiagnostic, featuredDiagnostic, readPolicy, focusObservation) where
+module FocusCli (focusDiagnostic, featuredDiagnostic, readPolicy, readBoundPolicy, focusObservation) where
 
 import Control.Monad.Trans.Except (ExceptT(..))
 import qualified Data.ByteString as B
@@ -18,14 +18,21 @@ import qualified GitHubEvidence as GitHub
 import PolicyRegex (withPattern)
 import qualified FeaturedSource as Featured
 import Publications (fetchMarketplace)
+import PublicArtifact (digestBytes)
+import SiteContract (regularPublicFile)
 
 readPolicy :: FilePath -> IO J.JSValue
-readPolicy path = do
+readPolicy path = snd <$> readBoundPolicy path
+
+readBoundPolicy :: FilePath -> IO (T.Text, J.JSValue)
+readBoundPolicy path = do
+  regular <- regularPublicFile path
+  if regular then pure () else die "policy must be a regular file"
   raw <- withBinaryFile path ReadMode (\h -> B.hGet h 262145)
   if B.length raw > 262144 then die "policy exceeds 256 KiB" else pure ()
   str <- either (const (die "policy not UTF-8")) (pure . T.unpack) (T.decodeUtf8' raw)
   case decodeWire str of
-    J.Ok x -> pure x
+    J.Ok x -> pure (digestBytes raw,x)
     J.Error _ -> die "invalid JSON policy"
 
 focusDiagnostic :: FilePath -> IO ()

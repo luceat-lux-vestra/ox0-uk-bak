@@ -178,13 +178,13 @@ notableLabelLimit = 39 + 1 + 100 + T.length "Verified upstream fix · "
 
 stageRendered :: FilePath -> FilePath -> Text -> IO (M.Map FilePath Text)
 stageRendered root destination html =
-  stageRenderedChecked root destination html Nothing (\_ install -> install (pure ()))
+  stageRenderedChecked root destination html Nothing (const (pure (pure (),pure ())))
 
 -- Check any required digest before publication, and prepare optional state
 -- while the destination is still absent. When committing both fails, move
 -- only the directory just installed back into our private scratch area.
 stageRenderedChecked :: FilePath -> FilePath -> Text -> Maybe (M.Map FilePath Text) ->
-  (M.Map FilePath Text -> (IO () -> IO ()) -> IO ()) -> IO (M.Map FilePath Text)
+  (M.Map FilePath Text -> IO (IO (), IO ())) -> IO (M.Map FilePath Text)
 stageRenderedChecked root destination html expected prepare = bracket createScratch cleanup $ \(_,scratch) -> do
   let stage = scratch </> "public"
   createDirectory stage
@@ -196,7 +196,7 @@ stageRenderedChecked root destination html expected prepare = bracket createScra
   either (ioError . userError) pure verdict
   manifest <- artifactManifest stage
   unless (maybe True (==manifest) expected) (ioError (userError "staged public artifact changed"))
-  prepare manifest $ \save -> mask_ $ do
+  bracket (prepare manifest) snd $ \(save,_) -> mask_ $ do
     commit stage destination
     save `onException` commit destination stage
   -- The staged bytes were hashed before the atomic no-replace rename.

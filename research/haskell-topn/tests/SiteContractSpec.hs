@@ -53,6 +53,9 @@ main = withSandbox $ \root -> do
   fixtures <- either die pure (traverse (fromJson . T.unpack) (T.lines raw))
   pairs <- mapM (\p -> do content <- B.readFile ("../.." </> p); pure (p, content)) publicFiles
   let base = M.fromList pairs
+  canonicalHtml <- readUtf8Template ("../.." </> "index.html")
+  unless (validateHtml (T.replace "</head>" "<base href='https://ox0.uk/'></head>" canonicalHtml) ==
+          Left "document base URL is unsupported") (die "document base tag passed public validation")
   forM_ fixtures $ \(Fixture scenario patches wanted) -> do
     forM_ pairs $ \(name, original) ->
       case lookup name patches of

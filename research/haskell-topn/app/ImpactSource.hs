@@ -12,7 +12,7 @@ import Data.Time (UTCTime, addUTCTime)
 import qualified Text.JSON as J
 import CurationRank
 import GitHubEvidence hiding (Release)
-import SiteContract (allowedDisplay)
+import SiteContract (allowedDisplay, allowedPublicDisplay)
 
 data ImpactPolicy = ImpactPolicy
   { reportSlots :: Int, outcomeSlots :: Int, recentFixDays :: Integer, minBodyChars :: Int
@@ -144,7 +144,7 @@ collectImpact client closure regex p owner now = runExceptT $ do
       rawUrl <- except (field item "repository_url")
       slug <- maybe (throwE (SourceFailure "invalid external source host")) pure (T.stripPrefix "https://api.github.com/repos/" rawUrl)
       except (required (validSlug slug) "invalid external repository")
-      if T.toCaseFold (T.takeWhile (/='/') slug) == T.toCaseFold owner then pure acc else do
+      if not (allowedPublicDisplay slug) || T.toCaseFold (T.takeWhile (/='/') slug) == T.toCaseFold owner then pure acc else do
         n <- except (integer item "number")
         let key = (T.toCaseFold slug,n)
         except (required (n > 0 && key `S.notMember` seen) "duplicate or invalid external thread")
