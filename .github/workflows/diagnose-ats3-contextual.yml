@@ -145,9 +145,39 @@ jobs:
           val () = printsln("HKT_BIND=",s,",",a,",",b)
           val () = console_log(the_print_store_flush((*void*)))
           ATS
+          cat > hkt_wrapped_list.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype maybe(a:t0) = Nothing of () | Just of a
+          datatype wrapped(a:t0) = Wrap of list(a)
+          fun<f:(t0)->t0><a:t0>
+          gpure(x:a, make:a->f(a)):f(a) = make(x)
+          fun<f:(t0)->t0><a:t0><b:t0>
+          gbind(xs:f(a), k:a->f(b), bindop:(f(a),a->f(b))->f(b)):f(b) = bindop(xs,k)
+          fun<a:t0><b:t0> maybe_bind(xs:maybe(a), k:a->maybe(b)):maybe(b) =
+            case+ xs of | Nothing() => Nothing() | Just(x) => k(x)
+          fun<a:t0><b:t0> list_bind(xs:list(a), k:a->list(b)):list(b) =
+            case+ xs of | list_nil() => list_nil_() | list_cons(x,rest) => list_append<b>(k(x),list_bind(rest,k))
+          fun<a:t0><b:t0> wrap_bind(xs:wrapped(a), k:a->wrapped(b)):wrapped(b) =
+            let val+ Wrap(items) = xs in
+              Wrap(list_bind<a><b>(items,lam(x:a) => let val+ Wrap(out) = k(x) in out end))
+            end
+          fun maybe_pure(x:sint):maybe(sint) = Just(x)
+          fun list_pure(x:strn):wrapped(strn) = Wrap(list_cons_(x,list_nil_()))
+          val m = gpure<maybe><sint>(42,maybe_pure)
+          val l = gpure<wrapped><strn>("ats",list_pure)
+          val+ Just(s) = gbind<maybe><sint><strn>(m,lam(x:sint) => if x = 42 then Just("ats") else Nothing(),lam(xs:maybe(sint),k:sint->maybe(strn)) => maybe_bind<sint><strn>(xs,k))
+          val+ Nothing() = gbind<maybe><sint><strn>(Nothing(),lam(x:sint) => Just("unexpected"),lam(xs:maybe(sint),k:sint->maybe(strn)) => maybe_bind<sint><strn>(xs,k))
+          val+ Wrap(result) = gbind<wrapped><strn><sint>(l,lam(x:strn) => Wrap(if x = "ats" then list_make_2val(21,42) else list_nil_()),lam(xs:wrapped(strn),k:strn->wrapped(sint)) => wrap_bind<strn><sint>(xs,k))
+          val+ list_cons(a,rest) = result
+          val+ list_cons(b,tail) = rest
+          val+ list_nil() = tail
+          val () = printsln("HKT_BIND=",s,",",a,",",b)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
           pattern='PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR'
           verdicts=0
-          for probe in specialize scoped missing hkt_bind hkt_prelude_direct hkt_prelude_alias; do
+          for probe in specialize scoped missing hkt_bind hkt_prelude_direct hkt_prelude_alias hkt_wrapped_list; do
             echo "=== PROBE $probe ==="
             check_exit=0
             emit_exit=0
@@ -176,7 +206,7 @@ jobs:
             case "$probe" in
               specialize) expected='SPECIALIZE=10,40' ;;
               scoped) expected='SCOPED=3,102,3' ;;
-              hkt_bind|hkt_prelude_*) expected='HKT_BIND=ats,21,42' ;;
+              hkt_bind|hkt_prelude_*|hkt_wrapped_list) expected='HKT_BIND=ats,21,42' ;;
             esac
             if node --check "$probe.js" && timeout 15s node "$probe.js" > "$probe.output" &&
                [ "$(cat "$probe.output")" = "$expected" ]; then
