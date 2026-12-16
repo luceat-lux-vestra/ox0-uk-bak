@@ -157,6 +157,8 @@ decodeFeaturedPolicy v = do
     <*> getN "stable_release" weights <*> getN "adoption" weights <*> bounded f "max_adoption_band"
     <*> nonnegativeList f "star_thresholds" <*> nonnegativeList market "download_thresholds"
   page <- bounded market "updates_page_size"
+  nameLimit <- textLimit f "max_name_chars" 240
+  descriptionLimit <- textLimit f "max_description_chars" 480
   projects <- case M.lookup "projects" o of
     Just (J.JSArray xs) | length xs <= 100 -> traverse asObject xs
     _ -> Left (SourceFailure "invalid project list")
@@ -167,6 +169,8 @@ decodeFeaturedPolicy v = do
       repo <- get "name" p
       name <- get "display_name" p
       about <- get "description" p
+      required (not (T.null name) && T.length name <= nameLimit && T.length about <= descriptionLimit)
+        "Featured text exceeds configured limits"
       maybeMarket <- case (M.lookup "marketplace_xml_id" p,M.lookup "marketplace_id" p) of
         (Nothing,Nothing) -> pure Nothing
         _ -> Just <$> ((,) <$> get "marketplace_xml_id" p <*> getN "marketplace_id" p)
@@ -178,6 +182,11 @@ decodeFeaturedPolicy v = do
     bounded o k = do
       n <- getN k o
       required (n >= 1 && n <= 100) "invalid configuration limit"
+      pure (fromInteger n)
+    textLimit :: Object -> String -> Int -> Either Failure Int
+    textLimit o k maximumLength = do
+      n <- getN k o
+      required (n >= 1 && n <= fromIntegral maximumLength) "invalid Featured text limit"
       pure (fromInteger n)
     nonnegativeList o k = do
       xs <- case M.lookup k o of

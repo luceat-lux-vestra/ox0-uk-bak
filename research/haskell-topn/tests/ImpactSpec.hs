@@ -7,6 +7,7 @@ import qualified Data.Map.Strict as M
 import Data.Time (UTCTime)
 import GitHubEvidence
 import ImpactSource
+import CurationRank (Contribution(..), ContributionKind(..))
 import qualified Text.JSON as J
 import System.Exit (die)
 
@@ -41,4 +42,15 @@ main = do
   unrelated <- verifiedFix (\_ _ -> die "reopened issue should not request a closer") p whenNow "sample/upstream"
     (M.insert "state" (J.showJSON ("open"::String)) issue)
   verify "open issue acquired a verified fix" (unrelated == Right Nothing)
+  let slug = "sample/upstream"
+      row = ImpactCard (Contribution Report slug "https://github.com/sample/upstream/issues/78"
+              2 whenNow Nothing) 78 "Example report" [] Nothing 22
+      available _ _ = pure (Right (HttpReply 200
+        "{\"id\":22,\"full_name\":\"sample/upstream\",\"private\":false,\"visibility\":\"public\",\"fork\":false,\"archived\":false,\"default_branch\":\"main\"}"))
+      withdrawn _ _ = pure (Right (HttpReply 404 ""))
+  eligible <- recheckImpactRepositories available [row]
+  declined <- recheckImpactRepositories withdrawn [row]
+  verify "unchanged public repository passes final Notable eligibility" (eligible == Right ())
+  verify "unavailable repository cannot pass final Notable eligibility"
+    (case declined of Left (VisibilityFailure _) -> True; _ -> False)
   putStrLn "PASS: provider-confirmed upstream fix, state change and visibility checks"

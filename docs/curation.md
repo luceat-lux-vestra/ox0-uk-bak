@@ -22,7 +22,9 @@ template. No client-side runtime or network dependency is added.
 
 [`research/haskell-topn`](../research/haskell-topn) contains the Haskell
 program, fixtures and regression suites. HTTP is delegated to curl with
-bounded HTTPS reads; strict XML, PCRE2, SHA-256 and HTML parsing dependencies
+bounded HTTPS reads. GitHub request, pagination, and retry caps are enforced
+by the client, not mutable policy fields. Strict XML, PCRE2, SHA-256 and HTML
+parsing dependencies
 are used for the corresponding low-level contracts. Undated Knowledge and Research items retain their order within each feed;
 when neither origin has a verified date, their cross-origin order is a
 stable source-name tie-break, not a claim of cross-feed freshness.

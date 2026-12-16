@@ -136,6 +136,7 @@ metadataHead html = do
       headElements = ["base","link","meta","title","style","script"]
       bad (TagOpen name attrs) = name `notElem` headElements || Set.size (Set.fromList (map fst attrs)) /= length attrs ||
         (name=="meta" && maybe False (`notElem` ["utf-8","utf8"]) (fmap T.toLower (lookup "charset" attrs)))
+      bad (TagClose name) = T.toCaseFold name `notElem` headElements
       bad (TagText v) = not (T.all htmlSpace v)
       bad _ = False
       refresh (TagOpen name attrs) = T.toCaseFold name == "meta" &&
@@ -156,15 +157,18 @@ htmlSpace c = c `elem` (" \t\r\n\f" :: String)
 -- TagSoup has flat tokens, not browser parsing contexts. Do not use tags
 -- found inside elements where their contents are treated as literal text.
 outsideTextOnly :: [Tag Text] -> Either String [Tag Text]
-outsideTextOnly = walk []
+outsideTextOnly = walk [] []
   where
-    walk seen [] = Right (reverse seen)
-    walk seen (t@(TagOpen raw _):rest)
-      | let name = T.toCaseFold raw, name `elem` ["title","style","script","textarea","xmp","noembed","noframes","iframe"] =
-        case dropWhile (not . closing (T.toCaseFold raw)) rest of
-          end:more -> walk (end:t:seen) more
+    walk seen _ [] = Right (reverse seen)
+    walk seen foreignContexts (t@(TagOpen raw _):rest)
+      | name `elem` ["svg","math"] = walk (t:seen) (name:foreignContexts) rest
+      | null foreignContexts && name `elem` ["title","style","script","textarea","xmp","noembed","noframes","iframe"] =
+        case dropWhile (not . closing name) rest of
+          end:more -> walk (end:t:seen) foreignContexts more
           [] -> Left "unclosed article text context"
-    walk seen (t:rest) = walk (t:seen) rest
+      where name = T.toCaseFold raw
+    walk seen (current:outer) (t:rest) | closing current t = walk (t:seen) outer rest
+    walk seen foreignContexts (t:rest) = walk (t:seen) foreignContexts rest
     closing name (TagClose v) = T.toCaseFold v == name
     closing _ _ = False
 

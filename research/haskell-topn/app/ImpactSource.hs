@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
-module ImpactSource (ImpactCard(..), ImpactPolicy(..), VerifiedFix(..), collectImpact, verifiedFix, decodeImpactPolicy) where
+module ImpactSource (ImpactCard(..), ImpactPolicy(..), VerifiedFix(..), collectImpact, recheckImpactRepositories, verifiedFix, decodeImpactPolicy) where
 
-import Control.Monad (foldM, unless, when)
+import Control.Monad (foldM, forM_, unless, when)
 import Control.Monad.Trans.Except (ExceptT(..), except, runExceptT, throwE)
 import Data.Char (GeneralCategory(Format),generalCategory,isAlpha,isControl)
 import qualified Data.Map.Strict as M
@@ -20,7 +20,7 @@ data ImpactPolicy = ImpactPolicy
 data VerifiedFix = VerifiedFix { fixUrl :: Text, fixAt :: UTCTime } deriving (Eq,Show)
 data ImpactCard = ImpactCard
   { contribution :: Contribution, issueNumber :: Integer, contributionTitle :: Text
-  , evidence :: [Text], fix :: Maybe VerifiedFix } deriving (Eq,Show)
+  , evidence :: [Text], fix :: Maybe VerifiedFix, impactRepositoryId :: Integer } deriving (Eq,Show)
 
 field :: Object -> String -> Either Failure Text
 field o k = maybe (Left (SourceFailure ("missing or invalid " <> k))) pure (value (M.lookup k o))
@@ -161,9 +161,9 @@ collectImpact client closure regex p owner now = runExceptT $ do
           repo <- maybe (ExceptT (repository client slug Nothing)) pure (M.lookup (T.toCaseFold slug) repos)
           let cache = M.insert (T.toCaseFold slug) repo repos
           if forked repo || archived repo then pure (found,cache,cards) else do
-            card <- loadCard slug n isPr
+            card <- loadCard (repositoryId repo) slug n isPr
             pure (found,cache,maybe cards (:cards) card)
-    loadCard slug n isPr = do
+    loadCard repoId slug n isPr = do
       let path = "/repos/" <> slug <> (if isPr then "/pulls/" else "/issues/") <> T.pack (show n)
           suffix = (if isPr then "/pull/" else "/issues/") <> T.pack (show n)
           url = "https://github.com/" <> slug <> suffix
@@ -180,7 +180,7 @@ collectImpact client closure regex p owner now = runExceptT $ do
         Nothing -> pure Nothing
         Just validTitle -> do
           (score,why) <- metric row
-          let card kind outcome evidenceFix = ImpactCard (Contribution kind slug url score stamp outcome) n validTitle why evidenceFix
+          let card kind outcome evidenceFix = ImpactCard (Contribution kind slug url score stamp outcome) n validTitle why evidenceFix repoId
           if isPr then do
             accepted <- except (flag "merged" row)
             if not accepted
@@ -195,6 +195,13 @@ collectImpact client closure regex p owner now = runExceptT $ do
               Just r -> Just (card UpstreamFix (Just (fixAt r)) (Just r))
               Nothing | score >= minEvidence p -> Just (card Report Nothing Nothing)
               _ -> Nothing
+
+recheckImpactRepositories :: Client -> [ImpactCard] -> IO (Either Failure ())
+recheckImpactRepositories client cards = runExceptT $ forM_ identities $ \(slug,ident) -> do
+  repo <- ExceptT (repository client slug (Just ident))
+  when (forked repo || archived repo) (throwE (VisibilityFailure "selected Notable repository no longer eligible"))
+  where
+    identities = S.toList (S.fromList [(contributionRepo (contribution card),impactRepositoryId card) | card <- cards])
 
 decodeImpactPolicy :: J.JSValue -> Either Failure (Text,ImpactPolicy)
 decodeImpactPolicy v = do
