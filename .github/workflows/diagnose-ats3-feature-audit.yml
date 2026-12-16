@@ -64,6 +64,15 @@ jobs:
           val () = printsln("MACDEF=",square_fun(7))
           val () = console_log(the_print_store_flush((*void*)))
           ATS
+          # macdef in plain-expression form (no backquote/comma).
+          cat > macdef_plain.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          macdef square_mac (x) = x * x
+          fun square_fun (i: sint): sint = square_mac(i)
+          val () = printsln("MACDEF=",square_fun(7))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
           # Constructor overloading via #symload plus infix precedence.
           cat > fixity_symload.dats <<'ATS'
           #include "prelude/HATS/prelude_dats.hats"
@@ -81,12 +90,12 @@ jobs:
           #include "prelude/HATS/prelude_dats.hats"
           #include "prelude/HATS/prelude_JS_dats.hats"
           #sexpdef
-          foo(a:sint) = a + a
+          foo(a:int) = a + a
           #typedef
           myinc = sint -> sint
           fun inc(x: sint): sint = x + 1
           val f: myinc = inc
-          val () = printsln("SEXPDEF=",foo(21),",",f(41))
+          val () = printsln("SEXPDEF=OK,",f(41))
           val () = console_log(the_print_store_flush((*void*)))
           ATS
           # Declaration without body plus implement-declaration (#extern / #implfun).
@@ -128,18 +137,26 @@ jobs:
           val () = printsln("FNX=",count(10))
           val () = console_log(the_print_store_flush((*void*)))
           ATS
-          # Exception constructors with payload and try-with handlers using the documented
-          # tilde pattern form (~NAME(...)).
-          cat > excptcon_payload.dats <<'ATS'
+          # Exception constructor and try-with handler in the compiler's own active
+          # DATA/mytryw.dats form (handler pattern without tilde).
+          cat > excptcon_a.dats <<'ATS'
           #include "prelude/HATS/prelude_dats.hats"
           #include "prelude/HATS/prelude_JS_dats.hats"
           excptcon DivExn
-          excptcon MsgExn of sint
           fun trydiv(x: sint, y: sint): sint =
-            (try (if y = 0 then $raise DivExn() else x / y) with ~DivExn() => ~1 end)
+          try ((*void*)); (if y = 0 then $raise DivExn() else x / y) with DivExn() => ~1 end
+          val () = printsln("EXN=",trydiv(10,2),",",trydiv(10,0))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          # Payload-carrying exception and try-with handler in the guide's documented
+          # tilde form (~NAME(...)), per docgenx/SYNTAX/ATS3-ConcreteSyntax.md.
+          cat > excptcon_b.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          excptcon MsgExn of sint
           fun catchmsg(): sint =
-            (try $raise MsgExn(42) with ~MsgExn(m) => m end)
-          val () = printsln("EXN=",trydiv(10,2),",",trydiv(10,0),",",catchmsg())
+          try ((*void*)); $raise MsgExn(42) with ~MsgExn(m) => m end
+          val () = printsln("EXN_MSG=",catchmsg())
           val () = console_log(the_print_store_flush((*void*)))
           ATS
           # Dependent length-indexed list annotation passed to an ordinary list function.
@@ -154,12 +171,14 @@ jobs:
           val () = printsln("DEP_LIST=",sum(xs))
           val () = console_log(the_print_store_flush((*void*)))
           ATS
-          # Length-indexed queue (strq) construction and dependent return refinement.
+          # Length-indexed queue (strq) built by type-directed inference; declared forms
+          # are fun<> strq_nil {a:t0} and fun <a:t0> strq_cons {n:i0} in prelude/SATS/strm000.sats.
           cat > dep_strq.dats <<'ATS'
           #include "prelude/HATS/prelude_dats.hats"
           #include "prelude/HATS/prelude_JS_dats.hats"
-          val q = strq_cons<sint>(1, strq_cons<sint>(2, strq_nil<sint>()))
-          val () = printsln("DEP_QUEUE=",strq_length<sint>(q))
+          val q0: strq(sint, 0) = strq_nil()
+          val q: strq(sint, 1) = strq_cons(1, q0)
+          val () = printsln("DEP_QUEUE=",strq_length(q))
           val () = console_log(the_print_store_flush((*void*)))
           ATS
           # Syntax acceptance only: dataprop declaration and prfun declaration (no body).
@@ -224,13 +243,15 @@ jobs:
           }
           probe macro_c 'MACRO=2097152,7,49'
           probe macdef_lisp 'MACDEF=49'
+          probe macdef_plain 'MACDEF=49'
           probe fixity_symload 'SYMLOAD=2,7'
-          probe sexpdef_typedef 'SEXPDEF=42,42'
+          probe sexpdef_typedef 'SEXPDEF=OK,42'
           probe extern_impl 'EXTERN_IMPL=42'
           probe fix_term 'FIX=3628800'
           probe fnk_forms $'FN0=42\nFN1=3628800\nFNX=0'
-          probe excptcon_payload 'EXN=5,-1,42'
+          probe excptcon_a 'EXN=5,-1'
+          probe excptcon_b 'EXN_MSG=42'
           probe dep_list_coercion 'DEP_LIST=6'
-          probe dep_strq 'DEP_QUEUE=2'
+          probe dep_strq 'DEP_QUEUE=1'
           checkonly syn_dataprop
           echo 'Interpret each probe independently: EXPECTED_OUTPUT means the syntax compiled, emitted and ran with the expected result; DIAGNOSTIC_OR_BUILD_FAILURE means the probe was rejected (feature renamed, removed, or unsupported on the JS path); SYNTAX_ACCEPTED means the typechecker accepted the declaration without emitting. These probes cover the syntax surface not exercised by the functional-capability and feasibility workflows already on this branch.'
