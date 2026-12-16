@@ -32,6 +32,10 @@ main = do
   case decodeWire excessiveConfirmation of
     J.Ok v | Left _ <- decodeFocusPolicy v -> pure ()
     _ -> die "Focus policy accepted confirmation beyond the observation contract"
+  let zeroHalfLife = T.unpack (T.replace "\"half_life_days\": 10" "\"half_life_days\": 0" (T.pack policyBlob))
+  case decodeWire zeroHalfLife of
+    J.Ok v | Left _ <- decodeFocusPolicy v -> pure ()
+    _ -> die "invalid Focus configuration reached collection"
   let ownerName = "sample"
       slug = "sample/engine"
       path = "/repos/" <> slug

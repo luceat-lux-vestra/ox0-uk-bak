@@ -133,6 +133,9 @@ validateSlots template = do
         findText stack (_:rest) = findText stack rest
     audit stack seen h [] = if null stack then pure (seen,h) else Left "unbalanced template"
     audit stack seen h (TagOpen tag attrs:rest)
+      | tag == "style" = case break (== TagClose "style") rest of
+          (_, _ : more) -> audit stack seen h more
+          _ -> Left "unclosed stylesheet text"
       | tag `S.member` voids || "!" `T.isPrefixOf` tag = audit stack seen h rest
       | otherwise = do
           unless (length attrs == S.size (S.fromList (map fst attrs))) (Left "duplicate authored template attribute")

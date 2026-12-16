@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 module CurationRank
   ( Family, Kind(..), Channel(..), Event(..), FocusPolicy(..), FocusRow(..)
-  , Challenge(..), Selection(..), focusRank, focusSelect
+  , Challenge(..), Selection(..), focusRank, focusSelect, validateFocus
   , FeaturedPolicy(..), Product(..), Featured(..), featuredRank
   , ContributionKind(..), Contribution(..), impactRank
   , focusCardLimit, featuredCardLimit, notableCardLimit, captionLimit, confirmationDayLimit

@@ -230,12 +230,14 @@ fetch kind budget url = do
         reason (NotArticle msg) = msg
 
 fetchEvidence :: String -> Double -> Text -> IO (Either EvidenceFailure Text)
-fetchEvidence kind deadline url = do
+fetchEvidence = fetchEvidenceBounded 4194304
+
+fetchEvidenceBounded :: Int -> String -> Double -> Text -> IO (Either EvidenceFailure Text)
+fetchEvidenceBounded maxBytes kind deadline url = do
   tmp <- getTemporaryDirectory
   outcome <- try $ bracket (temporary tmp "ox0-web") removeFile $ \path ->
     bracket (temporary tmp "ox0-web-headers") removeFile $ \headers -> do
-      let maxBytes = if kind == "json" then 1048576 else 4194304
-          media = case kind of "rss" -> Feed; "json" -> Json; _ -> Article
+      let media = case kind of "rss" -> Feed; "json" -> Json; _ -> Article
           accept = case media of Feed -> "application/rss+xml, application/xml"; Json -> "application/json"; _ -> "text/html"
           args = ["-q","--silent","--show-error","--globoff","--proto","=https",
                   "--max-time",show deadline,"--max-filesize",show maxBytes,
@@ -260,13 +262,16 @@ fetchEvidence kind deadline url = do
       hClose h
       pure p
 
-fetchMarketplace :: Text -> IO (Either String Text)
-fetchMarketplace path
-  | "/api/plugins/" `T.isPrefixOf` path &&
+fetchMarketplace :: Int -> Text -> IO (Either String Text)
+fetchMarketplace maxBytes path
+  | maxBytes >= 1 && maxBytes <= 1048576 && "/api/plugins/" `T.isPrefixOf` path &&
     T.all (\c -> isAsciiLower c || isAsciiUpper c || c >= '0' && c <= '9' || c `elem` ("/_.-?=&"::String)) path &&
     not (".." `T.isInfixOf` path || "//" `T.isInfixOf` path) =
-      fetch "json" 15 ("https://plugins.jetbrains.com" <> path)
-  | otherwise = pure (Left "unsupported Marketplace path")
+      either (Left . displayFailure) Right <$> fetchEvidenceBounded maxBytes "json" 15 ("https://plugins.jetbrains.com" <> path)
+  | otherwise = pure (Left "unsupported Marketplace policy or path")
+  where
+    displayFailure (Transport msg) = msg
+    displayFailure (NotArticle msg) = msg
 
 data PublicationResult = PublicationResult
   { accepted :: [Update], unavailableOrigins :: [Text] } deriving (Eq,Show)

@@ -96,7 +96,7 @@ main = do
                   pure (Right (HttpReply 200 "{\"size\":1}"))
               | otherwise = normal route args
         F.collectFeatured api (\_ -> pure (Left "unexpected Marketplace call"))
-          (FeaturedPolicy 2 1 1 1 0 0 [] []) 10 "sample"
+          (FeaturedPolicy 2 1 1 1 0 0 [] []) 10 1048576 "sample"
           [F.FeaturedProject 13 "other" "Other" "" Nothing,F.FeaturedProject 12 "tool" "Tool" "" Nothing]
           S.empty time
   good <- verifyFeatured 404 False
@@ -109,8 +109,10 @@ main = do
   let metadataText idWire = "{\"id\":" <> idWire <>
         ",\"xmlId\":\"sample.tool\",\"isHidden\":false,\"isBlocked\":false,\"downloads\":42}"
       market idWire url = pure (Right (if "/updates?" `T.isInfixOf` url then "[]" else metadataText idWire))
-  marketOK <- F.marketplace (market "42") 10 time ("sample.tool",42)
-  marketDecimal <- F.marketplace (market "42.0") 10 time ("sample.tool",42)
+  marketOK <- F.marketplace (market "42") 10 1048576 time ("sample.tool",42)
+  marketDecimal <- F.marketplace (market "42.0") 10 1048576 time ("sample.tool",42)
+  marketTooLarge <- F.marketplace (market "42") 10 32 time ("sample.tool",42)
+  check "Marketplace uses the configured byte limit" (isLeft marketTooLarge)
   check "Marketplace rejects a decimal identity while preserving plain integers"
     (marketOK == Right (Nothing,Just 42) && isLeft marketDecimal)
   shipped <- T.pack <$> readFile "../../config/curation.json"

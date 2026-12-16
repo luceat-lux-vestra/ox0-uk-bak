@@ -157,7 +157,7 @@ collectImpact client closure regex p owner now = runExceptT $ do
           "open" -> pure False
           "closed" -> recent p now <$> except (field item "closed_at" >>= utc)
           _ -> throwE (SourceFailure "invalid external search state")
-        if score < minEvidence p && not closureRecent then pure (found,repos,cards) else do
+        if score < minEvidence p && not closureRecent && not (isPr && status == "open") then pure (found,repos,cards) else do
           repo <- maybe (ExceptT (repository client slug Nothing)) pure (M.lookup (T.toCaseFold slug) repos)
           let cache = M.insert (T.toCaseFold slug) repo repos
           if forked repo || archived repo then pure (found,cache,cards) else do

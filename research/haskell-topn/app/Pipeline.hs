@@ -79,16 +79,17 @@ runCandidate root destination statePath = do
   (bound,policy) <- readBoundPolicy policyPath
   pinned <- traverse (distinctState root destination) statePath
   old <- maybe (pure Nothing) (\p -> readObservation p bound now) pinned
-  (owner,portfolio,page,projects) <- either (die . show) pure (Feature.decodeFeaturedPolicy policy)
+  (owner,portfolio,page,marketBytes,projects) <- either (die . show) pure (Feature.decodeFeaturedPolicy policy)
+  (focusOwner,_,_,_) <- either (die . show) pure (decodeFocusPolicy policy)
   (impactOwner,impact) <- either (die . show) pure (decodeImpactPolicy policy)
-  unless (owner == impactOwner) (die "policy owner mismatch")
+  unless (owner == impactOwner && owner == focusOwner) (die "policy owner mismatch")
   source <- Git.publicClient
   closure <- Git.publicClosureClient
   focusResult <- bounded "Focus" (focusObservation source policy now)
   let catalogued = catalogue <$> focusResult
       focusRanked = focusResult >>= rankFocus now (selection <$> old)
       focused = S.fromList . selected . fst <$> focusRanked
-  featuredResult <- bounded "Featured" (Feature.collectFeatured source Publication.fetchMarketplace portfolio page
+  featuredResult <- bounded "Featured" (Feature.collectFeatured source (Publication.fetchMarketplace marketBytes) portfolio page marketBytes
                       owner projects (either (const S.empty) id focused) now)
   contributionsResult <- bounded "Notable" (withMatchers (signals impact) M.empty (\regex ->
                            collectImpact source closure regex impact owner now))

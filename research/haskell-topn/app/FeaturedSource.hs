@@ -6,6 +6,8 @@ module FeaturedSource
 import Control.Monad (forM, unless, when)
 import Control.Monad.Trans.Except (ExceptT(..), except, runExceptT, throwE)
 import qualified Data.Map.Strict as M
+import qualified Data.ByteString as B
+import qualified Data.Text.Encoding as TE
 import Data.List (sortOn)
 import qualified Data.Set as S
 import Data.Ord (Down(..))
@@ -41,16 +43,16 @@ validPart :: Text -> Bool
 validPart text = not (T.null text) && text `notElem` [".",".."] && T.all (\c ->
   isAsciiLower c || isAsciiUpper c || c >= '0' && c <= '9' || c `elem` ("._-"::String)) text
 
-marketplace :: Marketplace -> Int -> UTCTime -> (Text,Integer) -> IO (Either Failure (Maybe Market,Maybe Integer))
-marketplace client cap now (xmlId,marketId) = runExceptT $ do
-  except (required (validPart xmlId && marketId > 0 && cap >= 1 && cap <= 100) "invalid Marketplace policy")
+marketplace :: Marketplace -> Int -> Int -> UTCTime -> (Text,Integer) -> IO (Either Failure (Maybe Market,Maybe Integer))
+marketplace client cap maxBytes now (xmlId,marketId) = runExceptT $ do
+  except (required (validPart xmlId && marketId > 0 && cap >= 1 && cap <= 100 && maxBytes >= 1 && maxBytes <= 1048576) "invalid Marketplace policy")
   let metadataPath = "/api/plugins/intellij/" <> xmlId
       updatesPath = "/api/plugins/" <> T.pack (show marketId) <> "/updates?channel=&size=" <> T.pack (show cap)
       readJson path = ExceptT $ do
         r <- client path
         pure $ do
           txt <- either (Left . SourceFailure) Right r
-          required (T.length txt <= 1048576) "Marketplace response too large"
+          required (B.length (TE.encodeUtf8 txt) <= maxBytes) "Marketplace response too large"
           case decodeWire (T.unpack txt) of
             J.Ok v -> pure v
             J.Error _ -> Left (SourceFailure "invalid Marketplace JSON")
@@ -100,9 +102,9 @@ classifyUpdate now row = do
         date = posixSecondsToUTCTime (fromIntegral millis / 1000)
     pure (ident,if date <= now then Just (date,ident,v) else Nothing)
 
-collectFeatured :: Client -> Marketplace -> FeaturedPolicy -> Int -> Text -> [FeaturedProject]
+collectFeatured :: Client -> Marketplace -> FeaturedPolicy -> Int -> Int -> Text -> [FeaturedProject]
                -> S.Set Family -> UTCTime -> IO (Either Failure [FeaturedRow])
-collectFeatured client market cfg marketPage owner entries focus now = runExceptT $ do
+collectFeatured client market cfg marketPage maxBytes owner entries focus now = runExceptT $ do
   let identities = map featuredId entries
   except (required (all (>0) identities && S.size (S.fromList identities) == length entries) "invalid featured catalogue")
   candidates <- fmap concat $ forM entries $ \p -> do
@@ -142,10 +144,10 @@ collectFeatured client market cfg marketPage owner entries focus now = runExcept
       except (required (bytes >= 0) "invalid README evidence")
       if bytes == 0 then pure (bytes,[],Nothing,Nothing) else do
         stable <- ExceptT (stableReleases client repo)
-        (marketData,count) <- maybe (pure (Nothing,Nothing)) (ExceptT . marketplace market marketPage now) (plugin p)
+        (marketData,count) <- maybe (pure (Nothing,Nothing)) (ExceptT . marketplace market marketPage maxBytes now) (plugin p)
         pure (bytes,[releaseAt r|r<-stable,releaseAt r <= now],marketData,count)
 
-decodeFeaturedPolicy :: J.JSValue -> Either Failure (Text,FeaturedPolicy,Int,[FeaturedProject])
+decodeFeaturedPolicy :: J.JSValue -> Either Failure (Text,FeaturedPolicy,Int,Int,[FeaturedProject])
 decodeFeaturedPolicy v = do
   o <- asObject v
   owner <- get "owner" o
@@ -159,6 +161,7 @@ decodeFeaturedPolicy v = do
     <*> nonnegativeList f "star_thresholds" <*> nonnegativeList market "download_thresholds"
   required (featuredSlots settings > 0 && featuredSlots settings <= featuredCardLimit) "invalid Featured card slots"
   page <- bounded market "updates_page_size"
+  maxBytes <- textLimit market "max_bytes" 1048576
   nameLimit <- textLimit f "max_name_chars" captionLimit
   descriptionLimit <- textLimit f "max_description_chars" 480
   projects <- case M.lookup "projects" o of
@@ -178,7 +181,7 @@ decodeFeaturedPolicy v = do
         _ -> Just <$> ((,) <$> get "marketplace_xml_id" p <*> getN "marketplace_id" p)
       required (identifier > 0 && validPart repo) "invalid project identity"
       pure [FeaturedProject identifier repo name about maybeMarket]
-  pure (owner,settings,page,found)
+  pure (owner,settings,page,maxBytes,found)
   where
     nested o k = maybe (Left (SourceFailure "missing configuration object")) asObject (M.lookup k o)
     bounded o k = do
