@@ -15,13 +15,13 @@ It does not duplicate those systems and must not expose operations/admin surface
 
 ## Implementation
 
-v1 is intentionally plain static HTML/CSS:
+The public surface remains plain static HTML/CSS:
 
 - no application framework;
 - no runtime JavaScript;
 - no CMS;
-- no API dependency;
-- no build step;
+- no client-side API dependency;
+- build-time Haskell public evidence collection and static rendering;
 - responsive layout;
 - GitHub Pages deployment via Actions.
 
@@ -31,31 +31,41 @@ Canonical URL: `https://ox0.uk/`.
 
 GitHub Pages supports apex custom domains. With an Actions publishing source, a repository `CNAME` file is not required. DNS mutation is deliberately outside this implementation candidate.
 
-## Local preview
+## Local preview and validation
+
+Use GHC 9.12.2, Cabal 3.14, curl 8.4+, and the PCRE2 and Expat development
+libraries. From the repository root:
 
 ```bash
-python3 -m http.server 8080
+root="$PWD"
+preview_root="$(mktemp -d)"
+cd research/haskell-topn
+cabal build exe:ox0-haskell-topn
+exe="$(cabal list-bin exe:ox0-haskell-topn)"
+"$exe" validate-site "$root" --stage "$preview_root/public"
 ```
 
-## Validation and publication
+Open the generated `public/index.html` in a browser. To collect a dynamic
+preview using authorized public-read GitHub access, run
+`"$exe" candidate "$root" "$preview_root/dynamic"`. Neither command publishes.
+Only serve an output directory, never the repository or cached state.
 
-Run `python3 -m unittest discover -s scripts -v` and `python3 scripts/validate_site.py` before review. To inspect the exact deployment artifact, run `python3 scripts/validate_site.py --stage /tmp/ox0-public` using a new directory.
-
-Only index.html, styles.css, robots.txt and sitemap.xml are published. Repository documentation, tests and workflow files are excluded by construction. PRs validate but never publish; deployment is restricted to main. The validator checks the static contract, not live external link availability or rendered layout. Before launch, verify navigation and browser rendering at narrow mobile, tablet and desktop widths, including 1180/1181 px.
+Use `cabal test all --test-show-details=direct` and
+`bash tests/render-contract.sh "$exe"` from the Haskell package before review.
+Only `index.html`, `styles.css`, `robots.txt`, and `sitemap.xml` are published.
+The validator checks structural safety and the static contract; it does not
+claim all live links or browser layouts were independently tested.
 
 ## Deployment boundary
 
-1. review this candidate on a feature branch;
-2. open and validate a PR;
-3. merge after exact-head review;
-4. enable GitHub Pages with the Actions publishing source;
-5. manually dispatch the `Pages` workflow on current `main` and require that run to succeed;
-6. verify the deployed candidate at the default Pages URL before configuring the custom domain (check response status, rendered content and stylesheet; record the deployment SHA);
-7. set the custom domain to `ox0.uk`;
-8. verify custom-domain readiness before changing DNS; do not treat a default-URL redirect to the existing apex as proof of candidate content;
-9. move apex DNS from the current target to GitHub Pages;
-10. verify HTTPS/canonical behavior;
-11. verify `npm.ox0.uk` remains independent.
+GitHub Pages and the custom domain are already configured. This change does
+not require DNS or Pages settings changes. The main-only workflow collects
+fresh evidence, restores optional selection state, generates the artifact,
+checks the current main revision before deployment, and verifies all four live
+files. A degraded refresh fails visibly even if retaining a verified last
+good page or publishing the safe shell succeeds. See [curation](docs/curation.md)
+for state, failure, recovery and verification contracts. Do not merge or deploy
+a diagnostic branch.
 
 ## Explicit exclusions
 
