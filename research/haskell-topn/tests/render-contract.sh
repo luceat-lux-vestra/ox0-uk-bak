@@ -11,7 +11,9 @@ without_updates() {
   awk -v start="$start" 'index($0,start) { skip=1 } !skip { print } skip && /<\/section>/ { skip=0 }' "$1"
 }
 "$exe" preview "$project/tests/feed.json" "$shell" > "$tmp/preview.html"
-cmp <(without_updates "$shell") <(without_updates "$tmp/preview.html")
+without_updates "$shell" > "$tmp/base-scope.html"
+without_updates "$tmp/preview.html" > "$tmp/preview-scope.html"
+cmp "$tmp/base-scope.html" "$tmp/preview-scope.html"
 test "$(grep -c 'class="update-item" href=' "$tmp/preview.html")" -eq 3
 cat > "$tmp/escape.json" <<'JSON'
 {"limit":1,"articles":[{"id":1,"published":"2026-12-14T01:00:00Z","source":"writing","url":"https://blog.ox0.uk/f?a=1&b=\"quoted\"","title":"<script>escaped</script>"}]}

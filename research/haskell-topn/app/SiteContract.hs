@@ -39,6 +39,7 @@ publicChars = not . T.any (containsRange [(0x1100,0x11ff),(0x302e,0x302f),(0x313
   (0x3200,0x321e),(0x3260,0x327f),(0xa960,0xa97f),(0xac00,0xd7a3),(0xd7b0,0xd7ff),
   (0xd800,0xdfff),(0xffa0,0xffdc)])
 
+-- The landing page is English/Latin-script; the linked article may be Korean.
 allowedDisplay :: Text -> Bool
 allowedDisplay x = publicChars x && T.all (\c -> generalCategory c /= Format &&
   (not (isAlpha c) || containsRange latinRanges c)) x
@@ -123,9 +124,9 @@ openTag s tag pairs = do
         ("template",xs) -> 0:xs
         ("datalist",n:xs) -> (n+1):xs
         (_,xs) -> xs
-      isActive = length scope == 1
+      isActive = case scope of [_] -> True; _ -> False
       activeHtml = isActive && not foreignNode
-      sharesIds = isActive || (tag == "template" && length scope == 2)
+      sharesIds = isActive || (tag == "template" && case scope of [_,_] -> True; _ -> False)
       rootId = get "id"
       display k = k `S.member` displayAttributes ||
         (k == "abbr" && tag == "th") ||

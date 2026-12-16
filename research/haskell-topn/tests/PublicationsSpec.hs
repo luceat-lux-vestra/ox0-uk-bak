@@ -47,6 +47,7 @@ main = do
         , ("double-encoded path", estimate k "https://ek.ox0.uk/x/%252e" valid (html "en" u ""))
         , ("canonical mismatch", estimate k u valid (html "ko" (u <> "changed") ""))
         , ("inert canonical", estimate k u valid (html "ko" u "<template><meta property='og:title' content='fake'></template>"))
+        , ("body element ends the metadata head", estimate k u valid (html "ko" u "<div>Article summary</div><meta property='og:title' content='After body'>"))
         , ("duplicate canonical", estimate k u valid (html "ko" u ("<link rel='canonical' href='" <> u <> "'>")))
         , ("duplicate language attributes", estimate k u valid (T.replace "lang='ko'" "lang='ko' lang='en'" (html "ko" u "")))
         , ("Korean editorial text", estimate k u valid (html "ko" u "<meta property='og:title' content='한국어와 Haskell'>"))
@@ -63,6 +64,11 @@ main = do
   let heads extra = "HTTP/2 200\r\n" <> extra <> "\r\n"
       checkHttp text result = check text result
   checkHttp "UTF-8 response with quoted parameter" (validateHeaders Article (heads "Content-Type: text/html; charset=\"utf-8\"; foo=\"a;b\"\r\n") == Right ())
+  checkHttp "HTTP trailers do not replace the response status"
+    (validateHeaders Article (heads "Content-Type: text/html\r\nTransfer-Encoding: chunked\r\n" <>
+      "X-Elapsed: 2\r\n\r\n") == Right ())
+  checkHttp "the final status, not an earlier 200, controls admission"
+    (isLeft (validateHeaders Article (heads "Content-Type: text/html\r\n" <> "HTTP/2 503\r\n\r\n")))
   checkHttp "charset ambiguity rejected" (isLeft (validateHeaders Article (heads "Content-Type: text/html; charset=utf-8; charset=utf-8\r\n")))
   checkHttp "partial response rejected even with empty content-range" (isLeft (validateHeaders Feed (heads "Content-Range:\r\n")))
   checkHttp "conflicting HTTP framing rejected" (isLeft (validateHeaders Feed (heads "Content-Length: 11\r\nTransfer-Encoding: chunked\r\n")))

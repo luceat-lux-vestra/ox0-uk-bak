@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 module FeaturedSource
-  ( FeaturedProject(..), FeaturedRow(..), Market(..), Marketplace, collectFeatured, decodeFeaturedPolicy
+  ( FeaturedProject(..), FeaturedRow(..), Market(..), Marketplace, collectFeatured, decodeFeaturedPolicy, marketplace
   ) where
 
 import Control.Monad (forM, unless, when)
@@ -17,6 +17,7 @@ import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import qualified Text.JSON as J
 import CurationRank hiding (marketplace)
 import GitHubEvidence hiding (Release)
+import WireJson (decodeWire)
 
 data FeaturedProject = FeaturedProject
   { featuredId :: Integer, repositorySlug :: Text, displayName :: Text, description :: Text
@@ -26,7 +27,7 @@ data Market = Market
   , evidenceUrl :: Text } deriving (Eq,Show)
 data FeaturedRow = FeaturedRow
   { project :: FeaturedProject, portfolioScore :: Integer, reasons :: [Text]
-  , latestRelease :: Maybe UTCTime, distribution :: Maybe Market } deriving (Eq,Show)
+  , latestRelease :: Maybe UTCTime, distribution :: Maybe Market, evidenceBranch :: Text } deriving (Eq,Show)
 type Marketplace = Text -> IO (Either String Text)
 
 get :: String -> Object -> Either Failure Text
@@ -49,7 +50,7 @@ marketplace client cap now (xmlId,marketId) = runExceptT $ do
         pure $ do
           txt <- either (Left . SourceFailure) Right r
           required (T.length txt <= 1048576) "Marketplace response too large"
-          case J.decodeStrict (T.unpack txt) of
+          case decodeWire (T.unpack txt) of
             J.Ok v -> pure v
             J.Error _ -> Left (SourceFailure "invalid Marketplace JSON")
       metadata v = do
@@ -121,16 +122,22 @@ collectFeatured client market cfg marketPage owner entries focus now = runExcept
       (M.lookup (productId (featuredProduct s)) details)
     current <- ExceptT (repository client (fullName r) (Just (repositoryId r)))
     ensure r current
-    pure (FeaturedRow p (featuredScore s) (featuredReasons s) stamp marketData)
+    pure (FeaturedRow p (featuredScore s) (featuredReasons s) stamp marketData (defaultBranch r))
   where
     liftRead r = ExceptT (Right <$> runExceptT r) >>= \v -> case v of
       Left e@(VisibilityFailure _) -> throwE e
       _ -> pure v
-    ensure old new = unless (forked old == forked new && archived old == archived new)
+    ensure old new = unless (forked old == forked new && archived old == archived new && defaultBranch old == defaultBranch new)
       (throwE (VisibilityFailure "featured repository eligibility changed"))
     collectRow repo p = do
-      raw <- ExceptT (objectGet client ("/repos/" <> fullName repo <> "/readme") [])
-      bytes <- except (getN "size" raw)
+      let path = "/repos/" <> fullName repo <> "/readme"
+          args = [("ref",T.unpack (defaultBranch repo))]
+      reply <- ExceptT (client path args)
+      -- Not found is absence only with the surrounding identity, visibility,
+      -- and default-branch recheck. Other statuses and malformed bodies fail.
+      bytes <- case reply of
+        HttpReply 404 _ -> pure 0
+        _ -> ExceptT (objectGet (\_ _ -> pure (Right reply)) path args) >>= except . getN "size"
       except (required (bytes >= 0) "invalid README evidence")
       if bytes == 0 then pure (bytes,[],Nothing,Nothing) else do
         stable <- ExceptT (stableReleases client repo)

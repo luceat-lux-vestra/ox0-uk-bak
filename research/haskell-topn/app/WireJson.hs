@@ -4,6 +4,7 @@
 module WireJson (decodeWire) where
 
 import Control.Monad (unless, when)
+import Data.Char (chr, ord)
 import qualified Data.Set as S
 import qualified Text.JSON as J
 import Text.ParserCombinators.ReadP
@@ -47,7 +48,7 @@ quoted :: ReadP String
 quoted = do
   (wire,_) <- gather (char '"' *> tokens <* char '"')
   case (J.decode wire :: J.Result J.JSValue) of
-    J.Ok (J.JSString v) -> pure (J.fromJSString v)
+    J.Ok (J.JSString v) -> maybe pfail pure (scalarValues (J.fromJSString v))
     _ -> pfail
   where
     tokens = do
@@ -59,6 +60,17 @@ quoted = do
           tokens
         ('"':_) -> pure ()
         _ -> pfail
+
+scalarValues :: String -> Maybe String
+scalarValues [] = Just []
+scalarValues (c:cs)
+  | n >= 0xd800 && n <= 0xdbff = case cs of
+      d:rest | let low = ord d, low >= 0xdc00 && low <= 0xdfff ->
+        (chr (0x10000 + (n-0xd800)*0x400 + low-0xdc00) :) <$> scalarValues rest
+      _ -> Nothing
+  | n >= 0xdc00 && n <= 0xdfff = Nothing
+  | otherwise = (c :) <$> scalarValues cs
+  where n = ord c
 
 numeral :: ReadP J.JSValue
 numeral = do

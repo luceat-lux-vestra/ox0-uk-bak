@@ -127,20 +127,27 @@ isEditorial value =
   all (\h -> not (h `T.isInfixOf` T.toCaseFold value)) ["npm.ox0.uk", "stats.ox0.uk", "syncthing.ox0.uk"] &&
   T.all (\c -> not (isControl c || generalCategory c == Format || c `elem` ("<>"::String))) value
 
+metadataHead :: Text -> Either String ([(Text,Text)],[Tag Text],[Tag Text])
+metadataHead html = do
+  let (preamble,fromHead) = break (== TagOpen "head" []) (parseTags html)
+      (inside,endHead) = break (== TagClose "head") (drop 1 fromHead)
+      -- Unlike TagSoup's flat tokens, HTML closes the head on a body element.
+      headElements = ["base","link","meta","title","style","script"]
+      bad (TagOpen name attrs) = name `notElem` headElements || Set.size (Set.fromList (map fst attrs)) /= length attrs ||
+        (name=="meta" && fmap T.toLower (lookup "http-equiv" attrs) == Just "refresh") ||
+        (name=="meta" && maybe False (`notElem` ["utf-8","utf8"]) (fmap T.toLower (lookup "charset" attrs)))
+      bad _ = False
+  unless (not (null endHead) && not (any bad inside) && not ("<![" `T.isInfixOf` html) &&
+    all (\t -> case t of TagOpen n _ -> n=="html" || n=="!DOCTYPE" || n=="!doctype"; _ -> True) preamble)
+      (Left "unsupported HTML metadata context")
+  attrs <- exactly "document root" [a|TagOpen "html" a<-preamble]
+  pure (attrs,inside,drop 1 endHead)
+
 documentMetadata :: Text -> Either String (Text, Text, Maybe Text)
 documentMetadata html = do
-  let tags = parseTags html
-      (preamble, fromHead) = break (== TagOpen "head" []) tags
-      (inside, endHead) = break (== TagClose "head") (drop 1 fromHead)
-      canonicals = [v | TagOpen "link" attrs <- inside, lookup "rel" attrs == Just "canonical", Just v <- [lookup "href" attrs]]
-      titles = [v | TagOpen "meta" attrs <- inside, lookup "property" attrs == Just "og:title", Just v <- [lookup "content" attrs]]
-      badTag (TagOpen name attrs) = name `elem` ["body", "head", "template", "noscript", "svg", "math", "plaintext", "xmp", "textarea", "iframe"] ||
-                                    Set.size (Set.fromList (map fst attrs)) /= length attrs
-      badTag _ = False
-  unless (not (null endHead) && not (any badTag inside) &&
-          all (\t -> case t of TagOpen n _ -> n == "html" || n == "!DOCTYPE"; _ -> True) preamble)
-    (Left "unsupported HTML metadata context")
-  attrs <- exactly "document root" [a | TagOpen "html" a <- preamble]
+  (attrs,inside,_) <- metadataHead html
+  let canonicals = [v | TagOpen "link" a <- inside, lookup "rel" a == Just "canonical", Just v <- [lookup "href" a]]
+      titles = [v | TagOpen "meta" a <- inside, lookup "property" a == Just "og:title", Just v <- [lookup "content" a]]
   lang <- exactly "root language" [T.toLower v | (k,v) <- attrs, k == "lang"]
   canonical <- exactly "canonical link" canonicals
   when (length titles > 1) (Left "ambiguous Open Graph title")
@@ -318,23 +325,12 @@ parseRssTime raw = case parseTimeM False defaultTimeLocale "%a, %d %b %Y %H:%M:%
 
 confirmedMetadata :: Origin -> Text -> Either String (Text,Maybe Text,Maybe Text,[UTCTime])
 confirmedMetadata source html = do
-  let tags = parseTags html
-      (preamble,fromHead) = break (== TagOpen "head" []) tags
-      (inside,endHead) = break (== TagClose "head") (drop 1 fromHead)
-      forbidden = ["body","head","template","noscript","svg","math","plaintext","xmp","textarea","iframe"]
-      bad (TagOpen name attrs) = name `elem` forbidden || Set.size (Set.fromList (map fst attrs)) /= length attrs ||
-        (name=="meta" && fmap T.toLower (lookup "http-equiv" attrs) == Just "refresh") ||
-        (name=="meta" && maybe False (`notElem` ["utf-8","utf8"]) (fmap T.toLower (lookup "charset" attrs)))
-      bad _ = False
-      fields name property content = [v|TagOpen tag a<-inside,tag==name,property a,Just v<-[lookup content a]]
+  (attrs,inside,body) <- metadataHead html
+  let fields name property content = [v|TagOpen tag a<-inside,tag==name,property a,Just v<-[lookup content a]]
       hrefs = fields "link" (\a -> lookup "rel" a == Just "canonical") "href"
       meta name = fields "meta" (\a -> lookup "property" a == Just name || lookup "name" a == Just name) "content"
-      visibleDate = [v | TagOpen "time" attrs <- drop 1 endHead, lookup "itemprop" attrs == Just "datePublished",
-        Just v <- [lookup "datetime" attrs]]
-  unless (not (null endHead) && not (any bad inside) && not ("<![" `T.isInfixOf` html) &&
-    all (\t -> case t of TagOpen n _ -> n=="html" || n=="!DOCTYPE" || n=="!doctype"; _ -> True) preamble)
-      (Left "unsupported HTML metadata context")
-  attrs <- exactly "document root" [a|TagOpen "html" a<-preamble]
+      visibleDate = [v | TagOpen "time" a <- body, lookup "itemprop" a == Just "datePublished",
+        Just v <- [lookup "datetime" a]]
   lang <- exactly "root language" [T.toLower v | (k,v)<-attrs,k=="lang"]
   unless (length hrefs <= 1 && length (meta "og:url") <= 1) (Left "ambiguous canonical metadata")
   -- Only head-owned publication metadata is accepted here. If another

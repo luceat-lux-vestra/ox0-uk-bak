@@ -198,8 +198,8 @@ recheckProjects client owner current active portfolio = runExceptT $ do
   forM_ portfolio $ \row -> do
     let p = Feature.project row
     latest <- check (owner <> "/" <> Feature.repositorySlug p) (Feature.featuredId p)
-    unless (not (Git.forked latest || Git.archived latest))
-      (throwE (Git.VisibilityFailure "selected Featured repository no longer eligible"))
+    unless (not (Git.forked latest || Git.archived latest) && Git.defaultBranch latest == Feature.evidenceBranch row)
+      (throwE (Git.VisibilityFailure "selected Featured repository no longer eligible or branch changed"))
   where
     check slug ident = ExceptT (Git.repository client slug (Just ident))
 

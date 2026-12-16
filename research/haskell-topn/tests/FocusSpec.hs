@@ -7,18 +7,20 @@ import qualified Data.ByteString as B
 import Data.IORef (newIORef, atomicModifyIORef')
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
+import qualified Data.Text as T
 import Data.Time (UTCTime)
 import GitHubEvidence hiding (Release)
 import FocusSource
 import CurationRank
 import PolicyRegex
 import qualified Text.JSON as J
+import WireJson (decodeWire)
 import System.Exit (die)
 
 main :: IO ()
 main = do
   policyBlob <- readFile "../../config/curation.json"
-  (owner,policy,_,patterns) <- case J.decodeStrict policyBlob of
+  (owner,policy,_,patterns) <- case decodeWire policyBlob of
     J.Ok dataValue -> either (die . show) pure (decodeFocusPolicy dataValue)
     J.Error e -> die e
   let ownerName = "sample"
@@ -36,6 +38,10 @@ main = do
         "\"},\"user\":{\"login\":\"sample\"},\"merged\":true,\"draft\":false,\"state\":\"closed\",\"created_at\":\"2026-12-14T00:00:00Z\",\"merged_at\":\"2026-12-15T00:00:00Z\",\"title\":\"fix: behavior\",\"changed_files\":1,\"updated_at\":\"" <> state <> "\"}"
       one = "{\"total_count\":1,\"incomplete_results\":false,\"items\":[{\"id\":101,\"number\":1,\"pull_request\":{},\"repository_url\":\"https://api.github.com/repos/sample/engine\"}]}"
       none = "{\"total_count\":0,\"incomplete_results\":false,\"items\":[]}"
+  check "Focus policy validation preserves integer wire syntax"
+    (case decodeWire (T.unpack (T.replace "slots\": 2" "slots\": 2.0" (T.pack policyBlob))) of
+      J.Ok altered -> case decodeFocusPolicy altered of Left _ -> True; Right _ -> False
+      _ -> False)
   check "policy owner not parsed" (owner == "luceat-lux-vestra")
   let with key action = f key >>= \pattern -> withPattern pattern action >>= either die pure
   with "noise_title" $ \noise -> with "proof_title" $ \proof -> with "proof_noise_title" $ \noiseProof ->
