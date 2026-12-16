@@ -106,6 +106,10 @@ main = do
         J.Error msg -> Left (SourceFailure msg)
       longDescription = T.replace "WYSIWYG Markdown editing for JetBrains IDEs." (T.replicate 241 "a") shipped
       longName = T.replace "\"display_name\": \"MarkFlow\"" ("\"display_name\": \"" <> T.replicate 241 "a" <> "\"") shipped
+  check "Featured project name must have visible text"
+    (isLeft (decodePortfolio (T.replace "\"display_name\": \"MarkFlow\"" "\"display_name\": \"   \"" shipped)))
+  check "Featured policy must fit the rendered section"
+    (isLeft (decodePortfolio (T.replace "\"slots\": 4" "\"slots\": 5" shipped)))
   check "the shipped Featured configuration passes the production decoder" (not (isLeft (decodePortfolio shipped)))
   check "Featured description must respect the configured bound" (isLeft (decodePortfolio longDescription))
   check "Featured name must respect the renderer and policy bound" (isLeft (decodePortfolio longName))

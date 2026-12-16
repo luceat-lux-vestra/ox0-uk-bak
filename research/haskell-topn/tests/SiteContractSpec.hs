@@ -71,7 +71,7 @@ main = withSandbox $ \root -> do
   -- Exact byte staging, explicit allowlist and no reuse of a previous target.
   forM_ pairs $ \(name,original) -> B.writeFile (root </> name) original
   writeFile (root </> "README.md") "never include this file"
-  let dst = root </> "output"
+  let dst = root </> "nested" </> "output"
   verdict <- validateAndStage root (Just dst)
   unless (verdict == Right ()) (die ("valid stage failed: " <> show verdict))
   files <- listDirectory dst

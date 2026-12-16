@@ -161,6 +161,8 @@ outsideTextOnly = walk [] []
   where
     walk seen _ [] = Right (reverse seen)
     walk seen foreignContexts (t@(TagOpen raw _):rest)
+      | not (null foreignContexts) && name == "script" =
+        Left "unsupported foreign script context"
       | name `elem` ["svg","math"] = walk (t:seen) (name:foreignContexts) rest
       | null foreignContexts && name `elem` ["title","style","script","textarea","xmp","noembed","noframes","iframe"] =
         case dropWhile (not . closing name) rest of

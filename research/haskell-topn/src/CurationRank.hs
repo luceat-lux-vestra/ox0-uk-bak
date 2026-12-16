@@ -4,6 +4,7 @@ module CurationRank
   , Challenge(..), Selection(..), focusRank, focusSelect
   , FeaturedPolicy(..), Product(..), Featured(..), featuredRank
   , ContributionKind(..), Contribution(..), impactRank
+  , focusCardLimit, featuredCardLimit, notableCardLimit, captionLimit
   , Mode(..), PublicationDecision(..), publicationDecision
   ) where
 
@@ -17,6 +18,12 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Time (Day, UTCTime(..), addUTCTime, diffDays)
 import GHC.Float (log1p)
+
+focusCardLimit, featuredCardLimit, notableCardLimit, captionLimit :: Int
+focusCardLimit = 2
+featuredCardLimit = 4
+notableCardLimit = 4
+captionLimit = 240
 
 type Family = Integer
 

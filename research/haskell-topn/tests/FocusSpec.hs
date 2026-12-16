@@ -24,6 +24,10 @@ main = do
   (owner,policy,_,patterns) <- case decodeWire policyBlob of
     J.Ok dataValue -> either (die . show) pure (decodeFocusPolicy dataValue)
     J.Error e -> die e
+  let excess = T.unpack (T.replace "\"slots\": 2" "\"slots\": 3" (T.pack policyBlob))
+  case decodeWire excess of
+    J.Ok v | Left _ <- decodeFocusPolicy v -> pure ()
+    _ -> die "Focus policy accepted more cards than the rendered section"
   let ownerName = "sample"
       slug = "sample/engine"
       path = "/repos/" <> slug

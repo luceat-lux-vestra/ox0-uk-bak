@@ -1,0 +1,58 @@
+name: Haskell release rehearsal
+on:
+  push:
+    branches: [diagnostics/haskell-release-rehearsal]
+    paths: [.github/workflows/release-rehearsal-once.yml]
+permissions: {}
+jobs:
+  rehearse:
+    name: Collect and verify the four-file candidate without publishing
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: haskell-actions/setup@96f3dafd067155f32643c2a0757ab71d2910e2c2
+        with:
+          ghc-version: '9.12.2'
+          cabal-version: '3.14.2.0'
+      - name: Check or install native dependencies
+        run: |
+          if ! pkg-config --exists libpcre2-8 expat; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y libpcre2-dev libexpat1-dev pkg-config
+          fi
+      - name: Build exact native executable
+        working-directory: research/haskell-topn
+        run: |
+          set -euo pipefail
+          cabal update
+          cabal build exe:ox0-haskell-topn
+          cp "$(cabal list-bin exe:ox0-haskell-topn)" "$RUNNER_TEMP/curation"
+      - name: Validate live inputs without deployment permission
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash research/haskell-topn/tests/verify-workflow.sh
+          exe="$RUNNER_TEMP/curation"
+          output="$RUNNER_TEMP/rehearsal-public"
+          state="$RUNNER_TEMP/rehearsal-state.json"
+          guard="$RUNNER_TEMP/would-publish"
+          if "$exe" refresh-pages "$GITHUB_WORKSPACE" "$guard" "$state"; then
+            echo 'non-main ref unexpectedly allowed to publish' >&2
+            exit 1
+          fi
+          test ! -e "$guard"
+          test ! -e "$state"
+          "$exe" candidate "$GITHUB_WORKSPACE" "$output" --state "$state" | tee "$RUNNER_TEMP/rehearsal.json"
+          "$exe" validate-site "$output"
+          test "$(LC_ALL=C ls -1A "$output")" = $'index.html\nrobots.txt\nsitemap.xml\nstyles.css'
+          jq -e '.mode == "Fresh" and .publish_ready == false and (.unavailable_origins|length) == 0 and ([.cards.focus, .cards.featured, .cards.latest, .cards.notable] | all(. > 0))' "$RUNNER_TEMP/rehearsal.json"
+          jq -e --slurpfile report "$RUNNER_TEMP/rehearsal.json" '.schema == 3 and .files == $report[0].manifest' "$state"
+          echo 'HASKELL_RELEASE_REHEARSAL=PASS'

@@ -27,7 +27,7 @@ import Observation
 import PolicyRegex
 import PublicArtifact
 import PublicVerify (verifyLive)
-import Retention (retentionDecision)
+import Retention (retentionDecision, rebuildRetained)
 import qualified Publications as Publication
 
 candidate :: FilePath -> FilePath -> IO ()
@@ -77,7 +77,7 @@ runCandidate root destination statePath = do
   now <- getCurrentTime
   let policyPath = root </> "config" </> "curation.json"
   bound <- readPolicyDigest policyPath
-  pinned <- traverse (distinctState destination) statePath
+  pinned <- traverse (distinctState root destination) statePath
   old <- maybe (pure Nothing) (\p -> readObservation p bound now) pinned
   policy <- readPolicy policyPath
   (owner,portfolio,page,projects) <- either (die . show) pure (Feature.decodeFeaturedPolicy policy)
@@ -131,7 +131,7 @@ runCandidate root destination statePath = do
       result <- timeout (60*1000000) $ retentionDecision getCurrentTime
         ((<started+60*1000000000) <$> getMonotonicTimeNSec)
         fatal True
-        (\snapshot -> either die (renderedManifest root) (render template snapshot))
+        (rebuildRetained root template)
         (verifyLive 20)
         (revalidateRetained source owner policy (selection previous) sections partial) previous
       pure (result == Just True)
@@ -142,15 +142,15 @@ runCandidate root destination statePath = do
       html <- either die pure (render template snapshot)
       rebuilt <- renderedManifest root html
       unless (rebuilt == managedFiles previous) (die "retained public snapshot changed")
-      finished <- stageRendered root destination html
-      unless (finished == rebuilt) (die "retained public artifact changed")
+      finished <- stageRenderedChecked root destination html (Just rebuilt) (\_ install -> install (pure ()))
       pure (snapshot,finished)
     _ -> do
       html <- either die pure (render template sections)
-      finished <- stageRendered root destination html
-      case (mode,pinned,focusRanked) of
-        (Fresh,Just p,Right (picked,_)) -> writeObservation p (Observation bound now picked finished (Just sections))
-        _ -> pure ()
+      finished <- stageRenderedChecked root destination html Nothing $ \manifest install ->
+        case (mode,pinned,focusRanked) of
+          (Fresh,Just p,Right (picked,_)) ->
+            withPreparedObservation p (Observation bound now picked manifest (Just sections)) install
+          _ -> install (pure ())
       pure (sections,finished)
   pure (Receipt (if retained then Retained else mode) partial publishedSections files)
   where

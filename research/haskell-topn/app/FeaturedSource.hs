@@ -156,8 +156,9 @@ decodeFeaturedPolicy v = do
   settings <- FeaturedPolicy <$> bounded f "slots" <*> getN "min_score" f <*> getN "documented" weights
     <*> getN "stable_release" weights <*> getN "adoption" weights <*> bounded f "max_adoption_band"
     <*> nonnegativeList f "star_thresholds" <*> nonnegativeList market "download_thresholds"
+  required (featuredSlots settings > 0 && featuredSlots settings <= featuredCardLimit) "invalid Featured card slots"
   page <- bounded market "updates_page_size"
-  nameLimit <- textLimit f "max_name_chars" 240
+  nameLimit <- textLimit f "max_name_chars" captionLimit
   descriptionLimit <- textLimit f "max_description_chars" 480
   projects <- case M.lookup "projects" o of
     Just (J.JSArray xs) | length xs <= 100 -> traverse asObject xs
@@ -169,7 +170,7 @@ decodeFeaturedPolicy v = do
       repo <- get "name" p
       name <- get "display_name" p
       about <- get "description" p
-      required (not (T.null name) && T.length name <= nameLimit && T.length about <= descriptionLimit)
+      required (not (T.null (T.strip name)) && T.length name <= nameLimit && T.length about <= descriptionLimit)
         "Featured text exceeds configured limits"
       maybeMarket <- case (M.lookup "marketplace_xml_id" p,M.lookup "marketplace_id" p) of
         (Nothing,Nothing) -> pure Nothing

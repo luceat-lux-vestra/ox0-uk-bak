@@ -36,6 +36,8 @@ main = do
   check "decoded editorial title" (headline liveKnowledge == "Proof & bounds")
   check "ordinary styles and titles remain admissible"
     (not (isLeft (estimate k u valid (html "ko" u "<style>.x::before{content:'<em>example</em>'}</style>"))))
+  check "foreign script processing is outside the supported metadata subset"
+    (isLeft (estimate k u valid (T.replace "</body>" "<svg><script>data</script></svg></body>" (html "ko" u ""))))
   check "Quartz timestamp is not publication evidence" (publishedAt liveKnowledge == Nothing)
   let encoded = "https://ek.ox0.uk/concepts/%EA%B0%80"
   check "percent-encoded public path carries a verified English title" (case estimate k encoded valid (html "ko" encoded "") of Right x -> articleUrl x == encoded; _ -> False)
@@ -44,8 +46,8 @@ main = do
   let knownBad :: [(String, Either String Update)]
       knownBad =
         [ ("foreign target", estimate k "https://unrelated.invalid/x" valid (html "ko" u ""))
-        , ("dot segment", estimate k "https://ek.ox0.uk/x/../y" valid (html "en" u ""))
-        , ("encoded dot segments", estimate k "https://ek.ox0.uk/x/%2e%2e/y" valid (html "en" u ""))
+        , ("dot segment", let path = "https://ek.ox0.uk/x/../y" in estimate k path valid (html "en" path ""))
+        , ("encoded dot segments", let path = "https://ek.ox0.uk/x/%2e%2e/y" in estimate k path valid (html "en" path ""))
         , ("double-encoded path", estimate k "https://ek.ox0.uk/x/%252e" valid (html "en" u ""))
         , ("canonical mismatch", estimate k u valid (html "ko" (u <> "changed") ""))
         , ("inert canonical", estimate k u valid (html "ko" u "<template><meta property='og:title' content='fake'></template>"))

@@ -31,7 +31,8 @@ stable source-name tie-break, not a claim of cross-feed freshness.
 Linked articles may be Korean; their landing-page card titles must be English/Latin-script.
 Article admission rejects HTTP or document-level refresh redirects.
 No private credentials,
-raw source bodies or cached state belong in published files.
+raw source bodies or cached state belong in published files. Keep the optional
+observation file outside both the source checkout and the public output directory.
 
 ## Run and validate
 
@@ -39,6 +40,7 @@ Build with GHC 9.12.2, Cabal 3.14.2.0, pkg-config, PCRE2 and Expat headers.
 Run the commands below from `research/haskell-topn`:
 
 ```bash
+cabal update
 cabal build exe:ox0-haskell-topn
 cabal test all --test-show-details=direct
 exe="$(cabal list-bin exe:ox0-haskell-topn)"

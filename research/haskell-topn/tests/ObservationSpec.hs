@@ -5,6 +5,7 @@ import Control.Monad (unless)
 import Data.IORef (newIORef,atomicModifyIORef',readIORef)
 import Retention
 import qualified Data.Map.Strict as M
+import qualified Data.Text.IO as T
 import Data.Time (UTCTime(..),addUTCTime)
 import CurationRank (Selection(..),Challenge(..))
 import Observation
@@ -33,13 +34,22 @@ main = do
         files = M.fromList [(k,"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")|k<-publicFiles]
         snapshot = Render [Card "Project" "Reviewed evidence" "Focus" "https://github.com/sample/tool" Basic] [] [] [] S.empty []
         state = Observation "bound-current-policy" now picked files (Just snapshot)
-    distinct <- distinctState out path
+    distinct <- distinctState ("../.." </> "templates") out path
     check "sibling state unexpectedly rejected" (distinct == path)
-    overlap <- try (distinctState out (out </> "state"))
+    overlap <- try (distinctState ("../.." </> "templates") out (out </> "state"))
     check "state path inside artifact allowed" (case (overlap :: Either IOException FilePath) of Left _ -> True; _ -> False)
+    inputOverlap <- try (distinctState ("../.." </> "templates") out ("../.." </> "templates" </> "index.html"))
+    check "state path inside authored inputs allowed" (case (inputOverlap :: Either IOException FilePath) of Left _ -> True; _ -> False)
     writeObservation path state
     actual <- readObservation path "bound-current-policy" now
     check "current observation or hysteresis lost" (actual == Just state)
+    abandoned <- try (withPreparedObservation path state (\_ -> ioError (userError "output was not installed"))) :: IO (Either IOException ())
+    prior <- readObservation path "bound-current-policy" now
+    check "abandoned artifact must not overwrite observation"
+      (case abandoned of Left _ -> prior == Just state; _ -> False)
+    template <- T.readFile "../../templates/index.html"
+    badSnapshot <- rebuildRetained "../.." template snapshot{focusCards=concat (replicate 3 (focusCards snapshot))}
+    check "obsolete snapshot must decline retention without an exception" (M.null badSnapshot)
     changed <- readObservation path "other-policy" now
     check "old policy accepted" (changed == Nothing)
     future <- readObservation path "bound-current-policy" (addUTCTime (-1) now)

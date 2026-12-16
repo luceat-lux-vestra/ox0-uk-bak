@@ -38,6 +38,7 @@ Build the proof-only component with GHC 9.12.2, Cabal 3.14.2.0,
 LiquidHaskell 0.9.12.2.1 (via the package freeze), and Z3 4.15.4:
 
 ```sh
+cabal update
 cabal build lib:proof-core -fproof --disable-optimization
 bash tests/negative-proof.sh --disable-optimization
 ```

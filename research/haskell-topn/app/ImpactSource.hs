@@ -214,6 +214,8 @@ decodeImpactPolicy v = do
       (,,) (T.pack k) <$> field rule "pattern" <*> integer rule "points") (M.toAscList xs)
   policy <- ImpactPolicy <$> count cfg "report_slots" <*> count cfg "outcome_slots" <*> integer cfg "recent_fix_days"
     <*> count cfg "min_body_chars" <*> integer cfg "min_score" <*> count cfg "max_title_chars" <*> pure rules
+  required (reportSlots policy + outcomeSlots policy <= notableCardLimit) "invalid Notable card slots"
+  required (maxTitleChars policy <= captionLimit) "invalid Notable title limit"
   pure (owner,policy)
   where
     count o k = do n <- integer o k; required (n > 0 && n < 100000) "invalid impact limit"; pure (fromInteger n)

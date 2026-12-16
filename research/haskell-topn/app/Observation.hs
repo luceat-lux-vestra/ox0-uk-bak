@@ -1,9 +1,9 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Observation
-  ( Observation(..), readObservation, writeObservation, distinctState, readPolicyDigest
+  ( Observation(..), readObservation, writeObservation, withPreparedObservation, distinctState, readPolicyDigest
   ) where
 
-import Control.Exception (IOException, bracketOnError, try)
+import Control.Exception (IOException, bracket, try)
 import Control.Monad (unless, when)
 import qualified Data.ByteString as B
 import qualified Data.Map.Strict as M
@@ -16,6 +16,8 @@ import CurationRank
 import GitHubEvidence (asObject, number, value)
 import PublicArtifact (Card(..), Presentation(..), Render(..), digestBytes, validateManifest)
 import WireJson (decodeWire)
+import SiteContract (regularPublicFile)
+import System.IO.Error (catchIOError)
 import System.Directory (canonicalizePath, doesDirectoryExist, doesPathExist, pathIsSymbolicLink, removeFile, renameFile)
 import System.FilePath ((</>), isRelative, makeRelative, splitDirectories, takeDirectory, takeFileName)
 import System.IO (IOMode(ReadMode), withBinaryFile, openBinaryTempFile, hClose)
@@ -37,8 +39,8 @@ readPolicyDigest p = digestBytes <$> readBounded 262144 p
 readObservation :: FilePath -> T.Text -> UTCTime -> IO (Maybe Observation)
 readObservation p bind now = do
   opened <- try $ do
-    bad <- pathIsSymbolicLink p
-    when bad (ioError (userError "observation cannot be a symlink"))
+    regular <- regularPublicFile p
+    unless regular (ioError (userError "observation must be a regular file"))
     raw <- readBounded 262144 p
     let parsed = either (const Nothing) Just (T.decodeUtf8' raw)
     pure (parsed >>= parseObservation bind now)
@@ -137,7 +139,10 @@ parsePresentation v = do
     _ -> Nothing
 
 writeObservation :: FilePath -> Observation -> IO ()
-writeObservation path record = do
+writeObservation path record = withPreparedObservation path record id
+
+withPreparedObservation :: FilePath -> Observation -> (IO () -> IO a) -> IO a
+withPreparedObservation path record publish = do
   let parent = takeDirectory path
       picked = selection record
       timestamp = formatTime defaultTimeLocale "%Y-%m-%dT%H:%M:%S%QZ" (observedAt record)
@@ -152,13 +157,18 @@ writeObservation path record = do
       bytes = T.encodeUtf8 (T.pack (J.encode frame))
   unless (validateManifest (managedFiles record) && B.length bytes <= 262144 && isJust (observationDay picked) && maybe True (\r -> S.null (unavailable r) && null (partialPublications r)) (previousCards record))
     (ioError (userError "invalid native observation"))
-  bracketOnError (openBinaryTempFile parent ".ox0-observation") (\(staged,h) -> hClose h >> removeFile staged) $ \(staged,h) -> do
+  bracket (openBinaryTempFile parent ".ox0-observation") clean $ \(staged,h) -> do
     B.hPut h bytes
     hClose h
-    renameFile staged path
+    publish (renameFile staged path)
+  where
+    clean (staged,h) = do
+      catchIOError (hClose h) (const (pure ()))
+      catchIOError (removeFile staged) (const (pure ()))
 
-distinctState :: FilePath -> FilePath -> IO FilePath
-distinctState destination state = do
+distinctState :: FilePath -> FilePath -> FilePath -> IO FilePath
+distinctState root destination state = do
+  inputs <- canonicalizePath root
   stage <- canonicalizePath destination
   stateParent <- canonicalizePath (takeDirectory state)
   let entry = stateParent </> takeFileName state
@@ -168,7 +178,7 @@ distinctState destination state = do
   directory <- doesDirectoryExist entry
   actual <- if existing then canonicalizePath entry else pure entry
   unless (takeFileName state `notElem` ["",".",".."] && not directory && not symlink &&
-    not (overlap stage entry || overlap stage actual)) (ioError (userError "invalid or overlapping state destination"))
+    not (overlap stage entry || overlap stage actual || overlap inputs entry || overlap inputs actual)) (ioError (userError "invalid or overlapping state destination"))
   pure entry
   where
     overlap a b = a == b || parentOf a b || parentOf b a
