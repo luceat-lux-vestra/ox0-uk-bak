@@ -22,6 +22,10 @@ main = do
         | otherwise = pure (Left (SourceFailure "unexpected request"))
       normal = client metadata ("[" <> stable <> "," <> draft <> "]")
       check name v = unless v (die ("FAIL " <> name))
+  check "bearer token framing allows supported opaque formats"
+    (all bearerTextSafe ["ghs_example_test", "eyJ-example.abc_def.xyz", "opaque+base64/=="])
+  check "bearer credential must never inject config or headers"
+    (not (any bearerTextSafe ["", "abc\nheader=evil", "abc\rInjected", "abc\"evil", "abc\\evil", "a==b", "a b"]))
   repo <- repository normal slug (Just 12) >>= either (die . show) pure
   check "metadata ID, branch and stars" (repositoryId repo == 12 && defaultBranch repo == "main" && starCount repo == Just 5)
   verified <- stableReleases normal repo >>= either (die . show) pure

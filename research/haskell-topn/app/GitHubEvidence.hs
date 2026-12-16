@@ -3,7 +3,7 @@ module GitHubEvidence
   ( Repo(..), Release(..), Failure(..), HttpReply(..), Client
   , publicClient, repository, stableReleases, refValid
   , Object, objectGet, querySearch, historySearch, pageObjects, asObject, number, value, flag, utc, required
-  , ClosureClient, publicClosureClient, validSlug, arrayGet
+  , ClosureClient, publicClosureClient, validSlug, arrayGet, bearerTextSafe
   ) where
 
 import Control.Concurrent (threadDelay)
@@ -66,7 +66,7 @@ fetch token body path query
          (body /= Nothing && path == "/graphql" && null query)) ||
       T.any (\c -> ord c <= 32 || ord c >= 127 || c `elem` ("#?\\%"::String)) path ||
       any (`elem` [".",".."]) (T.splitOn "/" path) = pure (Left (SourceFailure "invalid API path"))
-  | maybe False (\s -> null s || length s > 4096 || not (all tokenChar s)) token =
+  | maybe False (not . bearerTextSafe) token =
       pure (Left (SourceFailure "invalid GitHub credential shape"))
   | otherwise = attempt (0 :: Int) (0 :: Int)
   where
@@ -133,9 +133,17 @@ fetch token body path query
       _ -> Nothing
     escapeConfig c | c == '\\' || c == '"' = ['\\',c]
                    | otherwise = [c]
-    tokenChar c = isAsciiLower c || isAsciiUpper c || (ord c < 128 && isDigit c) || c == '_'
     newTemp temp = bracketOnError (openBinaryTempFile temp "ox0-api")
       (\(p,h) -> hClose h >> removeFile p) (\(p,h) -> hClose h >> pure p)
+
+-- Validate safe framing, not a particular GitHub token prefix or vintage.
+-- RFC 6750 b64token includes '.', '-' and other non-alphanumeric characters.
+bearerTextSafe :: String -> Bool
+bearerTextSafe secret =
+  let (payload,padding) = span (/= '=') secret
+      tokenChar c = isAsciiLower c || isAsciiUpper c || (ord c < 128 && isDigit c) ||
+        c `elem` ("-._~+/"::String)
+  in not (null payload) && length secret <= 4096 && all tokenChar payload && all (=='=') padding
 
 required :: Bool -> String -> Either Failure ()
 required yes msg = unless yes (Left (SourceFailure msg))
