@@ -173,15 +173,20 @@ supportedLiteralSyntax html = all check names
         Just rest -> case T.uncons rest of
           Just (c,_) | not (htmlSpace c || c == '/' || c == '>') -> occurrences name rest
           _ -> case opener Nothing False rest of
-            Just (False, body) ->
-              (name /= "script" || not (escapedScript body)) &&
-                occurrences name body
+            Just (False, body)
+              | name == "script" -> case scriptEnd body of
+                  Just after -> occurrences name after
+                  Nothing -> False
+              | otherwise -> occurrences name body
             _ -> False
-    escapedScript input =
+    scriptEnd input =
       let (content, end) = T.breakOn "</script" input
-      in "<!--" `T.isInfixOf` content || case T.uncons (T.drop 8 end) of
-           Just (c, rest) | not (htmlSpace c || c == '/' || c == '>') -> escapedScript rest
-           _ -> False
+      in if "<!--" `T.isInfixOf` content then Nothing else case T.uncons (T.drop 8 end) of
+           Just (c, rest) | not (htmlSpace c || c == '/' || c == '>') -> scriptEnd rest
+           Just _ -> case opener Nothing False (T.drop 8 end) of
+             Just (False, after) -> Just after
+             _ -> Nothing
+           Nothing -> Nothing
     opener quote slash input = case T.uncons input of
       Nothing -> Nothing
       Just (c,rest) -> case quote of

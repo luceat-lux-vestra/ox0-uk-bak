@@ -37,6 +37,9 @@ main = do
         J.Ok v -> decodeImpactPolicy v
         J.Error e -> Left (SourceFailure e)
   verify "shipped Notable policy no longer fits" (not (isLeft (decode config)))
+  verify "negative Notable recency must fail policy decoding"
+    (isLeft (decode (T.replace (T.pack (show "recent_fix_days") <> ": 180")
+       (T.pack (show "recent_fix_days") <> ": -1") config)))
   verify "Notable slots must fit the rendered section" (isLeft (decode (T.replace "\"report_slots\": 3" "\"report_slots\": 4" config)))
   verify "Notable slots must use integer syntax" (isLeft (decode (T.replace "\"report_slots\": 3" "\"report_slots\": 3.0" config)))
   verify "Notable title exceeds public caption bound" (isLeft (decode (T.replace "\"max_title_chars\": 240" "\"max_title_chars\": 241" config)))

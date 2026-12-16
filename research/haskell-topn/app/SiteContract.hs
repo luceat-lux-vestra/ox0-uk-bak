@@ -96,6 +96,7 @@ walk s (Positioned row col (TagOpen raw attrs):xs) = do
           (region, ending) = break (\(Positioned _ _ t) -> case t of TagClose n -> lowerAscii n == tag; _ -> False) input
           literal = T.concat [case t of TagText v -> v; _ -> renderTags [t]
             | Positioned _ _ t <- region]
+      require (all plainTitleText region) "authored title must contain plain text"
       require (allowedDisplay literal) "invalid public text characters"
       require (not (null ending)) "unclosed text-only context"
       require (publicText literal) "operations host in HTML text"
@@ -107,8 +108,12 @@ walk s (Positioned row col (TagOpen raw attrs):xs) = do
 walk s (Positioned _ _ (TagClose tag):xs) = closeTag s (lowerAscii tag) >>= \z -> walk z xs
 walk s (_:xs) = walk s xs
 
+plainTitleText :: Positioned -> Bool
+plainTitleText (Positioned _ _ (TagText _)) = True
+plainTitleText _ = False
+
 rawText, foreignDecorations, foreignText, displayAttributes, nonDisplayInputs, socialMetadata, displayMetadata :: S.Set Text
-rawText = list "title style textarea xmp noembed noframes"
+rawText = list "title"
 foreignDecorations = list "svg math g path rect circle ellipse line polyline polygon title desc defs lineargradient radialgradient stop clippath mask text tspan mrow mi mn mo ms mtext mspace mfrac msqrt mroot msub msup msubsup mover munder munderover mtable mtr mtd"
 foreignText = list "title desc mi mn mo ms mtext"
 displayAttributes = list "alt title aria-label aria-description aria-valuetext aria-roledescription aria-placeholder aria-braillelabel aria-brailleroledescription placeholder label summary"
@@ -157,6 +162,7 @@ openTag s tag pairs = do
     require (publicText (percentDecode v)) "operations host in HTML attribute"
     require (publicChars v && (not (display k) || allowedDisplay v)) "invalid public attribute characters"
   require (tag /= "base") "document base URL is unsupported"
+  require (tag `notElem` ["style","textarea","xmp","noembed","noframes"]) "unsupported authored text element"
   require (tag `notElem` ["script","iframe","object","embed","noscript","plaintext"]) ("runtime content: " <> T.unpack tag)
   require (not (any (T.isPrefixOf "on" . fst) pairs)) "inline event handler"
   when (M.member "id" attrMap) $ require (rootId /= "" && (not sharesIds || rootId `S.notMember` documentIds s)) "duplicate or empty id"
