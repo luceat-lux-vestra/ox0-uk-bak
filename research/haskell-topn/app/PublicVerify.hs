@@ -9,6 +9,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
 import GHC.Clock (getMonotonicTimeNSec)
+import Numeric (showFFloat)
 import PublicArtifact
 import Representation (Media(..), validateHeaders)
 import SiteContract (publicFiles)
@@ -32,8 +33,9 @@ liveMatches clock request deadline expected
     go [] = (< deadline) <$> clock
     go ((name,want):xs) = do
       current <- clock
-      if current >= deadline then pure False else do
-        raw <- request name (min 20 (fromIntegral (deadline-current) / 1000000000))
+      let millis = min 20000 ((deadline-current) `div` 1000000)
+      if millis < 1 then pure False else do
+        raw <- request name (fromIntegral millis / 1000)
         after <- clock
         if after < deadline && maybe False ((==want) . digestBytes) raw
           then go xs else pure False
@@ -48,7 +50,7 @@ retryLiveUntil clock waitBetween request deadline expected
     go = do
       matches <- liveMatches clock request deadline expected
       after <- clock
-      if matches then pure True
+      if matches then pure (after < deadline)
         else if after + 10 * 1000000000 >= deadline then pure False
         else waitBetween >> go
 
@@ -88,7 +90,7 @@ fetchLive name seconds
           let maxSize = 4194304
               url = "https://ox0.uk/" <> (if name == "index.html" then "" else name)
           (code,status,_) <- readProcessWithExitCode "curl"
-            ["-q","--silent","--show-error","--globoff","--proto","=https","--max-time",show seconds,
+            ["-q","--silent","--show-error","--globoff","--proto","=https","--max-time",showFFloat (Just 3) seconds "",
              "--max-filesize",show maxSize,"--header","Cache-Control: no-cache","--header","Accept-Encoding: identity",
              "--dump-header",headers,"--output",body,"--write-out","%{http_code}","--",url] ""
           if code /= ExitSuccess || status /= "200" then pure Nothing else do

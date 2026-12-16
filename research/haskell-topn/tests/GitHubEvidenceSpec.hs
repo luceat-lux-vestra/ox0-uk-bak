@@ -1,11 +1,18 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Main (main) where
 import qualified Data.ByteString as B
+import qualified Data.Text.Encoding as TE
+import WireJson (decodeWire)
 import Data.Either (isLeft)
 import qualified Data.Text as T
+import qualified Data.Set as S
+import Data.Time (UTCTime)
+import qualified FeaturedSource as F
+import CurationRank (FeaturedPolicy(..))
 import Data.IORef (newIORef, atomicModifyIORef')
 import Control.Monad (unless)
 import GitHubEvidence
+import qualified Text.JSON as J
 import System.Exit (die)
 
 main :: IO ()
@@ -36,8 +43,17 @@ main = do
   check "duplicate JSON fields rejected even when nested" (isLeft duplicateNested)
   badId <- repository normal slug (Just 11)
   check "repository transfer or ID mismatch fails closed" (case badId of Left (VisibilityFailure _) -> True; _ -> False)
-  secret <- repository (client "{}" "[]") slug (Just 12)
+  let alter a b = TE.encodeUtf8 . T.replace a b . TE.decodeUtf8 $ metadata
+      escaped = decodeWire "\"Fix \\uD83D\\uDE00\""
+      scalar = decodeWire "\"Fix 😀\""
+  check "supplementary character parity"
+    (case (escaped,scalar) of (J.Ok (J.JSString x),J.Ok (J.JSString y)) -> x == y; _ -> False)
+  check "isolated surrogate refused"
+    (case decodeWire "\"\\uD83D\"" of J.Error _ -> True; _ -> False)
+  secret <- repository (client (alter "\"visibility\":\"public\"," "") "[]") slug (Just 12)
+  hidden <- repository (client (alter "\"private\":false" "\"private\":true") "[]") slug (Just 12)
   check "missing explicit public visibility" (case secret of Left (VisibilityFailure _) -> True; _ -> False)
+  check "positive public label cannot override private flag" (case hidden of Left (VisibilityFailure _) -> True; _ -> False)
   missing <- repository (\_ _ -> pure (Right (HttpReply 404 B.empty))) slug Nothing
   check "404 classified as visibility failure" (case missing of Left (VisibilityFailure _) -> True; _ -> False)
   redirect <- repository (\_ _ -> pure (Right (HttpReply 301 B.empty))) slug Nothing
@@ -52,4 +68,36 @@ main = do
       pure (Right (HttpReply 404 B.empty))) repo
   check "release observations not trusted after repo visibility changes" (case changed of Left (VisibilityFailure _) -> True; _ -> False)
   check "branch literal safe" (refValid "feature/signed-v2" && not (any refValid (map T.pack ["../main","a/.bad","refs/heads/foo.lock","..","master@{1}"])))
+  let time = read "2026-12-16 08:00:00 UTC" :: UTCTime
+      absentRepo = alter "\"id\":12,\"full_name\":\"sample/tool\"" "\"id\":13,\"full_name\":\"sample/other\""
+      verifyFeatured status moveBranch = do
+        counter <- newIORef (0 :: Int)
+        let api route args
+              | route == "/repos/sample/other" = pure (Right (HttpReply 200 absentRepo))
+              | route == "/repos/sample/other/readme" = pure (Right (HttpReply status B.empty))
+              | route == path = do
+                  seen <- atomicModifyIORef' counter (\n -> (n+1,n))
+                  let fresh = alter "\"default_branch\":\"main\"" "\"default_branch\":\"next\""
+                  pure (Right (HttpReply 200 (if moveBranch && seen >= 2 then fresh else metadata)))
+              | route == path <> "/readme" && args == [("ref","main")] =
+                  pure (Right (HttpReply 200 "{\"size\":1}"))
+              | otherwise = normal route args
+        F.collectFeatured api (\_ -> pure (Left "unexpected Marketplace call"))
+          (FeaturedPolicy 2 1 1 1 0 0 [] []) 10 "sample"
+          [F.FeaturedProject 13 "other" "Other" "" Nothing,F.FeaturedProject 12 "tool" "Tool" "" Nothing]
+          S.empty time
+  good <- verifyFeatured 404 False
+  check "missing README only excludes that project" (fmap (map (F.featuredId . F.project)) good == Right [12])
+  unavailable <- verifyFeatured 503 False
+  check "README service failure is not ineligibility" (isLeft unavailable)
+  branchChanged <- verifyFeatured 404 True
+  check "Featured uses evidence from the current default branch"
+    (case branchChanged of Left (VisibilityFailure _) -> True; _ -> False)
+  let metadataText idWire = "{\"id\":" <> idWire <>
+        ",\"xmlId\":\"sample.tool\",\"isHidden\":false,\"isBlocked\":false,\"downloads\":42}"
+      market idWire url = pure (Right (if "/updates?" `T.isInfixOf` url then "[]" else metadataText idWire))
+  marketOK <- F.marketplace (market "42") 10 time ("sample.tool",42)
+  marketDecimal <- F.marketplace (market "42.0") 10 time ("sample.tool",42)
+  check "Marketplace rejects a decimal identity while preserving plain integers"
+    (marketOK == Right (Nothing,Just 42) && isLeft marketDecimal)
   putStrLn "PASS: GitHub public identity and release evidence checks"

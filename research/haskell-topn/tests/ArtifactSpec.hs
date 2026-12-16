@@ -48,21 +48,38 @@ main = do
         Left _ -> True; _ -> False)
     verify "template slots in inert wrapper accepted" (case render (T.replace "<!-- CURATION:LATEST -->" "<template><!-- CURATION:LATEST --></template>" template) bundle of
       Left _ -> True; _ -> False)
+    let longName = "Technical report · owner/" <> T.replicate 100 "r"
+    verify "valid long Notable repository name prevents release"
+      (case render template bundle{notableCards=[card{label=longName}]} of
+        Right result -> longName `T.isInfixOf` result; _ -> False)
     manifest <- stageRendered "../.." output html
     verify "invalid manifest" (validateManifest manifest && M.keysSet manifest == S.fromList publicFiles)
     contract <- validateAndStage output Nothing
     verify "invalid committed public bytes" (contract == Right ())
     duplicate <- try (stageRendered "../.." output html)
     verify "no-replace commit overwritten" (case (duplicate :: Either IOException (M.Map FilePath T.Text)) of Left _ -> True; _ -> False)
-    mismatch <- liveMatches (pure 0) (\_ _ -> pure (Just (B.pack [1,2]))) 100 manifest
+    mismatch <- liveMatches (pure 0) (\_ _ -> pure (Just (B.pack [1,2]))) 100000000 manifest
     verify "unrelated public bytes matched" (not mismatch)
-    matched <- liveMatches (pure 0) (\name _ -> Just <$> B.readFile (output </> name)) 100 manifest
+    matched <- liveMatches (pure 0) (\name _ -> Just <$> B.readFile (output </> name)) 100000000 manifest
     verify "exact public bytes did not match" matched
     clock <- newIORef (0 :: Integer)
-    late <- liveMatches (atomicModifyIORef' clock (\n -> (n+1,n)))
-      (\name _ -> Just <$> B.readFile (output </> name)) 2 manifest
-    verify "late public byte equality accepted" (not late)
+    requests <- newIORef (0 :: Int)
     let tick = 10 * 1000000000
+        lateFetch name _ = do
+          modifyIORef' requests (+1)
+          modifyIORef' clock (+tick)
+          Just <$> B.readFile (output </> name)
+    late <- liveMatches (readIORef clock) lateFetch tick manifest
+    total <- readIORef requests
+    verify "late matching response was not rejected exactly once" (not late && total == 1)
+    tiny <- liveMatches (pure 0) (\_ _ -> die "sub-millisecond request started") 999999 manifest
+    verify "sub-millisecond interval accepted" (not tiny)
+    clockReads <- newIORef (0 :: Int)
+    let finalClock = atomicModifyIORef' clockReads (\n -> (n+1,if n <= 2*length publicFiles then 0 else tick))
+    atDeadline <- retryLiveUntil finalClock (die "late match retried")
+      (\name _ -> Just <$> B.readFile (output </> name)) tick manifest
+    verify "retry accepted a match after its final clock reached the deadline" (not atDeadline)
+    let
         runPropagation mismatchRounds deadline = do
           elapsed <- newIORef 0
           requested <- newIORef (0 :: Int)

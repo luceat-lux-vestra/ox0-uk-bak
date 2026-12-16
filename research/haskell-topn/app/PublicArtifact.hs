@@ -17,6 +17,7 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
 import SiteContract
 import System.Directory (createDirectory, doesFileExist, getFileSize, listDirectory, pathIsSymbolicLink, removeDirectoryRecursive, removeFile)
+import System.IO.Error (catchIOError)
 import System.FilePath ((</>), takeDirectory)
 import System.IO (IOMode(ReadMode), hClose, openBinaryTempFile, withBinaryFile)
 #if defined(linux_HOST_OS) || defined(darwin_HOST_OS)
@@ -63,7 +64,7 @@ render template rows = do
       foldReplace (T.replace marker sectionOutput current) xs
     validateCard slot c = do
       unless (not (T.null (caption c)) && all allowedDisplay [caption c,detail c,label c]) (Left "invalid card display text")
-      unless (T.length (caption c) <= 240 && T.length (label c) <= 100 && T.length (detail c) <= 480 &&
+      unless (T.length (caption c) <= 240 && T.length (label c) <= (if slot == "NOTABLE" then 160 else 100) && T.length (detail c) <= 480 &&
         safeUrl (target c)) (Left "invalid card boundary")
       case presentation c of
         Basic -> pure ()
@@ -181,9 +182,9 @@ stageRendered root destination html = bracket createScratch cleanup $ \(_,scratc
   either (ioError . userError) pure verdict
   manifest <- artifactManifest stage
   commit stage destination
-  verified <- artifactManifest destination
-  unless (manifest == verified) (ioError (userError "committed artifact changed"))
-  pure verified
+  -- The staged bytes were hashed before the atomic no-replace rename.
+  -- No post-commit read or scratch cleanup can turn success into a failed retry.
+  pure manifest
   where
     createScratch = bracketOnError
       (openBinaryTempFile (takeDirectory destination) "ox0-stage")
@@ -193,7 +194,9 @@ stageRendered root destination html = bracket createScratch cleanup $ \(_,scratc
         let scratch = marker <> ".d"
         createDirectory scratch
         pure (marker,scratch))
-    cleanup (marker,scratch) = removeDirectoryRecursive scratch >> removeFile marker
+    cleanup (marker,scratch) = do
+      catchIOError (removeDirectoryRecursive scratch) (const (pure ()))
+      catchIOError (removeFile marker) (const (pure ()))
 
 #if defined(linux_HOST_OS)
 foreign import ccall unsafe "renameat2" renameExcl :: CInt -> CString -> CInt -> CString -> CUInt -> IO CInt

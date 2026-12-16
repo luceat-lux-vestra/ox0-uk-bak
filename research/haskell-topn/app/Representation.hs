@@ -14,7 +14,8 @@ validateHeaders :: Media -> B.ByteString -> Either EvidenceFailure ()
 validateHeaders media wire = do
   require (B.length wire <= 131072) "public response headers exceed limit"
   let blocks = filter (not . null) (segments (map stripCr (C.lines wire)))
-  final <- case reverse blocks of
+  -- curl may append an HTTP trailer block after the final header.
+  final <- case reverse (filter statusBlock blocks) of
     x:_ -> pure x
     _ -> Left (Transport "no final public response header")
   fields <- case final of
@@ -60,6 +61,8 @@ validateHeaders media wire = do
     asciiDigit c = c >= '0' && c <= '9'
     require b why = if b then Right () else Left (Transport why)
     stripCr raw = maybe raw id (B.stripSuffix "\r" raw)
+    statusBlock (line:_) = case C.words line of a:_ -> "HTTP/" `C.isPrefixOf` a; _ -> False
+    statusBlock [] = False
     is200 line = case C.words line of a:"200":_ -> "HTTP/" `C.isPrefixOf` a; _ -> False
     segments [] = []
     segments xs = let (seen,rest) = break B.null xs in seen:segments (drop 1 rest)

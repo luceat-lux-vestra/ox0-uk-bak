@@ -26,6 +26,7 @@ bounded HTTPS reads; strict XML, PCRE2, SHA-256 and HTML parsing dependencies
 are used for the corresponding low-level contracts. Undated Knowledge and Research items retain their order within each feed;
 when neither origin has a verified date, their cross-origin order is a
 stable source-name tie-break, not a claim of cross-feed freshness.
+Linked articles may be Korean; their landing-page card titles must be English/Latin-script.
 No private credentials,
 raw source bodies or cached state belong in published files.
 

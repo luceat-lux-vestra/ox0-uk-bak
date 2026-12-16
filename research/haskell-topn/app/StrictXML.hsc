@@ -1,4 +1,5 @@
 {-# LANGUAGE ForeignFunctionInterface #-}
+{-# LANGUAGE OverloadedStrings #-}
 -- Native well-formedness check before projecting the RSS/sitemap tree.
 -- Expat is not given an external entity resolver and real DTD declarations
 -- stop parsing immediately.
@@ -24,10 +25,11 @@ foreign import ccall "wrapper" makeHandler :: OnDoctype -> IO (FunPtr OnDoctype)
 
 strictXml :: Text -> IO Bool
 strictXml txt = B.useAsCStringLen (T.encodeUtf8 txt) $ \(p,n) ->
-  if n > 4194304 then pure False else bracket (create nullPtr) release $ \parser ->
-    if parser == nullPtr then pure False else do
-      _ <- noParameters parser #{const XML_PARAM_ENTITY_PARSING_NEVER}
-      bracket (makeHandler (\_ _ _ _ _ -> stop parser #{const XML_FALSE} >> pure ())) freeHaskellFunPtr $ \fn -> do
-        onDoctype parser fn
-        status <- parse parser p (fromIntegral n) 1
-        pure (status == #{const XML_STATUS_OK})
+  if n > 4194304 then pure False else B.useAsCString (T.encodeUtf8 "UTF-8") $ \encoding ->
+    bracket (create encoding) release $ \parser ->
+      if parser == nullPtr then pure False else do
+        _ <- noParameters parser #{const XML_PARAM_ENTITY_PARSING_NEVER}
+        bracket (makeHandler (\_ _ _ _ _ -> stop parser #{const XML_FALSE} >> pure ())) freeHaskellFunPtr $ \fn -> do
+          onDoctype parser fn
+          status <- parse parser p (fromIntegral n) 1
+          pure (status == #{const XML_STATUS_OK})
