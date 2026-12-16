@@ -1,0 +1,133 @@
+name: ATS3 advanced functional requirement controls
+on:
+  push:
+    branches: [diagnostics/ats3-capability]
+    paths: [.github/workflows/diagnose-ats3-advanced-requirements.yml]
+permissions:
+  contents: read
+jobs:
+  advanced-requirements:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/ATS-Xanadu
+          ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          path: source
+          persist-credentials: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            source/srcgen2/UTIL/xatsopt_tcheck00_ats2.js
+            source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit00_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          key: ats3-compiler-ubuntu2604-v2-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
+          fail-on-cache-miss: true
+      - name: Test recursive instance selection, nested recursion and record boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          test "$(git -C "$XATSHOME" rev-parse HEAD)" = 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          compiler="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js"
+          checker="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck01_ats2.js"
+          runtime="$XATSHOME/srcgen2/xats2js/srcgenx/xshared/runtime"
+          sha256sum "$checker" "$compiler"
+          cd "$(mktemp -d)"
+          cat > nested_instances.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype cell(a:t0) = Cell of a
+          #extern
+          fun<a:t0> same(a,a):bool
+          #impltmp
+          same<sint>(x,y) = (x=y)
+          #impltmp
+          same<strn>(x,y) = (x=y)
+          #impltmp
+          <a:t0>
+          same<cell(a)>(x,y) =
+            let
+              val+ Cell(p) = x
+              val+ Cell(q) = y
+            in
+              same<a>(p,q)
+            end
+          fun<a:t0> equal_inferred(x:a,y:a):bool = same<a>(x,y)
+          val a = equal_inferred(Cell(Cell(42)),Cell(Cell(42)))
+          val b = equal_inferred(Cell(Cell("ats")),Cell(Cell("other")))
+          val () = printsln("NESTED_INSTANCES=",a,",",b)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          sed 's/"ats"/true/; s/"other"/false/' nested_instances.dats > missing_nested_instance.dats
+          cat > recursion_baseline.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype plain(a:t0) = Here of a | Step of plain(a)
+          fun depth {a:t0}(xs:plain(a)):sint =
+            case+ xs of | Here(_) => 0 | Step(sub) => 1+depth(sub)
+          val () = printsln("UNIVERSAL_RECURSION=",depth(Step(Step(Here(42)))))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > recursion_nested.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype deep(a:t0) = Base of a | Down of deep(@(a,a))
+          fun depth {a:t0}(xs:deep(a)):sint =
+            case+ xs of | Base(_) => 0 | Down(sub) => 1+depth(sub)
+          val xs: deep(sint) = Down(Down(Base(@(@(1,2),@(3,4)))))
+          val () = printsln("POLYMORPHIC_RECURSION=",depth(xs))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > records_closed.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          #typedef minimal = @{id=sint}
+          fun get_id(x:minimal):sint = x.id
+          val item = @{id=42}
+          val () = printsln("RECORD_WIDTH=",get_id(item))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          sed 's/val item = @{id=42}/val item = @{id=42, name="ats"}/' records_closed.dats > records_wider.dats
+          sed 's/val item = @{id=42}/val item = @{name="ats"}/' records_closed.dats > records_missing.dats
+          cat > rankn_named.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun identity {a:t0}(x:a):a = x
+          fun apply_two(f: {a:t0}(a -> a)): @(sint,strn) = @(f(42),f("ats"))
+          val+ @(n,s) = apply_two(identity)
+          val () = printsln("RANKN_NAMED=",n,",",s)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          pat='PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR'
+          for n in nested_instances missing_nested_instance recursion_baseline recursion_nested records_closed records_wider records_missing rankn_named; do
+            echo "=== FEATURE $n ==="
+            cr=0; er=0
+            timeout 45s node --max-old-space-size=700 --stack-size=8801 "$checker" "$n.dats" > "$n.check.out" 2> "$n.check.err" || cr=$?
+            timeout 45s node --max-old-space-size=700 --stack-size=8801 "$compiler" "$n.dats" > "$n.emit.js" 2> "$n.emit.err" || er=$?
+            check_n=$(grep -Ec "$pat" "$n.check.err" || true)
+            emit_n=$(grep -Ec "$pat" "$n.emit.err" || true)
+            echo "FRONTEND[$n] CHECK_EXIT=$cr CHECK_DIAG=$check_n EMIT_EXIT=$er EMIT_DIAG=$emit_n"
+            if [ "$cr" != 0 ] || [ "$er" != 0 ] || [ "$check_n" != 0 ] || [ "$emit_n" != 0 ] || [ ! -s "$n.emit.js" ]; then
+              grep -Ei "$pat|error:|exception|heap out of memory" "$n.check.err" "$n.emit.err" | cut -c1-620 | sed -n '1,9p' || true
+              continue
+            fi
+            cat "$runtime/xats2js_js1emit.js" "$runtime/srcgen2_precats.js" \
+              "$runtime/srcgen2_prelude.js" "$n.emit.js" > "$n.js"
+            rr=0
+            output=$(node --check "$n.js" && timeout 15s node "$n.js" 2> "$n.run.err") || rr=$?
+            echo "RUNTIME[$n] EXIT=$rr OUTPUT=$output"
+            if [ "$rr" != 0 ]; then sed -n '1,10p' "$n.run.err" 2>/dev/null || true; continue; fi
+            case "$n" in
+              nested_instances) expected='NESTED_INSTANCES=true,false' ;;
+              recursion_baseline) expected='UNIVERSAL_RECURSION=2' ;;
+              recursion_nested) expected='POLYMORPHIC_RECURSION=2' ;;
+              records_closed|records_wider) expected='RECORD_WIDTH=42' ;;
+              rankn_named) expected='RANKN_NAMED=42,ats' ;;
+              *) expected='INTENTIONALLY_INVALID_SHOULD_NOT_EXECUTE' ;;
+            esac
+            if [ "$expected" = "$output" ]; then echo "EXPECTED_OUTPUT[$n]=PASS"; fi
+          done
+          echo 'Diagnostic harness; confirm phase and paired positives. Record width is not row polymorphism. Compile-time recursive selection is not first-class classes.'
