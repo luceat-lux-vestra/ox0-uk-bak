@@ -11,6 +11,7 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
 import qualified Text.JSON as J
+import WireJson (decodeWire)
 import GitHubEvidence
 
 data Catalogue = Catalogue
@@ -66,7 +67,7 @@ collectLocales client cfg = runExceptT $ do
       let limit = 262144
       required (B.length raw <= limit) "Blog manifest exceeds size limit"
       txt <- either (const (Left (SourceFailure "Blog manifest not UTF-8"))) Right (T.decodeUtf8' raw)
-      o <- case J.decodeStrict (T.unpack txt) of
+      o <- case decodeWire (T.unpack txt) of
         J.Ok v -> asObject v
         J.Error _ -> Left (SourceFailure "invalid Blog manifest JSON")
       case M.lookup "variants" o of

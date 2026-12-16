@@ -35,16 +35,16 @@ jobs:
       - name: Make PCRE2 headers available
         run: |
           set -euo pipefail
-          if ! pkg-config --exists libpcre2-8; then
+          if ! pkg-config --exists libpcre2-8 expat; then
             sudo apt-get update
-            sudo apt-get install --no-install-recommends -y libpcre2-dev pkg-config
+            sudo apt-get install --no-install-recommends -y libpcre2-dev libexpat1-dev pkg-config
           fi
       - name: Build and run the native regression suites
         run: |
           set -euo pipefail
           cabal update
           cabal build exe:ox0-haskell-topn
-          cabal test topn-contract site-contract focus-source curation-rank publications-contract github-evidence artifact-contract --test-show-details=direct
+          cabal test topn-contract site-contract focus-source curation-rank publications-contract github-evidence artifact-contract observation-state impact-source --test-show-details=direct
           exe=$(cabal list-bin exe:ox0-haskell-topn)
           bash tests/render-contract.sh "$exe"
           "$exe" validate-site ../..
@@ -58,6 +58,6 @@ jobs:
           runtime=$(mktemp -d)
           ln -s "$(command -v curl)" "$runtime/curl"
           PATH="$runtime" "$exe" candidate ../.. "$RUNNER_TEMP/native-artifact" > "$RUNNER_TEMP/native-receipt.json"
-          jq -e '.mode == "Fresh" and .publish_ready == false and (.manifest | length == 4)' "$RUNNER_TEMP/native-receipt.json"
+          jq -e '.mode == "Fresh" and .publish_ready == false and (.manifest | length == 4) and (.cards.focus > 0 and .cards.featured > 0 and .cards.latest >= 2 and .cards.notable > 0)' "$RUNNER_TEMP/native-receipt.json"
           test "$(ls -A "$RUNNER_TEMP/native-artifact" | wc -l)" -eq 4
           "$exe" validate-site "$RUNNER_TEMP/native-artifact"

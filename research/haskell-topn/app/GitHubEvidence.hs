@@ -6,9 +6,11 @@ module GitHubEvidence
   , ClosureClient, publicClosureClient, validSlug, arrayGet
   ) where
 
+import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, bracket, bracketOnError, try)
 import Control.Monad (unless, when)
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Char8 as C
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, ord)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -17,12 +19,14 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
 import Data.Time (Day, UTCTime, addDays, diffDays, fromGregorian, defaultTimeLocale, parseTimeM, utctDay)
+import Data.Time.Clock.POSIX (getPOSIXTime)
 import System.Directory (getTemporaryDirectory, removeFile)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode(..))
 import System.IO (IOMode(ReadMode), hClose, openBinaryTempFile, withBinaryFile)
 import System.Process (readProcessWithExitCode)
 import qualified Text.JSON as J
+import WireJson (decodeWire)
 
 data Failure = SourceFailure String | VisibilityFailure String | SearchCapacity Int deriving (Eq,Show)
 data HttpReply = HttpReply Int B.ByteString deriving (Eq,Show)
@@ -64,14 +68,29 @@ fetch token body path query
       any (`elem` [".",".."]) (T.splitOn "/" path) = pure (Left (SourceFailure "invalid API path"))
   | maybe False (\s -> null s || length s > 4096 || not (all tokenChar s)) token =
       pure (Left (SourceFailure "invalid GitHub credential shape"))
-  | otherwise = do
+  | otherwise = attempt (0 :: Int) (0 :: Int)
+  where
+    attempt roundNumber slept = do
+      (result,delay) <- fetchOnce
+      let waitFor = case delay of
+            Just d | d >= 0 -> Just (max 1 d)
+            _ -> case result of
+              Left (SourceFailure "GitHub HTTPS request failed") -> Just (2 ^ roundNumber)
+              Left (SourceFailure "GitHub HTTPS worker failed") -> Just (2 ^ roundNumber)
+              _ -> Nothing
+      case waitFor of
+        Just seconds | roundNumber < 2 && seconds+slept <= 90 ->
+          threadDelay (seconds*1000000) >> attempt (roundNumber+1) (seconds+slept)
+        _ -> pure result
+    fetchOnce = do
       temp <- getTemporaryDirectory
-      result <- try $ bracket (newTemp temp) removeFile $ \file -> do
+      result <- try $ bracket (newTemp temp) removeFile $ \file -> bracket (newTemp temp) removeFile $ \headers -> do
         let maxSize = 16 * 1024 * 1024
             args = ["-q","--config","-","--silent","--show-error","--globoff","--proto","=https",
                     "--connect-timeout","8","--max-time","20","--max-filesize",show maxSize,
                     "--header","Accept: application/vnd.github+json","--header","X-GitHub-Api-Version: 2022-11-28",
-                    "--user-agent","ox0-public-curation","--output",file,"--write-out","%{http_code}"] <> method <>
+                    "--user-agent","ox0-public-curation","--header","Accept-Encoding: identity",
+                    "--dump-header",headers,"--output",file,"--write-out","%{http_code}"] <> method <>
                    ["--","https://api.github.com" <> T.unpack path]
             method = case body of
               Nothing -> ["--get"] <> concatMap (\(k,v) -> ["--data-urlencode",k <> "=" <> v]) query
@@ -82,13 +101,36 @@ fetch token body path query
         case (exit, reads status :: [(Int,String)]) of
           (ExitSuccess,[(code,"")]) | code >= 100 && code <= 599 ->
             withBinaryFile file ReadMode $ \h -> do
+              raw <- withBinaryFile headers ReadMode (`B.hGet` 131073)
+              timestamp <- round <$> getPOSIXTime
+              let pairs = map header (C.lines raw)
+                  get key = lookup key pairs >>= decimal
+                  exhausted = get "x-ratelimit-remaining" == Just 0
+                  wait = case get "retry-after" of
+                    Just d | code == 403 || code == 429 -> Just d
+                    _ | (code == 403 || code == 429) && exhausted ->
+                        fmap (\reset -> max 1 (reset - timestamp + 1)) (get "x-ratelimit-reset")
+                      | code == 429 -> Just 60
+                      | code `elem` [502,503,504] -> Just 2
+                      | otherwise -> Nothing
               bytes <- B.hGet h (maxSize+1)
-              pure $ if B.length bytes > maxSize then Left (SourceFailure "GitHub response exceeds size limit")
-                else Right (HttpReply code bytes)
-          _ -> pure (Left (SourceFailure "GitHub HTTPS request failed"))
-      pure $ either (const (Left (SourceFailure "GitHub HTTPS worker failed"))) id
-        (result :: Either IOException (Either Failure HttpReply))
-  where
+              pure $ if B.length bytes > maxSize || B.length raw > 131072
+                then (Left (SourceFailure "GitHub response exceeds size limit"),Nothing)
+                else if any (\(key,val) -> key == "content-range" ||
+                         (key == "content-encoding" && C.map lower val /= "identity")) pairs
+                  then (Left (SourceFailure "ambiguous GitHub HTTP framing"),Nothing)
+                  else (Right (HttpReply code bytes),wait)
+          _ -> pure (Left (SourceFailure "GitHub HTTPS request failed"),Nothing)
+      pure $ either (const (Left (SourceFailure "GitHub HTTPS worker failed"),Nothing)) id
+        (result :: Either IOException (Either Failure HttpReply,Maybe Int))
+    lower c | c >= 'A' && c <= 'Z' = toEnum (fromEnum c+32)
+            | otherwise = c
+    space c = c == ' ' || c == '\t' || c == '\r'
+    header raw = let (key,v)=C.break (==':') raw
+                 in (C.map lower key, C.dropWhileEnd space (C.dropWhile space (C.drop 1 v)))
+    decimal raw = case C.readInt raw of
+      Just (n,remainder) | B.null remainder && n >= 0 -> Just n
+      _ -> Nothing
     escapeConfig c | c == '\\' || c == '"' = ['\\',c]
                    | otherwise = [c]
     tokenChar c = isAsciiLower c || isAsciiUpper c || (ord c < 128 && isDigit c) || c == '_'
@@ -104,7 +146,7 @@ jsonResponse :: HttpReply -> Either Failure Response
 jsonResponse (HttpReply code bytes) = do
   required (code == 200) ("GitHub response status " <> show code)
   text <- either (const (Left (SourceFailure "GitHub response not UTF-8"))) Right (T.decodeUtf8' bytes)
-  case J.decodeStrict (T.unpack text) of
+  case decodeWire (T.unpack text) of
     J.Ok (J.JSArray x) -> pure (ResponseList x)
     J.Ok v -> ResponseObject <$> asObject v
     J.Error _ -> Left (SourceFailure "GitHub response is invalid JSON")

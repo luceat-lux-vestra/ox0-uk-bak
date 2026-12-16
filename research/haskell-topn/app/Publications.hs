@@ -22,6 +22,7 @@ import System.IO (hClose, hPutStrLn, openBinaryTempFile, stderr, withBinaryFile,
 import System.Process (readProcessWithExitCode)
 import Text.HTML.TagSoup (Tag(..), parseTags)
 import Text.XML.Light (elChildren, elName, parseXMLDoc, qName, qPrefix, qURI, strContent)
+import StrictXML (strictXml)
 
 data Origin = Origin
   { label :: Text, host :: Text, feedPath :: Text, writing :: Bool } deriving (Eq, Show)
@@ -156,6 +157,11 @@ previewUpdates = do
                           go getHtml rest (failures + 1)
         missing failures = hPutStrLn stderr (T.unpack (label o) <> ": no admitted entry (" <> show failures <> " tried)") >> pure Nothing
 
+checkMedia :: String -> Text -> IO (Either String Text)
+checkMedia kind txt
+  | kind == "rss" = do valid <- strictXml txt; pure (if valid then Right txt else Left "malformed public XML or DTD")
+  | otherwise = pure (Right txt)
+
 fetch :: String -> Double -> Text -> IO (Either String Text)
 fetch kind timeout url = do
   tmp <- getTemporaryDirectory
@@ -172,8 +178,8 @@ fetch kind timeout url = do
       then pure (Left ("HTTP/media rejected (" <> take 3 status <> ")"))
       else withBinaryFile path ReadMode $ \input -> do
         bytes <- B.hGet input (maxBytes + 1)
-        pure $ if B.length bytes > maxBytes then Left "body exceeds byte limit" else
-          either (const (Left "expected UTF-8")) Right (T.decodeUtf8' bytes)
+        if B.length bytes > maxBytes then pure (Left "body exceeds byte limit") else
+          either (const (pure (Left "expected UTF-8"))) (checkMedia kind) (T.decodeUtf8' bytes)
   pure $ either (const (Left "HTTP worker failed")) id (outcome :: Either IOException (Either String Text))
 
 fetchMarketplace :: Text -> IO (Either String Text)

@@ -26,6 +26,10 @@ main = do
   check "metadata ID, branch and stars" (repositoryId repo == 12 && defaultBranch repo == "main" && starCount repo == Just 5)
   verified <- stableReleases normal repo >>= either (die . show) pure
   check "draft ignored, stable admitted" (map releaseId verified == [1])
+  decimalId <- repository (client ("{\"id\":12.0," <> B.drop 9 metadata) "[]") slug (Just 12)
+  check "wire decimals are not repository integer identities" (isLeft decimalId)
+  duplicateNested <- repository (client ("{\"unused\":{\"dup\":1,\"dup\":2}," <> B.drop 1 metadata) "[]") slug (Just 12)
+  check "duplicate JSON fields rejected even when nested" (isLeft duplicateNested)
   badId <- repository normal slug (Just 11)
   check "repository transfer or ID mismatch fails closed" (case badId of Left (VisibilityFailure _) -> True; _ -> False)
   secret <- repository (client "{}" "[]") slug (Just 12)

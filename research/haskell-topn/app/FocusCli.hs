@@ -11,6 +11,7 @@ import Data.Time (UTCTime, getCurrentTime, utctDay)
 import System.Exit (die)
 import System.IO (IOMode(ReadMode),withBinaryFile)
 import qualified Text.JSON as J
+import WireJson (decodeWire)
 import CurationRank
 import FocusSource
 import qualified GitHubEvidence as GitHub
@@ -23,7 +24,7 @@ readPolicy path = do
   raw <- withBinaryFile path ReadMode (\h -> B.hGet h 262145)
   if B.length raw > 262144 then die "policy exceeds 256 KiB" else pure ()
   str <- either (const (die "policy not UTF-8")) (pure . T.unpack) (T.decodeUtf8' raw)
-  case J.decodeStrict str of
+  case decodeWire str of
     J.Ok x -> pure x
     J.Error _ -> die "invalid JSON policy"
 

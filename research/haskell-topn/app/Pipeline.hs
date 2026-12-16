@@ -2,6 +2,7 @@
 module Pipeline (candidate, candidateWithState) where
 
 import Control.Monad (forM_, unless)
+import Control.Monad.Trans.Except (ExceptT(..), runExceptT, throwE)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Text (Text)
@@ -55,9 +56,12 @@ candidateWithState root destination statePath = do
           Nothing -> Left "Blog catalogue deadline exceeded"
           Just p -> either (Left . show) Right p)
   latest <- Publication.collectAuthority blogCheck
+  finalEligibility <- bounded "Final project visibility" (recheckProjects source owner
+    (either (const Nothing) Just focusResult) (either (const S.empty) id focused)
+    (either (const []) id featuredResult))
   let failList = [("FOCUS", either Just (const Nothing) focusRanked),
                   ("FEATURED",either Just (const Nothing) featuredResult),("NOTABLE",either Just (const Nothing) contributionsResult)]
-      fatal = or [isVisibility e | (_,Just e)<-failList]
+      fatal = either (const True) (const False) finalEligibility || or [isVisibility e | (_,Just e)<-failList]
       partial = Publication.unavailableOrigins latest
       absent = S.fromList ([k | (k,Just _)<-failList] <> ["LATEST"|length partial==3])
       mode | fatal = SafeShell
@@ -71,6 +75,7 @@ candidateWithState root destination statePath = do
       sections | fatal = Render [] [] [] [] (S.fromList ["FOCUS","FEATURED","NOTABLE","LATEST"])
                | otherwise = Render fullFocus fullFeatured fullLatest fullNotable absent
   forM_ failList (\(section,e) -> maybe (pure ()) (\reason -> hPutStrLn stderr (T.unpack section <> ": " <> show reason)) e)
+  either (hPutStrLn stderr . ("FINAL VISIBILITY: " <>) . show) pure finalEligibility
   unless (null partial) (hPutStrLn stderr ("Publication origins unavailable: " <> show partial))
   template <- T.readFile (root </> "templates" </> "index.html")
   html <- either die pure (render template sections)
@@ -80,6 +85,8 @@ candidateWithState root destination statePath = do
     _ -> pure ()
   putStrLn (J.encode (J.makeObj [("mode",J.showJSON (show mode)),("publish_ready",J.showJSON False),
     ("unavailable_origins",J.showJSON (map T.unpack partial)),
+    ("cards",J.makeObj [("focus",J.showJSON (length (focusCards sections))),("featured",J.showJSON (length (featureCards sections))),
+      ("latest",J.showJSON (length (latestCards sections))),("notable",J.showJSON (length (notableCards sections)))]),
     ("manifest",J.makeObj [(name,J.showJSON (T.unpack digest)) | (name,digest)<-M.toAscList files])]))
   where
     isVisibility (Git.VisibilityFailure _) = True
@@ -95,11 +102,33 @@ candidateWithState root destination statePath = do
       pure (choice,M.fromList [(focusFamily z,z)|z<-rows])
     mapError = either (Left . Git.SourceFailure) Right
 
+recheckProjects :: Git.Client -> Text -> Maybe (FocusPolicy,[Project],Snapshot) -> S.Set Family ->
+  [Feature.FeaturedRow] -> IO (Either Git.Failure ())
+recheckProjects client owner current active portfolio = runExceptT $ do
+  case current of
+    Just (_,projects,snapshot) -> forM_ projects $ \projectRow ->
+      if projectFamily projectRow `S.notMember` active then pure () else
+        case lookup (projectId projectRow) (observations snapshot) of
+          Nothing -> throwE (Git.VisibilityFailure "selected Focus repository not observed")
+          Just old -> do
+            new <- check (owner <> "/" <> projectSlug projectRow) (projectId projectRow)
+            unless ((Git.forked old,Git.archived old,Git.defaultBranch old) ==
+                    (Git.forked new,Git.archived new,Git.defaultBranch new))
+              (throwE (Git.VisibilityFailure "selected Focus family eligibility changed"))
+    Nothing -> pure ()
+  forM_ portfolio $ \row -> do
+    let p = Feature.project row
+    latest <- check (owner <> "/" <> Feature.repositorySlug p) (Feature.featuredId p)
+    unless (not (Git.forked latest || Git.archived latest))
+      (throwE (Git.VisibilityFailure "selected Featured repository no longer eligible"))
+  where
+    check slug ident = ExceptT (Git.repository client slug (Just ident))
+
 focusLinks :: Text -> [Feature.FeaturedProject] -> M.Map Family Text -> (Selection,M.Map Family FocusRow) -> [Card]
-focusLinks owner projects slugs (selection,rows) =
+focusLinks owner projects slugs (picked,rows) =
   [Card (M.findWithDefault slug key names) ("Completed evidence: " <> T.pack (show (completedCount row)))
          "Current Focus" ("https://github.com/" <> owner <> "/" <> slug) |
-    key<-selected selection, Just row<-[M.lookup key rows],Just slug<-[M.lookup key slugs]]
+    key<-selected picked, Just row<-[M.lookup key rows],Just slug<-[M.lookup key slugs]]
   where names = M.fromList [(Feature.featuredId p,Feature.displayName p)|p<-projects]
 
 featureCard :: Text -> Feature.FeaturedRow -> Card
