@@ -61,7 +61,7 @@ collectLocales client cfg = runExceptT $ do
       format <- get doc "encoding"
       required (format == "base64") "Blog manifest unavailable"
       content <- get doc "content"
-      let encoded = T.filter (`notElem` ("\r\n" :: String)) content
+      let encoded = T.filter (`notElem` (" \t\r\n" :: String)) content
       required (T.length encoded <= 349528) "Blog manifest exceeds size limit"
       raw <- either (const (Left (SourceFailure "invalid Blog manifest base64"))) pure
         (Base64.decode (T.encodeUtf8 encoded))

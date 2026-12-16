@@ -129,15 +129,18 @@ isEditorial value =
 
 metadataHead :: Text -> Either String ([(Text,Text)],[Tag Text],[Tag Text])
 metadataHead html = do
-  let (preamble,fromHead) = break (== TagOpen "head" []) (parseTags html)
+  let tags = parseTags html
+      (preamble,fromHead) = break (== TagOpen "head" []) tags
       (inside,endHead) = break (== TagClose "head") (drop 1 fromHead)
       -- Unlike TagSoup's flat tokens, HTML closes the head on a body element.
       headElements = ["base","link","meta","title","style","script"]
       bad (TagOpen name attrs) = name `notElem` headElements || Set.size (Set.fromList (map fst attrs)) /= length attrs ||
-        (name=="meta" && fmap T.toLower (lookup "http-equiv" attrs) == Just "refresh") ||
         (name=="meta" && maybe False (`notElem` ["utf-8","utf8"]) (fmap T.toLower (lookup "charset" attrs)))
       bad _ = False
-  unless (not (null endHead) && not (any bad inside) && not ("<![" `T.isInfixOf` html) &&
+      refresh (TagOpen name attrs) = T.toCaseFold name == "meta" &&
+        any (\(key,v) -> T.toCaseFold key == "http-equiv" && T.toCaseFold (T.strip v) == "refresh") attrs
+      refresh _ = False
+  unless (not (null endHead) && not (any bad inside) && not (any refresh tags) && not ("<![" `T.isInfixOf` html) &&
     all (\t -> case t of TagOpen n _ -> n=="html" || n=="!DOCTYPE" || n=="!doctype"; _ -> True) preamble)
       (Left "unsupported HTML metadata context")
   attrs <- exactly "document root" [a|TagOpen "html" a<-preamble]
