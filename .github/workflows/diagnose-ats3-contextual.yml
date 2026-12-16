@@ -1,0 +1,137 @@
+name: ATS3 contextual templates and generic bind
+on:
+  push:
+    branches: [diagnostics/ats3-capability]
+    paths: [.github/workflows/diagnose-ats3-contextual.yml]
+permissions:
+  contents: read
+jobs:
+  contextual:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/ATS-Xanadu
+          ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          path: source
+          persist-credentials: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            source/srcgen2/UTIL/xatsopt_tcheck00_ats2.js
+            source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit00_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          key: ats3-compiler-ubuntu2604-v2-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
+          fail-on-cache-miss: true
+      - name: Verify specialized and scoped templates and constructor-polymorphic bind
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          test "$(git -C "$XATSHOME" rev-parse HEAD)" = 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          compiler="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js"
+          checker="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck01_ats2.js"
+          runtime="$XATSHOME/srcgen2/xats2js/srcgenx/xshared/runtime"
+          sha256sum "$checker" "$compiler"
+          cd "$(mktemp -d)"
+          cat > specialize.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          #extern
+          fun<a:t0> policy_measure(x:a):sint
+          #impltmp
+          policy_measure<sint>(x) = x+1
+          #impltmp
+          policy_measure<strn>(x) = 20
+          fun<a:t0> measure_twice(x:a):sint = policy_measure<a>(x) + policy_measure<a>(x)
+          val () = printsln("SPECIALIZE=",measure_twice(4),",",measure_twice("ats"))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > scoped.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          #extern
+          fun<a:t0> local_policy(x:a):sint
+          #impltmp
+          local_policy<sint>(x) = x+1
+          fun<a:t0> inner(x:a):sint = local_policy<a>(x)
+          fun scoped(x:sint):sint =
+            inner<sint>(x) where {
+              #impltmp
+              local_policy<sint>(y) = y+100
+            }
+          val () = printsln("SCOPED=",inner<sint>(2),",",scoped(2),",",inner<sint>(2))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          sed 's/measure_twice("ats")/measure_twice(true)/' specialize.dats > missing.dats
+          cat > hkt_bind.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype maybe(a:t0) = Nothing of () | Just of a
+          fun<f:(t0)->t0><a:t0>
+          gpure(x:a, make:a->f(a)):f(a) = make(x)
+          fun<f:(t0)->t0><a:t0><b:t0>
+          gbind(xs:f(a), k:a->f(b), bindop:(f(a),a->f(b))->f(b)):f(b) = bindop(xs,k)
+          fun<a:t0><b:t0> maybe_bind(xs:maybe(a), k:a->maybe(b)):maybe(b) =
+            case+ xs of | Nothing() => Nothing() | Just(x) => k(x)
+          fun<a:t0><b:t0> list_bind(xs:list(a), k:a->list(b)):list(b) =
+            case+ xs of | list_nil() => list_nil_() | list_cons(x,rest) => list_append<b>(k(x),list_bind(rest,k))
+          fun maybe_pure(x:sint):maybe(sint) = Just(x)
+          fun list_pure(x:strn):list(strn) = list_cons_(x,list_nil_())
+          val m = gpure<maybe><sint>(42,maybe_pure)
+          val l = gpure<list><strn>("ats",list_pure)
+          val+ Just(s) = gbind<maybe><sint><strn>(m,lam(x:sint) => if x = 42 then Just("ats") else Nothing(),lam(xs:maybe(sint),k:sint->maybe(strn)) => maybe_bind<sint><strn>(xs,k))
+          val+ Nothing() = gbind<maybe><sint><strn>(Nothing(),lam(x:sint) => Just("unexpected"),lam(xs:maybe(sint),k:sint->maybe(strn)) => maybe_bind<sint><strn>(xs,k))
+          val result = gbind<list><strn><sint>(l,lam(x:strn) => if x = "ats" then list_make_2val(21,42) else list_nil_(),lam(xs:list(strn),k:strn->list(sint)) => list_bind<strn><sint>(xs,k))
+          val+ list_cons(a,rest) = result
+          val+ list_cons(b,tail) = rest
+          val+ list_nil() = tail
+          val () = printsln("HKT_BIND=",s,",",a,",",b)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          pattern='PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR'
+          verdicts=0
+          for probe in specialize scoped missing hkt_bind; do
+            echo "=== PROBE $probe ==="
+            check_exit=0
+            emit_exit=0
+            timeout 60s node --stack-size=8801 "$checker" "$probe.dats" > "$probe.check.out" 2> "$probe.check.err" || check_exit=$?
+            timeout 60s node --stack-size=8801 "$compiler" "$probe.dats" > "$probe.emit.out" 2> "$probe.emit.err" || emit_exit=$?
+            grep -E "$pattern" "$probe.check.err" "$probe.emit.err" | cut -c1-520 | sed -n '1,18p' || true
+            echo "CHECK_EXIT=$check_exit EMIT_EXIT=$emit_exit"
+            if [ "$probe" = missing ]; then
+              if grep -Eq 'F3PERR0-ERROR.*(TIMPL|D3Eerrck)' "$probe.emit.err" &&
+                 ! grep -Eq 'PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F2PERR0-ERROR' "$probe.emit.err"; then
+                echo 'MISSING_IMPLEMENTATION=EXPECTED_TEMPLATE_DIAGNOSTIC'
+              else
+                echo 'MISSING_IMPLEMENTATION=UNVERIFIED'
+                verdicts=1
+              fi
+              continue
+            fi
+            if [ "$check_exit" -ne 0 ] || [ "$emit_exit" -ne 0 ] ||
+               grep -Eq "$pattern" "$probe.check.err" "$probe.emit.err" || [ ! -s "$probe.emit.out" ]; then
+              echo "POSITIVE_BUILD_FAILURE[$probe]"
+              verdicts=1
+              continue
+            fi
+            cat "$runtime/xats2js_js1emit.js" "$runtime/srcgen2_precats.js" \
+                "$runtime/srcgen2_prelude.js" "$probe.emit.out" > "$probe.js"
+            case "$probe" in
+              specialize) expected='SPECIALIZE=10,40' ;;
+              scoped) expected='SCOPED=3,102,3' ;;
+              hkt_bind) expected='HKT_BIND=ats,21,42' ;;
+            esac
+            if node --check "$probe.js" && timeout 15s node "$probe.js" > "$probe.output" &&
+               [ "$(cat "$probe.output")" = "$expected" ]; then
+              cat "$probe.output"
+              echo "RUNTIME_MATCH[$probe]=PASS"
+            else
+              cat "$probe.output" 2>/dev/null || true
+              echo "RUNTIME_MATCH[$probe]=FAIL"
+              verdicts=1
+            fi
+          done
+          exit "$verdicts"
