@@ -79,7 +79,7 @@ fetch token body path query
               Left (SourceFailure "GitHub HTTPS worker failed") -> Just (2 ^ roundNumber)
               _ -> Nothing
       case waitFor of
-        Just seconds | roundNumber < 2 && seconds+slept <= 90 ->
+        Just seconds | roundNumber < 2 && seconds <= 90-slept ->
           threadDelay (seconds*1000000) >> attempt (roundNumber+1) (seconds+slept)
         _ -> pure result
     fetchOnce = do

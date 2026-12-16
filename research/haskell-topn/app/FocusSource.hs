@@ -200,6 +200,7 @@ decodeFocusPolicy input = do
     <*> int fo "recent_days" <*> int fo "minimum_completed" <*> scalar fo "daily_cap"
     <*> scalar fo "active_day_weight" <*> int fo "open_limit" <*> pure (M.fromList weighted)
     <*> scalar fo "switch_margin" <*> int fo "confirm_days"
+  required (focusSlots f > 0 && focusSlots f <= focusCardLimit) "invalid Focus card slots"
   entries <- case M.lookup "projects" o of
     Just (J.JSArray xs) | length xs <= 100 -> traverse asObject xs
     _ -> Left (SourceFailure "invalid project catalogue")

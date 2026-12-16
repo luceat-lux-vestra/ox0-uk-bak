@@ -40,6 +40,7 @@ libraries. From the repository root:
 root="$PWD"
 preview_root="$(mktemp -d)"
 cd research/haskell-topn
+cabal update
 cabal build exe:ox0-haskell-topn
 exe="$(cabal list-bin exe:ox0-haskell-topn)"
 "$exe" validate-site "$root" --stage "$preview_root/public"

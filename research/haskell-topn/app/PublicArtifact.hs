@@ -2,10 +2,11 @@
 {-# LANGUAGE ForeignFunctionInterface #-}
 {-# LANGUAGE OverloadedStrings #-}
 module PublicArtifact
-  ( Card(..), Presentation(..), Render(..), render, stageRendered, artifactManifest, validateManifest, digestBytes, renderedManifest
+  ( Card(..), Presentation(..), Render(..), render, stageRendered, stageRenderedChecked, artifactManifest, validateManifest, digestBytes, renderedManifest
   ) where
 
-import Control.Exception (bracket, bracketOnError)
+import Control.Exception (bracket, bracketOnError, mask_, onException)
+import CurationRank (focusCardLimit, featuredCardLimit, notableCardLimit, captionLimit)
 import Control.Monad (forM, forM_, unless, when)
 import qualified Crypto.Hash.SHA256 as SHA256
 import qualified Data.ByteString as B
@@ -16,7 +17,7 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
 import SiteContract
-import System.Directory (createDirectory, doesFileExist, getFileSize, listDirectory, pathIsSymbolicLink, removeDirectoryRecursive, removeFile)
+import System.Directory (createDirectory, getFileSize, listDirectory, removeDirectoryRecursive, removeFile)
 import System.IO.Error (catchIOError)
 import System.FilePath ((</>), takeDirectory)
 import System.IO (IOMode(ReadMode), hClose, openBinaryTempFile, withBinaryFile)
@@ -40,9 +41,9 @@ render :: Text -> Render -> Either String Text
 render template rows = do
   validateHtml template
   validateSlots template
-  built <- foldReplace template [("FOCUS",2,focusCards rows),
-    ("FEATURED",4,featureCards rows),("LATEST",3,latestCards rows),
-    ("NOTABLE",4,notableCards rows)]
+  built <- foldReplace template [("FOCUS",focusCardLimit,focusCards rows),
+    ("FEATURED",featuredCardLimit,featureCards rows),("LATEST",3,latestCards rows),
+    ("NOTABLE",notableCardLimit,notableCards rows)]
   validateHtml built
   pure built
   where
@@ -63,8 +64,8 @@ render template rows = do
         (Left "invalid publication availability labels")
       foldReplace (T.replace marker sectionOutput current) xs
     validateCard slot c = do
-      unless (not (T.null (caption c)) && all allowedDisplay [caption c,detail c,label c]) (Left "invalid card display text")
-      unless (T.length (caption c) <= 240 && T.length (label c) <= (if slot == "NOTABLE" then notableLabelLimit else 100) && T.length (detail c) <= 480 &&
+      unless (not (T.null (T.strip (caption c))) && all allowedDisplay [caption c,detail c,label c]) (Left "invalid card display text")
+      unless (T.length (caption c) <= captionLimit && T.length (label c) <= (if slot == "NOTABLE" then notableLabelLimit else 100) && T.length (detail c) <= 480 &&
         safeUrl (target c)) (Left "invalid card boundary")
       case presentation c of
         Basic -> pure ()
@@ -176,7 +177,15 @@ notableLabelLimit :: Int
 notableLabelLimit = 39 + 1 + 100 + T.length "Verified upstream fix · "
 
 stageRendered :: FilePath -> FilePath -> Text -> IO (M.Map FilePath Text)
-stageRendered root destination html = bracket createScratch cleanup $ \(_,scratch) -> do
+stageRendered root destination html =
+  stageRenderedChecked root destination html Nothing (\_ install -> install (pure ()))
+
+-- Check any required digest before publication, and prepare optional state
+-- while the destination is still absent. When committing both fails, move
+-- only the directory just installed back into our private scratch area.
+stageRenderedChecked :: FilePath -> FilePath -> Text -> Maybe (M.Map FilePath Text) ->
+  (M.Map FilePath Text -> (IO () -> IO ()) -> IO ()) -> IO (M.Map FilePath Text)
+stageRenderedChecked root destination html expected prepare = bracket createScratch cleanup $ \(_,scratch) -> do
   let stage = scratch </> "public"
   createDirectory stage
   B.writeFile (stage </> "index.html") (T.encodeUtf8 html)
@@ -186,7 +195,10 @@ stageRendered root destination html = bracket createScratch cleanup $ \(_,scratc
   verdict <- validateAndStage stage Nothing
   either (ioError . userError) pure verdict
   manifest <- artifactManifest stage
-  commit stage destination
+  unless (maybe True (==manifest) expected) (ioError (userError "staged public artifact changed"))
+  prepare manifest $ \save -> mask_ $ do
+    commit stage destination
+    save `onException` commit destination stage
   -- The staged bytes were hashed before the atomic no-replace rename.
   -- No post-commit read or scratch cleanup can turn success into a failed retry.
   pure manifest
@@ -223,9 +235,8 @@ commit _ _ = ioError (userError "atomic no-replace commit unavailable")
 
 boundedRegular :: FilePath -> IO B.ByteString
 boundedRegular p = do
-  file <- doesFileExist p
-  sym <- if file then pathIsSymbolicLink p else pure False
-  unless (file && not sym) (ioError (userError "invalid public artifact file"))
+  regular <- regularPublicFile p
+  unless regular (ioError (userError "invalid public artifact file"))
   bytes <- getFileSize p
   unless (bytes > 0 && bytes <= 4194304) (ioError (userError "public artifact file limit exceeded"))
   withBinaryFile p ReadMode $ \h -> do

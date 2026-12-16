@@ -1,4 +1,6 @@
-module Retention (retentionDecision) where
+module Retention (retentionDecision, rebuildRetained) where
+
+import Control.Exception (IOException, try)
 
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -39,3 +41,12 @@ retentionDecision clock withinDeadline visibilityProblem sourcesDegraded rebuild
       now <- clock
       let age = diffUTCTime now (observedAt old)
       pure (beforeDeadline && age >= 0 && age <= 48*3600)
+
+-- Invalid or superseded cached render input only disqualifies retention.
+-- Compute the current degraded artifact independently of this cache.
+rebuildRetained :: FilePath -> Text -> Render -> IO (M.Map FilePath Text)
+rebuildRetained root template snapshot = case render template snapshot of
+  Left _ -> pure M.empty
+  Right html -> do
+    result <- try (renderedManifest root html) :: IO (Either IOException (M.Map FilePath Text))
+    pure (either (const M.empty) id result)

@@ -12,7 +12,7 @@ import qualified Data.Text.IO as T
 import PublicArtifact
 import PublicVerify (liveMatches,retryLiveUntil)
 import SiteContract (publicFiles,validateAndStage)
-import System.Directory (createDirectory, getTemporaryDirectory, removeDirectoryRecursive,removeFile)
+import System.Directory (createDirectory, doesPathExist, getTemporaryDirectory, removeDirectoryRecursive,removeFile)
 import System.Exit (die)
 import System.FilePath ((</>))
 import System.IO (hClose,openBinaryTempFile)
@@ -52,6 +52,13 @@ main = do
     verify "valid long Notable repository name prevents release"
       (case render template bundle{notableCards=[card{label=longName}]} of
         Right result -> longName `T.isInfixOf` result; _ -> False)
+    let hasFailed (Left _) = True; hasFailed _ = False
+    same <- try (stageRenderedChecked "../.." output html (Just M.empty) (\_ install -> install (pure ())))
+    absentAfterMismatch <- not <$> doesPathExist output
+    verify "manifest mismatch must not install output" (hasFailed (same :: Either IOException (M.Map FilePath T.Text)) && absentAfterMismatch)
+    saveFailed <- try (stageRenderedChecked "../.." output html Nothing (\_ install -> install (ioError (userError "observation commit failed"))))
+    absentAfterStateError <- not <$> doesPathExist output
+    verify "observation commit failure must not strand output" (hasFailed (saveFailed :: Either IOException (M.Map FilePath T.Text)) && absentAfterStateError)
     manifest <- stageRendered "../.." output html
     verify "invalid manifest" (validateManifest manifest && M.keysSet manifest == S.fromList publicFiles)
     contract <- validateAndStage output Nothing

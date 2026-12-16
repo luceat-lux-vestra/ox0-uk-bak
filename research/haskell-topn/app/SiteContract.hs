@@ -1,5 +1,6 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE OverloadedStrings #-}
-module SiteContract (validateAndStage, validateHtml, validateSitemap, allowedDisplay, publicFiles) where
+module SiteContract (validateAndStage, validateHtml, validateSitemap, allowedDisplay, publicFiles, regularPublicFile) where
 
 import Control.Exception (bracketOnError)
 import Control.Monad (forM, forM_, unless, when)
@@ -11,8 +12,14 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as E
 import Data.Word (Word8)
-import System.Directory (createDirectory, doesFileExist, listDirectory, pathIsSymbolicLink, removeDirectoryRecursive)
-import System.FilePath ((</>))
+import System.Directory (createDirectory, createDirectoryIfMissing, listDirectory, removeDirectoryRecursive)
+import System.FilePath ((</>), takeDirectory)
+import System.IO.Error (catchIOError)
+#if defined(mingw32_HOST_OS)
+import System.Directory (doesFileExist, pathIsSymbolicLink)
+#else
+import System.Posix.Files (getSymbolicLinkStatus, isRegularFile)
+#endif
 import System.IO (IOMode(ReadMode), withBinaryFile)
 import Text.HTML.TagSoup (Tag(..), ParseOptions(..), parseOptions, parseTagsOptions, renderTags)
 
@@ -202,13 +209,24 @@ validateSitemap input = do
   rest <- exact canonical inner >>= exact "</loc>" >>= after "</url>" >>= after "</urlset>"
   require (T.null (strip rest)) "sitemap mismatch"
 
+-- Refuse symlinks and non-regular filesystem entries before opening them.
+regularPublicFile :: FilePath -> IO Bool
+regularPublicFile path = catchIOError check (const (pure False))
+  where
+#if defined(mingw32_HOST_OS)
+    check = do
+      exists <- doesFileExist path
+      if exists then not <$> pathIsSymbolicLink path else pure False
+#else
+    check = isRegularFile <$> getSymbolicLinkStatus path
+#endif
+
 validateAndStage :: FilePath -> Maybe FilePath -> IO (Either String ())
 validateAndStage root stage = do
   results <- forM publicFiles $ \name -> do
     let path = root </> name
-    exists <- doesFileExist path
-    symlink <- if exists then pathIsSymbolicLink path else pure False
-    if not exists || symlink then pure (Left ("missing or symlinked public file: " <> name)) else
+    regular <- regularPublicFile path
+    if not regular then pure (Left ("missing or non-regular public file: " <> name)) else
       withBinaryFile path ReadMode $ \h -> do
         let maxSize = 4 * 1024 * 1024
         bytes <- B.hGet h (maxSize+1)
@@ -227,7 +245,7 @@ validateAndStage root stage = do
     Left why -> pure (Left why)
     Right files -> case stage of
       Nothing -> pure (Right ())
-      Just dst -> bracketOnError (createDirectory dst) (const (removeDirectoryRecursive dst)) $ \_ -> do
+      Just dst -> bracketOnError (createDirectoryIfMissing True (takeDirectory dst) >> createDirectory dst) (const (removeDirectoryRecursive dst)) $ \_ -> do
         forM_ files $ \(name,bytes) -> B.writeFile (dst </> name) bytes
         actual <- listDirectory dst
         unless (S.fromList actual == S.fromList publicFiles) (ioError (userError "unexpected artifact contents"))

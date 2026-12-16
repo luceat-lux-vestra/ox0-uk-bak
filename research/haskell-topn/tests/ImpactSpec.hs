@@ -4,6 +4,7 @@ module Main (main) where
 import Control.Monad (unless)
 import Data.Either (isLeft)
 import qualified Data.Map.Strict as M
+import qualified Data.Text as T
 import Data.Time (UTCTime)
 import GitHubEvidence
 import ImpactSource
@@ -30,6 +31,13 @@ main = do
       provide dataRow slug num =
         if slug == "sample/upstream" && num == 43 then pure (Right dataRow) else die "unexpected closure binding"
       verify s b = unless b (die s)
+  config <- T.pack <$> readFile "../../config/curation.json"
+  let decode t = case J.decodeStrict (T.unpack t) of
+        J.Ok v -> decodeImpactPolicy v
+        J.Error e -> Left (SourceFailure e)
+  verify "shipped Notable policy no longer fits" (not (isLeft (decode config)))
+  verify "Notable slots must fit the rendered section" (isLeft (decode (T.replace "\"report_slots\": 3" "\"report_slots\": 4" config)))
+  verify "Notable title exceeds public caption bound" (isLeft (decode (T.replace "\"max_title_chars\": 240" "\"max_title_chars\": 241" config)))
   fixed <- verifiedFix (provide positive) p whenNow "sample/upstream" issue
   verify "provider-authoritative closure not recognized" (fmap (fmap fixUrl) fixed == Right (Just "https://github.com/sample/upstream/pull/78"))
   let privateChange=M.insert "isPrivate" (J.JSBool True) positive
