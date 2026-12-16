@@ -59,7 +59,7 @@ jobs:
           cat > macdef_lisp.dats <<'ATS'
           #include "prelude/HATS/prelude_dats.hats"
           #include "prelude/HATS/prelude_JS_dats.hats"
-          macdef square_mac (x) = ,(x) * ,(x)
+          #macdef square_mac (x) = `,(x) * ,(x)
           fun square_fun (i: sint): sint = square_mac(i)
           val () = printsln("MACDEF=",square_fun(7))
           val () = console_log(the_print_store_flush((*void*)))
@@ -68,7 +68,7 @@ jobs:
           cat > macdef_plain.dats <<'ATS'
           #include "prelude/HATS/prelude_dats.hats"
           #include "prelude/HATS/prelude_JS_dats.hats"
-          macdef square_mac (x) = x * x
+          #macdef square_mac (x) = x * x
           fun square_fun (i: sint): sint = square_mac(i)
           val () = printsln("MACDEF=",square_fun(7))
           val () = console_log(the_print_store_flush((*void*)))
@@ -137,14 +137,14 @@ jobs:
           val () = printsln("FNX=",count(10))
           val () = console_log(the_print_store_flush((*void*)))
           ATS
-          # Exception constructor and try-with handler in the compiler's own active
-          # DATA/mytryw.dats form (handler pattern without tilde).
+          # Exception constructor and try-with handler closed with endtry (the
+          # parser's pq_ENDTRY accepts T_ENDTRY only; a bare end is not consumed).
           cat > excptcon_a.dats <<'ATS'
           #include "prelude/HATS/prelude_dats.hats"
           #include "prelude/HATS/prelude_JS_dats.hats"
           excptcon DivExn
           fun trydiv(x: sint, y: sint): sint =
-          try ((*void*)); (if y = 0 then $raise DivExn() else x / y) with DivExn() => ~1 end
+          try ((*void*)); (if y = 0 then $raise DivExn() else x / y) with DivExn() => 0 - 1 endtry
           val () = printsln("EXN=",trydiv(10,2),",",trydiv(10,0))
           val () = console_log(the_print_store_flush((*void*)))
           ATS
@@ -155,7 +155,7 @@ jobs:
           #include "prelude/HATS/prelude_JS_dats.hats"
           excptcon MsgExn of sint
           fun catchmsg(): sint =
-          try ((*void*)); $raise MsgExn(42) with ~MsgExn(m) => m end
+          try ((*void*)); $raise MsgExn(42) with ~MsgExn(m) => m endtry
           val () = printsln("EXN_MSG=",catchmsg())
           val () = console_log(the_print_store_flush((*void*)))
           ATS
