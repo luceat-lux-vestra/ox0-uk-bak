@@ -18,6 +18,7 @@ import qualified Text.JSON as J
 import CurationRank hiding (marketplace)
 import GitHubEvidence hiding (Release)
 import WireJson (decodeWire)
+import SiteContract (allowedPublicDisplay)
 
 data FeaturedProject = FeaturedProject
   { featuredId :: Integer, repositorySlug :: Text, displayName :: Text, description :: Text
@@ -170,8 +171,8 @@ decodeFeaturedPolicy v = do
       repo <- get "name" p
       name <- get "display_name" p
       about <- get "description" p
-      required (not (T.null (T.strip name)) && T.length name <= nameLimit && T.length about <= descriptionLimit)
-        "Featured text exceeds configured limits"
+      required (not (T.null (T.strip name)) && T.length name <= nameLimit && T.length about <= descriptionLimit &&
+        all allowedPublicDisplay [name,about]) "Featured text outside public display contract"
       maybeMarket <- case (M.lookup "marketplace_xml_id" p,M.lookup "marketplace_id" p) of
         (Nothing,Nothing) -> pure Nothing
         _ -> Just <$> ((,) <$> get "marketplace_xml_id" p <*> getN "marketplace_id" p)

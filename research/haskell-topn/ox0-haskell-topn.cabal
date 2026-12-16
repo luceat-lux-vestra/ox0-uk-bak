@@ -85,10 +85,12 @@ test-suite github-evidence
   type: exitcode-stdio-1.0
   main-is: GitHubEvidenceSpec.hs
   hs-source-dirs: tests, app
-  other-modules: FeaturedSource, GitHubEvidence, WireJson
+  other-modules: FeaturedSource, GitHubEvidence, WireJson, SiteContract, BlogCatalogue
   default-language: Haskell2010
   ghc-options: -Wall
-  build-depends: base >= 4.21 && < 4.22, bytestring, containers, directory, json == 0.11, ox0-haskell-topn, process, text, time, transformers
+  build-depends: base >= 4.21 && < 4.22, base64-bytestring == 1.2.1.0, bytestring, containers, directory, filepath, json == 0.11, ox0-haskell-topn, process, tagsoup == 0.14.8, text, time, transformers
+  if !os(windows)
+    build-depends: unix
 
 test-suite focus-source
   type: exitcode-stdio-1.0
