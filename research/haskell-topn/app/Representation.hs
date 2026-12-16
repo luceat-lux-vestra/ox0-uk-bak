@@ -21,6 +21,7 @@ validateHeaders media wire = do
     status:headers | is200 status -> M.fromListWith (++) <$> traverse field headers
     _ -> Left (Transport "public source requires full HTTP 200")
   require (M.notMember "content-range" fields) "partial public response"
+  require (media /= Article || M.notMember "refresh" fields) "HTML response has a browser refresh redirect"
   let codings = fieldsFor "content-encoding" fields
       lengths = fieldsFor "content-length" fields
       transfer = fieldsFor "transfer-encoding" fields

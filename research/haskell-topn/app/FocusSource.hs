@@ -90,9 +90,15 @@ prIdentity row = do
 prAuthor :: Object -> Either Failure Text
 prAuthor x = T.toCaseFold <$> (fieldObject x "user" >>= (`fieldText` "login"))
 
+-- A family is identified by its renderable product repository; support repos
+-- may contribute to that family, but cannot stand in for the product.
+productAnchored :: Project -> Bool
+productAnchored p = projectRole p /= ProductRole || projectId p == projectFamily p
+
 collectFocus :: Client -> Rules R -> Text -> FocusPolicy -> [Project] -> UTCTime -> IO (Either Failure Snapshot)
 collectFocus client rules owner policy projects now = runExceptT $ do
   need (not (T.null owner) && S.size (S.fromList (map projectId projects)) == length projects) "invalid focus catalogue"
+  need (all productAnchored projects) "Focus product must anchor its own repository family"
   initial <- forM projects (\p -> do x <- meta p; pure (p,x))
   let families = S.fromList [projectId p | (p,x)<-initial, projectRole p == ProductRole, usable x]
   entries <- fmap concat $ forM initial $ \(p,x) ->
@@ -206,6 +212,7 @@ decodeFocusPolicy input = do
         _ -> Left (SourceFailure "unknown repository role")
       row <- Project <$> fieldNumber e "id" <*> fieldNumber e "family" <*> fieldText e "name" <*> pure kind
       required (projectId row > 0 && projectFamily row > 0) "invalid catalogue ID"
+      required (productAnchored row) "Focus product must anchor its own repository family"
       pure [row]
   patterns <- fieldObject o "classification"
   rules <- traverse (\k -> (,) k <$> fieldText patterns k)

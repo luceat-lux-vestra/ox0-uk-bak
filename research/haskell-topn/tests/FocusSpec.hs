@@ -68,6 +68,10 @@ main = do
       starts a b = take (length a) b == a
       suffixes [] = [[]]
       suffixes s@(_:rest) = s:suffixes rest
+  invalid <- collectFocus (\_ _ -> die "malformed product catalogue made GitHub requests")
+    rules ownerName policy [project{projectFamily=11}] today
+  check "an unanchored product family was silently accepted"
+    (invalid == Left (SourceFailure "Focus product must anchor its own repository family"))
   normal <- exercise False >>= either (die . show) pure
   check "expected stable candidate with classified activity" (eligible normal == S.singleton 10 && map eventKind (observed normal) == [Merged])
   changed <- exercise True

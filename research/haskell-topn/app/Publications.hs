@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- Publication transport and admission for the isolated Haskell preview.
-module Publications (Origin(..), Update(..), parseFeed, admit, previewUpdates, origins, fetchMarketplace, collectAuthority, PublicationResult(..)) where
+module Publications (Origin(..), Update(..), parseFeed, admit, previewUpdates, origins, fetchMarketplace, collectAuthority, PublicationResult(..), publicationDate, rankPublications) where
 
 import BoundedSelection (takeDistinctBy)
 import Control.Exception (IOException, bracket, try)
@@ -235,12 +235,11 @@ collectAuthority :: IO (Either String (M.Map Text Text)) -> IO PublicationResult
 collectAuthority readCatalogue = do
   now <- getCurrentTime
   rows <- mapM (one now) origins
-  let ordered = sortOn (\(priority,item) -> (Down priority,label (origin item),articleUrl item))
-        (concat [x | (_,Right x)<-rows])
+  let ordered = rankPublications (concat [x | (_,Right x)<-rows])
       failureNames = [label o | (o,Left _) <- rows]
-  pure (PublicationResult (map snd (takeDistinctBy (label . origin . snd) (articleUrl . snd) 3 ordered)) failureNames)
+  pure (PublicationResult (takeDistinctBy (label . origin) articleUrl 3 ordered) failureNames)
   where
-    one :: UTCTime -> Origin -> IO (Origin,Either String [(UTCTime,Update)])
+    one :: UTCTime -> Origin -> IO (Origin,Either String [Update])
     one now o = do
       start <- getMonotonicTimeNSec
       let deadline = start + 120*1000000000
@@ -276,7 +275,7 @@ collectAuthority readCatalogue = do
               Left (NotArticle _) -> submit o now get deadline rows cached rest
               Left (Transport why) -> pure (Left why)
               Right html ->
-                case confirmedMetadata html of
+                case confirmedMetadata o html of
                   Left _ -> submit o now get deadline rows cached rest
                   Right (lang,canonicalLink,ogUrl,dates)
                     | not (isEditorial (T.unwords (T.words title))) ||
@@ -291,23 +290,34 @@ collectAuthority readCatalogue = do
                         case proof of
                           Left reason -> pure (Left reason)
                           Right (matched,nextCache) ->
-                            let date = parseRssTime feedDate
-                                eligibleDate = if length dates > 1 then Nothing else case dates of
-                                  [exact] -> Just (exact,Just exact)
-                                  [] -> fmap (\d -> (d,if writing o then Just d else Nothing)) date
-                                  _ -> Nothing
-                            in case eligibleDate of
-                              Just (ordering,displayDate) | matched && ordering <= now ->
-                                submit o now get deadline ((ordering,Update o (T.unwords (T.words title)) url displayDate lang):rows) nextCache rest
+                            case publicationDate now o feedDate dates of
+                              Just displayDate | matched ->
+                                submit o now get deadline (Update o (T.unwords (T.words title)) url displayDate lang:rows) nextCache rest
                               _ -> submit o now get deadline rows nextCache rest
+
+-- Quartz feed timestamps are rebuild times, not article timestamps. Keep the
+-- source's declared order for undated articles and do not invent a cross-feed
+-- date. Writing admits only an authoritative, non-future RSS publication date.
+publicationDate :: UTCTime -> Origin -> Text -> [UTCTime] -> Maybe (Maybe UTCTime)
+publicationDate now source rawFeed pageDates
+  | writing source = parseRssTime rawFeed >>= admitDate
+  | otherwise = case pageDates of
+      [] -> Just Nothing
+      [t] -> admitDate t
+      _ -> Nothing
+  where
+    admitDate t = if t <= now then Just (Just t) else Nothing
+
+rankPublications :: [Update] -> [Update]
+rankPublications = sortOn (\item -> (Down (publishedAt item), label (origin item)))
 
 parseRssTime :: Text -> Maybe UTCTime
 parseRssTime raw = case parseTimeM False defaultTimeLocale "%a, %d %b %Y %H:%M:%S GMT" (T.unpack raw) of
   Just x -> Just x
   Nothing -> parseTimeM False defaultTimeLocale "%a, %d %b %Y %H:%M:%S %z" (T.unpack raw)
 
-confirmedMetadata :: Text -> Either String (Text,Maybe Text,Maybe Text,[UTCTime])
-confirmedMetadata html = do
+confirmedMetadata :: Origin -> Text -> Either String (Text,Maybe Text,Maybe Text,[UTCTime])
+confirmedMetadata source html = do
   let tags = parseTags html
       (preamble,fromHead) = break (== TagOpen "head" []) tags
       (inside,endHead) = break (== TagClose "head") (drop 1 fromHead)
@@ -329,8 +339,8 @@ confirmedMetadata html = do
   unless (length hrefs <= 1 && length (meta "og:url") <= 1) (Left "ambiguous canonical metadata")
   -- Only head-owned publication metadata is accepted here. If another
   -- source of publication dates is present, don't guess at its ownership.
-  unless (null visibleDate) (Left "publication date ownership not confirmed")
-  dates <- traverse pageTime (meta "article:published_time" <> meta "datePublished")
+  unless (writing source || null visibleDate) (Left "publication date ownership not confirmed")
+  dates <- if writing source then pure [] else traverse pageTime (meta "article:published_time" <> meta "datePublished")
   pure (lang,listToMaybe hrefs,listToMaybe (meta "og:url"),Set.toList (Set.fromList dates))
   where
     pageTime input =

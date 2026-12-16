@@ -3,7 +3,7 @@ name: Pages
 on:
   pull_request:
   push:
-    branches: [main, diagnostics/haskell-curation-cutover]
+    branches: [main]
   schedule:
     - cron: '27 3 * * *'
   workflow_dispatch:
@@ -44,6 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           test -z "$(git -C ../.. ls-files '*.py')"
+          (cd ../..; bash research/haskell-topn/tests/verify-workflow.sh)
           cabal update
           cabal build exe:ox0-haskell-topn
           cabal test topn-contract site-contract focus-source curation-rank publications-contract github-evidence artifact-contract observation-state impact-source --test-show-details=direct
@@ -57,58 +58,13 @@ jobs:
             sha256sum curation revision > SHA256SUMS
           )
       - name: Save exact executable for this run attempt
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/diagnostics/haskell-curation-cutover')
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ox0-binary-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ox0-binary
           if-no-files-found: error
           retention-days: 1
-
-  qualify_cutover:
-    name: Read-only Haskell cutover acceptance
-    if: github.repository == 'luceat-lux-vestra/ox0-uk' && github.ref == 'refs/heads/diagnostics/haskell-curation-cutover'
-    needs: validate
-    runs-on: ubuntu-latest
-    timeout-minutes: 28
-    permissions:
-      contents: read
-      pull-requests: read
-      issues: read
-    steps:
-      - name: Checkout exact source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Read exact executable for this run attempt
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: ox0-binary-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ox0-binary
-      - name: Validate isolated release chain
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          bash scripts/verify-native-artifact.sh "$RUNNER_TEMP/ox0-binary" "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT"
-          exe="$RUNNER_TEMP/ox0-binary/curation"
-          state="$RUNNER_TEMP/ox0-acceptance-state.json"
-          output="$RUNNER_TEMP/ox0-acceptance-public"
-          runtime=$(mktemp -d)
-          ln -s "$(command -v curl)" "$runtime/curl"
-          if "$exe" refresh-pages "$GITHUB_WORKSPACE" "$output" "$state"; then
-            echo 'Publisher accepted a non-main ref.' >&2
-            exit 1
-          fi
-          test ! -e "$output"
-          test ! -e "$state"
-          PATH="$runtime" "$exe" candidate "$GITHUB_WORKSPACE" "$output" --state "$state" > "$RUNNER_TEMP/ox0-acceptance.json"
-          "$exe" validate-site "$output"
-          test "$(LC_ALL=C ls -1A "$output")" = $'index.html\nrobots.txt\nsitemap.xml\nstyles.css'
-          jq -e '.mode=="Fresh" and .publish_ready==false and .cards=={"focus":2,"featured":4,"latest":3,"notable":4} and (.unavailable_origins|length)==0' "$RUNNER_TEMP/ox0-acceptance.json"
-          jq -e --slurpfile candidate "$RUNNER_TEMP/ox0-acceptance.json" '.schema==3 and .files==$candidate[0].manifest and (.cards.focus|length)==2 and (.cards.latest|length)==3' "$state"
-          jq -c '{mode,cards,unavailable_origins,publish_ready}' "$RUNNER_TEMP/ox0-acceptance.json"
-          bash research/haskell-topn/tests/verify-workflow.sh
 
   refresh:
     name: Refresh public curation
@@ -128,7 +84,7 @@ jobs:
       attempt: ${{ steps.attempt.outputs.value }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Verify current main
@@ -142,7 +98,7 @@ jobs:
         run: printf 'value=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Restore previous public observation
         continue-on-error: true
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/ox0-curation-state/state.json
           key: ox0-curation-native-v3-${{ github.run_id }}-${{ github.run_attempt }}
@@ -165,13 +121,13 @@ jobs:
       - name: Persist successful observation only
         continue-on-error: true
         if: steps.refresh.outputs.fresh == 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/ox0-curation-state/state.json
           key: ox0-curation-native-v3-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Upload changed public artifact
         if: steps.refresh.outputs.deploy == 'true'
-        uses: actions/upload-pages-artifact@v5.0.0
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-${{ github.run_attempt }}
           path: ${{ steps.refresh.outputs.public_path }}
@@ -203,7 +159,7 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5.0.1
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
 
@@ -218,12 +174,14 @@ jobs:
     steps:
       - name: Check publication gate
         env:
+          GH_TOKEN: ${{ github.token }}
           REFRESH_RESULT: ${{ needs.refresh.result }}
           DEPLOY_RESULT: ${{ needs.deploy.result }}
           DEPLOY_REQUIRED: ${{ needs.refresh.outputs.deploy }}
           REFRESH_ATTEMPT: ${{ needs.refresh.outputs.attempt }}
         run: |
           test "$GITHUB_REF" = refs/heads/main
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           test "$REFRESH_RESULT" = success
           test "$REFRESH_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
           if [ "$DEPLOY_REQUIRED" = true ]; then
@@ -252,8 +210,10 @@ jobs:
           "$RUNNER_TEMP/ox0-binary/curation" verify-live "$RUNNER_TEMP/expected-manifest.json" 480
       - name: Surface degraded refresh even after safe publication
         env:
+          GH_TOKEN: ${{ github.token }}
           FRESH: ${{ needs.refresh.outputs.fresh }}
           MODE: ${{ needs.refresh.outputs.mode }}
         run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           printf 'CURATION_MODE=%s\n' "$MODE"
           test "$FRESH" = true

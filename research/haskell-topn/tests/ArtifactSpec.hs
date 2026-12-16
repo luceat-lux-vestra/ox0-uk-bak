@@ -4,13 +4,13 @@ module Main (main) where
 import Control.Exception (IOException,bracket,try)
 import Control.Monad (unless)
 import qualified Data.ByteString as B
-import Data.IORef (newIORef,atomicModifyIORef')
+import Data.IORef (newIORef,readIORef,modifyIORef',atomicModifyIORef')
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import qualified Data.Text as T
 import qualified Data.Text.IO as T
 import PublicArtifact
-import PublicVerify (liveMatches)
+import PublicVerify (liveMatches,retryLiveUntil)
 import SiteContract (publicFiles,validateAndStage)
 import System.Directory (createDirectory, getTemporaryDirectory, removeDirectoryRecursive,removeFile)
 import System.Exit (die)
@@ -62,4 +62,23 @@ main = do
     late <- liveMatches (atomicModifyIORef' clock (\n -> (n+1,n)))
       (\name _ -> Just <$> B.readFile (output </> name)) 2 manifest
     verify "late public byte equality accepted" (not late)
+    let tick = 10 * 1000000000
+        runPropagation mismatchRounds deadline = do
+          elapsed <- newIORef 0
+          requested <- newIORef (0 :: Int)
+          let sleep = modifyIORef' elapsed (+tick)
+              fetch name _ = do
+                modifyIORef' requested (+1)
+                roundClock <- readIORef elapsed
+                if roundClock < mismatchRounds * tick
+                  then pure (Just (B.pack [1,2]))
+                  else Just <$> B.readFile (output </> name)
+          ok <- retryLiveUntil (readIORef elapsed) sleep fetch deadline manifest
+          (,,) ok <$> readIORef elapsed <*> readIORef requested
+    afterFiveStale <- runPropagation 5 (48*tick)
+    verify "five stale responses exhausted an eight-minute deadline"
+      (afterFiveStale == (True,5*tick,5+length publicFiles))
+    stillStale <- runPropagation 6 (6*tick)
+    verify "persistent stale reads were accepted or retried past deadline"
+      (stillStale == (False,5*tick,6))
     putStrLn "PASS: native renderer, exact four files, atomic no-replace, public hash deadlines"

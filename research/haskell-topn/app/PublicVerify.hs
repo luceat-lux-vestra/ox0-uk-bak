@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
-module PublicVerify (verifyFile, verifyLive, liveMatches) where
+module PublicVerify (verifyFile, verifyLive, liveMatches, retryLiveUntil) where
 
 import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, bracket, try)
@@ -38,19 +38,27 @@ liveMatches clock request deadline expected
         if after < deadline && maybe False ((==want) . digestBytes) raw
           then go xs else pure False
 
+-- Retry within the caller's monotonic deadline. A fast stale response must
+-- not use up an unrelated attempt count before the CDN has had time to settle.
+retryLiveUntil :: Clock -> IO () -> ReadFileAt -> Integer -> M.Map FilePath T.Text -> IO Bool
+retryLiveUntil clock waitBetween request deadline expected
+  | not (validateManifest expected) = pure False
+  | otherwise = go
+  where
+    go = do
+      matches <- liveMatches clock request deadline expected
+      after <- clock
+      if matches then pure True
+        else if after + 10 * 1000000000 >= deadline then pure False
+        else waitBetween >> go
+
 verifyLive :: Integer -> M.Map FilePath T.Text -> IO Bool
 verifyLive seconds expected
   | seconds <= 0 || seconds > 600 || not (validateManifest expected) = pure False
   | otherwise = do
       start <- mono
-      let deadline=start+seconds*1000000000
-          go n = do
-            matches <- liveMatches mono fetchLive deadline expected
-            after <- mono
-            if matches then pure True
-              else if n >= (5::Int) || after+10*1000000000 >= deadline then pure False
-              else threadDelay (10*1000000) >> go (n+1)
-      go 1
+      retryLiveUntil mono (threadDelay (10 * 1000000)) fetchLive
+        (start + seconds * 1000000000) expected
 
 verifyFile :: FilePath -> Integer -> IO ()
 verifyFile manifestPath seconds = do

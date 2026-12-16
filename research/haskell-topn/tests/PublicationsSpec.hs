@@ -70,4 +70,25 @@ main = do
   checkHttp "HTML attachment disqualified" (case validateHeaders Article (heads "Content-Type: text/html\r\nContent-Disposition: attachment; filename=\"x.html\"\r\n") of Left (NotArticle _) -> True; _ -> False)
   checkHttp "explicit non-UTF response rejected" (isLeft (validateHeaders Feed (heads "Content-Type: application/rss+xml; charset=windows-1252\r\n")))
   checkHttp "unclear compression disqualified" (isLeft (validateHeaders Feed (heads "Content-Encoding:\r\n")))
-  putStrLn "PASS: 29 publication and HTTP representation checks"
+  checkHttp "case-insensitive HTTP Refresh is not valid article evidence"
+    (isLeft (validateHeaders Article (heads "Content-Type: text/html\r\nReFrEsH: 0;url=https://example.invalid/\r\n")))
+  let [knowledge,_,writingSource] = origins
+      exactPageDate = read "2026-12-10 00:00:00 UTC" :: UTCTime
+      otherPageDate = read "2026-12-11 00:00:00 UTC" :: UTCTime
+      fixtureNow = read "2026-12-16 00:00:00 UTC" :: UTCTime
+      feedDate = "Sat, 12 Dec 2026 00:00:00 GMT"
+      make undatedUrl date = Update knowledge "Title" undatedUrl date "en"
+  check "Writing uses the RSS date even when the HTML date disagrees"
+    (publicationDate fixtureNow writingSource feedDate [exactPageDate] ==
+      Just (Just (read "2026-12-12 00:00:00 UTC")))
+  check "Writing must not use a page date as a substitute for absent RSS date"
+    (publicationDate fixtureNow writingSource "" [exactPageDate] == Nothing)
+  check "Quartz rebuild dates must not be treated as publication dates"
+    (publicationDate fixtureNow knowledge feedDate [] == Just Nothing)
+  check "Quartz page date is authoritative and conflicting page dates fail closed"
+    (publicationDate fixtureNow knowledge feedDate [exactPageDate] == Just (Just exactPageDate) &&
+      publicationDate fixtureNow knowledge feedDate [exactPageDate,otherPageDate] == Nothing)
+  check "Undated Quartz candidates preserve feed order rather than sorting by URL"
+    (map articleUrl (rankPublications [make "z" Nothing,make "a" Nothing,make "m" (Just exactPageDate)]) ==
+      ["m","z","a"])
+  putStrLn "PASS: publication admission, date authority, feed ordering and HTTP representation checks"
