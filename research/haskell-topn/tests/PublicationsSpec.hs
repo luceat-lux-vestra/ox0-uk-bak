@@ -5,6 +5,7 @@ import Data.Either (isLeft)
 import qualified Data.Text as T
 import Data.Time (UTCTime)
 import Publications
+import Representation (Media(..),EvidenceFailure(..),validateHeaders)
 import System.Exit (die)
 
 main :: IO ()
@@ -34,12 +35,16 @@ main = do
   liveKnowledge <- either die pure (estimate k u valid (html "ko" u "<meta property='og:title' content='Proof &amp; bounds · EK'>"))
   check "decoded editorial title" (headline liveKnowledge == "Proof & bounds")
   check "Quartz timestamp is not publication evidence" (publishedAt liveKnowledge == Nothing)
+  let encoded = "https://ek.ox0.uk/concepts/%EA%B0%80"
+  check "percent-encoded public path carries a verified English title" (case estimate k encoded valid (html "ko" encoded "") of Right x -> articleUrl x == encoded; _ -> False)
   liveWriting <- either die pure (estimate b bu valid (html "en" bu ""))
   check "Ghost timestamp is parsed" (publishedAt liveWriting == Just (read "2026-12-14 08:30:51 UTC"))
   let knownBad :: [(String, Either String Update)]
       knownBad =
         [ ("foreign target", estimate k "https://unrelated.invalid/x" valid (html "ko" u ""))
         , ("dot segment", estimate k "https://ek.ox0.uk/x/../y" valid (html "en" u ""))
+        , ("encoded dot segments", estimate k "https://ek.ox0.uk/x/%2e%2e/y" valid (html "en" u ""))
+        , ("double-encoded path", estimate k "https://ek.ox0.uk/x/%252e" valid (html "en" u ""))
         , ("canonical mismatch", estimate k u valid (html "ko" (u <> "changed") ""))
         , ("inert canonical", estimate k u valid (html "ko" u "<template><meta property='og:title' content='fake'></template>"))
         , ("duplicate canonical", estimate k u valid (html "ko" u ("<link rel='canonical' href='" <> u <> "'>")))
@@ -55,4 +60,14 @@ main = do
   check "DTD rejected" (isLeft (parseFeed ("<!DOCTYPE rss>" <> rss (row u valid))))
   check "multiple channels rejected" (isLeft (parseFeed "<rss><channel/><channel/></rss>"))
   check "oversized feed rejected" (isLeft (parseFeed (rss (T.concat (replicate 101 (row u valid))))))
-  putStrLn "PASS: 18 publication contract checks"
+  let heads extra = "HTTP/2 200\r\n" <> extra <> "\r\n"
+      checkHttp text result = check text result
+  checkHttp "UTF-8 response with quoted parameter" (validateHeaders Article (heads "Content-Type: text/html; charset=\"utf-8\"; foo=\"a;b\"\r\n") == Right ())
+  checkHttp "charset ambiguity rejected" (isLeft (validateHeaders Article (heads "Content-Type: text/html; charset=utf-8; charset=utf-8\r\n")))
+  checkHttp "partial response rejected even with empty content-range" (isLeft (validateHeaders Feed (heads "Content-Range:\r\n")))
+  checkHttp "conflicting HTTP framing rejected" (isLeft (validateHeaders Feed (heads "Content-Length: 11\r\nTransfer-Encoding: chunked\r\n")))
+  checkHttp "non-document does not masquerade as HTML" (case validateHeaders Article (heads "Content-Type: image/png\r\n") of Left (NotArticle _) -> True; _ -> False)
+  checkHttp "HTML attachment disqualified" (case validateHeaders Article (heads "Content-Type: text/html\r\nContent-Disposition: attachment; filename=\"x.html\"\r\n") of Left (NotArticle _) -> True; _ -> False)
+  checkHttp "explicit non-UTF response rejected" (isLeft (validateHeaders Feed (heads "Content-Type: application/rss+xml; charset=windows-1252\r\n")))
+  checkHttp "unclear compression disqualified" (isLeft (validateHeaders Feed (heads "Content-Encoding:\r\n")))
+  putStrLn "PASS: 29 publication and HTTP representation checks"

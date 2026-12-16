@@ -8,7 +8,7 @@ import qualified Data.Map.Strict as M
 import Data.List (sortOn)
 import Data.Ord (Down(..))
 import qualified Data.ByteString as B
-import Data.Char (GeneralCategory(Format), generalCategory, isAsciiLower, isAsciiUpper, isAscii, isAlpha, isControl)
+import Data.Char (GeneralCategory(Format), generalCategory, isAsciiLower, isAsciiUpper, isHexDigit, digitToInt, isAlpha, isControl)
 import Data.Maybe (catMaybes, listToMaybe)
 import qualified Data.Set as Set
 import Data.Text (Text)
@@ -23,12 +23,14 @@ import System.Process (readProcessWithExitCode)
 import Text.HTML.TagSoup (Tag(..), parseTags)
 import Text.XML.Light (elChildren, elName, parseXMLDoc, qName, qPrefix, qURI, strContent)
 import StrictXML (strictXml)
+import SiteContract (allowedDisplay)
+import Representation (Media(..),EvidenceFailure(..),validateHeaders)
 
 data Origin = Origin
   { label :: Text, host :: Text, feedPath :: Text, writing :: Bool } deriving (Eq, Show)
 
 data Update = Update
-  { origin :: Origin, headline :: Text, articleUrl :: Text, publishedAt :: Maybe UTCTime } deriving (Eq, Show)
+  { origin :: Origin, headline :: Text, articleUrl :: Text, publishedAt :: Maybe UTCTime, metadataLanguage :: Text } deriving (Eq, Show)
 
 data Entry = Entry Text Text Text deriving (Eq, Show)
 
@@ -65,18 +67,34 @@ ownedPrefix :: Origin -> Text
 ownedPrefix o = "https://" <> host o <> "/"
 
 strictArticleUrl :: Origin -> Text -> Bool
-strictArticleUrl o x = case T.stripPrefix (ownedPrefix o) x of
-  Just path ->
-    not (T.null path) && T.length x <= 2048 &&
-    all (`notElem` ["", ".", ".."]) (T.splitOn "/" (T.dropWhileEnd (== '/') path)) &&
-    not ("//" `T.isInfixOf` path) &&
-    T.all (\c -> isAsciiLower c || isAsciiUpper c || (c >= '0' && c <= '9') || c `elem` ("-_.~/"::String)) path &&
-    (not (writing o) || "-en/" `T.isSuffixOf` x)
-  _ -> False
+strictArticleUrl o x = case articlePath o x of
+  Just _ -> True
+  Nothing -> False
+
+articlePath :: Origin -> Text -> Maybe Text
+articlePath o raw = do
+  wire <- T.stripPrefix (ownedPrefix o) raw
+  when (T.null wire || T.length raw > 8192 || "//" `T.isInfixOf` wire) Nothing
+  bytes <- B.pack <$> readWire (T.unpack wire)
+  path <- either (const Nothing) Just (T.decodeUtf8' bytes)
+  when ("//" `T.isInfixOf` path || T.any (\c -> isControl c || c `elem` ("%\\<>?#"::String)) path ||
+    any (`elem` ["",".",".."]) (T.splitOn "/" (T.dropWhileEnd (=='/') path)) ||
+    any (`T.isInfixOf` T.toCaseFold path) ["npm.ox0.uk","stats.ox0.uk","syncthing.ox0.uk"]) Nothing
+  pure path
+  where
+    pct c = isHexDigit c && fromEnum c < 128
+    readWire [] = Just []
+    readWire ('%':a:b:xs) | pct a && pct b =
+      (fromIntegral (digitToInt a*16+digitToInt b):) <$> readWire xs
+    readWire (x:xs)
+      | isAsciiLower x || isAsciiUpper x || x >= '0' && x <= '9' ||
+          x `elem` ("-_.~!$&'()*+,;=:@/"::String) = (fromIntegral (fromEnum x):) <$> readWire xs
+      | otherwise = Nothing
 
 admit :: UTCTime -> Origin -> Entry -> Text -> Either String Update
 admit now o (Entry title url date) html = do
-  unless (strictArticleUrl o url) (Left "URL outside the origin's supported article paths")
+  unless (strictArticleUrl o url && (not (writing o) || "-en/" `T.isSuffixOf` url))
+    (Left "URL outside the origin's supported article paths")
   (lang, canonical, ogTitle) <- documentMetadata html
   unless (canonical == url) (Left "page canonical does not match RSS entry")
   unless (lang `elem` (if writing o then ["en", "en-us", "en-gb"] else ["ko", "ko-kr", "en", "en-us", "en-gb"]))
@@ -86,7 +104,7 @@ admit now o (Entry title url date) html = do
   -- Quartz stamps all current items at build time. Keep feed order, and
   -- do not turn that stamp into either a publication date or a cross-feed score.
   timestamp <- if writing o then Just <$> blogDate else pure Nothing
-  pure (Update o value url timestamp)
+  pure (Update o value url timestamp lang)
   where
     blogDate = do
       t <- maybe (Left "missing or invalid writing publication date") Right
@@ -103,11 +121,10 @@ stripSiteSuffix o s = case T.stripSuffix suffix s of
 
 isEditorial :: Text -> Bool
 isEditorial value =
-  T.length value <= 240 && T.any isLetterAscii value &&
+  allowedDisplay value &&
+  T.length value <= 240 && T.any isAlpha value &&
   all (\h -> not (h `T.isInfixOf` T.toCaseFold value)) ["npm.ox0.uk", "stats.ox0.uk", "syncthing.ox0.uk"] &&
-  T.all (\c -> not (isControl c || generalCategory c == Format || c `elem` ("<>"::String)) &&
-          (not (isAlpha c) || isAscii c)) value
-  where isLetterAscii c = isAsciiLower c || isAsciiUpper c
+  T.all (\c -> not (isControl c || generalCategory c == Format || c `elem` ("<>"::String))) value
 
 documentMetadata :: Text -> Either String (Text, Text, Maybe Text)
 documentMetadata html = do
@@ -163,24 +180,42 @@ checkMedia kind txt
   | otherwise = pure (Right txt)
 
 fetch :: String -> Double -> Text -> IO (Either String Text)
-fetch kind timeout url = do
+fetch kind budget url = do
+  detailed <- fetchEvidence kind budget url
+  pure (either (Left . reason) Right detailed)
+  where reason (Transport msg) = msg
+        reason (NotArticle msg) = msg
+
+fetchEvidence :: String -> Double -> Text -> IO (Either EvidenceFailure Text)
+fetchEvidence kind deadline url = do
   tmp <- getTemporaryDirectory
-  outcome <- try $ bracket (openBinaryTempFile tmp "ox0-web") (removeFile . fst) $ \(path,h) -> do
-    hClose h
-    let maxBytes = 4 * 1024 * 1024
-        args = ["-q", "--silent", "--show-error", "--fail", "--globoff", "--proto", "=https",
-                "--max-time", show timeout, "--max-filesize", show maxBytes, "--header", "Accept-Encoding: identity",
-                "--output", path, "--write-out", "%{http_code} %{content_type}", "--", T.unpack url]
-    (exit, status, _) <- readProcessWithExitCode "curl" args ""
-    let media = takeWhile (/= ';') . drop 4 $ status
-        allowed = case kind of "rss" -> ["application/rss+xml","application/xml","text/xml"]; "json" -> ["application/json"]; _ -> ["text/html"]
-    if exit /= ExitSuccess || take 4 status /= "200 " || media `notElem` allowed
-      then pure (Left ("HTTP/media rejected (" <> take 3 status <> ")"))
-      else withBinaryFile path ReadMode $ \input -> do
-        bytes <- B.hGet input (maxBytes + 1)
-        if B.length bytes > maxBytes then pure (Left "body exceeds byte limit") else
-          either (const (pure (Left "expected UTF-8"))) (checkMedia kind) (T.decodeUtf8' bytes)
-  pure $ either (const (Left "HTTP worker failed")) id (outcome :: Either IOException (Either String Text))
+  outcome <- try $ bracket (temporary tmp "ox0-web") removeFile $ \path ->
+    bracket (temporary tmp "ox0-web-headers") removeFile $ \headers -> do
+      let maxBytes = if kind == "json" then 1048576 else 4194304
+          media = case kind of "rss" -> Feed; "json" -> Json; _ -> Article
+          accept = case media of Feed -> "application/rss+xml, application/xml"; Json -> "application/json"; _ -> "text/html"
+          args = ["-q","--silent","--show-error","--globoff","--proto","=https",
+                  "--max-time",show deadline,"--max-filesize",show maxBytes,
+                  "--header","Accept: " <> accept,"--header","Accept-Encoding: identity",
+                  "--dump-header",headers,"--output",path,"--write-out","%{http_code}","--",T.unpack url]
+      (exit,status,_) <- readProcessWithExitCode "curl" args ""
+      if exit /= ExitSuccess || status /= "200" then pure (Left (Transport ("HTTP response rejected (" <> take 3 status <> ")")))
+      else do
+        rawHeaders <- withBinaryFile headers ReadMode (`B.hGet` 131073)
+        case validateHeaders media rawHeaders of
+          Left why -> pure (Left why)
+          Right () -> withBinaryFile path ReadMode $ \input -> do
+            bytes <- B.hGet input (maxBytes+1)
+            if B.length bytes > maxBytes then pure (Left (Transport "body exceeds byte limit"))
+            else case T.decodeUtf8' bytes of
+              Left _ -> pure (Left (Transport "expected UTF-8"))
+              Right txt -> either (Left . Transport) Right <$> checkMedia kind (maybe txt id (T.stripPrefix "\xfeff" txt))
+  pure (either (const (Left (Transport "HTTP worker failed"))) id (outcome :: Either IOException (Either EvidenceFailure Text)))
+  where
+    temporary tmp prefix = do
+      (p,h) <- openBinaryTempFile tmp prefix
+      hClose h
+      pure p
 
 fetchMarketplace :: Text -> IO (Either String Text)
 fetchMarketplace path
@@ -217,9 +252,9 @@ collectAuthority readCatalogue = do
             current <- getMonotonicTimeNSec
             if current >= deadline then pure (Left "publication origin budget exhausted") else
               fetch kind (min 20 (fromIntegral (deadline-current) / 1000000000)) url
-          articleSlug u = T.takeWhileEnd (/='/') (T.dropWhileEnd (=='/') u)
+          articleSlug u = fmap (T.takeWhileEnd (/='/') . T.dropWhileEnd (=='/')) (articlePath o u)
           permitted locales (Entry _ url _) =
-            strictArticleUrl o url && (not (writing o) || M.lookup (articleSlug url) locales == Just "en")
+            strictArticleUrl o url && (not (writing o) || (articleSlug url >>= (`M.lookup` locales)) == Just "en")
       budgeted <- get "rss" (ownedPrefix o <> T.drop 1 (feedPath o))
       result <- case budgeted >>= parseFeed of
         Left e -> pure (Left e)
@@ -239,9 +274,11 @@ collectAuthority readCatalogue = do
         case xs of
           [] -> pure (Right (reverse rows))
           (Entry title url feedDate:rest) -> do
-            page <- get "html" url
+            let remaining = max 1 (fromIntegral (deadline-arrived) / 1000000000)
+            page <- fetchEvidence "html" (min 20 remaining) url
             case page of
-              Left why -> pure (Left why)
+              Left (NotArticle _) -> submit o now get deadline rows cached rest
+              Left (Transport why) -> pure (Left why)
               Right html ->
                 case confirmedMetadata html of
                   Left _ -> submit o now get deadline rows cached rest
@@ -265,7 +302,7 @@ collectAuthority readCatalogue = do
                                   _ -> Nothing
                             in case eligibleDate of
                               Just (ordering,displayDate) | matched && ordering <= now ->
-                                submit o now get deadline ((ordering,Update o (T.unwords (T.words title)) url displayDate):rows) nextCache rest
+                                submit o now get deadline ((ordering,Update o (T.unwords (T.words title)) url displayDate lang):rows) nextCache rest
                               _ -> submit o now get deadline rows nextCache rest
 
 parseRssTime :: Text -> Maybe UTCTime

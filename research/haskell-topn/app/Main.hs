@@ -20,7 +20,7 @@ import qualified Text.JSON as JSON
 import qualified Publications as Live
 import SiteContract (validateAndStage)
 import FocusCli (focusDiagnostic, featuredDiagnostic)
-import Pipeline (candidate, candidateWithState)
+import Pipeline (candidate, candidateWithState, refreshPages)
 import PublicVerify (verifyFile)
 import Text.Read (readMaybe)
 import qualified GitHubEvidence as GitHub
@@ -101,6 +101,7 @@ main = do
       either die Text.putStr (renderUpdates shell [(Live.label (Live.origin item), Live.articleUrl item, Live.headline item) | item <- updates])
     ["candidate", root, destination] -> candidate root destination
     ["candidate", root, destination, "--state", state] -> candidateWithState root destination (Just state)
+    ["refresh-pages", root, destination, state] -> refreshPages root destination state
     ["verify-live", manifest, seconds] -> maybe (die "invalid verification budget") (verifyFile manifest) (readMaybe seconds)
     ["focus-diagnostic", policy] -> focusDiagnostic policy
     ["featured-diagnostic", policy] -> featuredDiagnostic policy

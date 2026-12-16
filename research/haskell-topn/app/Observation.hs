@@ -14,7 +14,8 @@ import qualified Data.Text.Encoding as T
 import Data.Time (Day, UTCTime(..), defaultTimeLocale, diffUTCTime, formatTime, parseTimeM)
 import CurationRank
 import GitHubEvidence (asObject, number, value)
-import PublicArtifact (digestBytes, validateManifest)
+import PublicArtifact (Card(..), Presentation(..), Render(..), digestBytes, validateManifest)
+import WireJson (decodeWire)
 import System.Directory (canonicalizePath, doesDirectoryExist, doesPathExist, pathIsSymbolicLink, removeFile, renameFile)
 import System.FilePath ((</>), isRelative, makeRelative, splitDirectories, takeDirectory, takeFileName)
 import System.IO (IOMode(ReadMode), withBinaryFile, openBinaryTempFile, hClose)
@@ -22,7 +23,7 @@ import qualified Text.JSON as J
 
 data Observation = Observation
   { policyDigest :: T.Text, observedAt :: UTCTime, selection :: Selection
-  , managedFiles :: M.Map FilePath T.Text } deriving (Eq,Show)
+  , managedFiles :: M.Map FilePath T.Text, previousCards :: Maybe Render } deriving (Eq,Show)
 
 readBounded :: Int -> FilePath -> IO B.ByteString
 readBounded maximumBytes path = withBinaryFile path ReadMode $ \handle -> do
@@ -46,14 +47,14 @@ readObservation p bind now = do
 parseObservation :: T.Text -> UTCTime -> T.Text -> Maybe Observation
 parseObservation bind now raw = do
   let object v = either (const Nothing) Just (asObject v)
-  obj <- case J.decodeStrict (T.unpack raw) of J.Ok v -> object v; J.Error _ -> Nothing
+  obj <- case decodeWire (T.unpack raw) of J.Ok v -> object v; J.Error _ -> Nothing
   let integer o k = number (M.lookup k o)
       string o k = T.unpack <$> value (M.lookup k o)
       field o k = M.lookup k o >>= object
   schema <- integer obj "schema"
   digest <- value (M.lookup "policy_sha256" obj)
   stamp <- string obj "as_of" >>= parseTimeM False defaultTimeLocale "%Y-%m-%dT%H:%M:%S%QZ"
-  unless (schema == 2 && digest == bind && stamp <= now && diffUTCTime now stamp <= 7*86400) Nothing
+  unless (schema `elem` [2,3] && digest == bind && stamp <= now && diffUTCTime now stamp <= 7*86400) Nothing
   settle <- field obj "selection"
   chosen <- case M.lookup "selected" settle of
     Just (J.JSArray xs) -> traverse (number . Just) xs
@@ -73,7 +74,67 @@ parseObservation bind now raw = do
   filesObject <- field obj "files"
   files <- traverse (value . Just) filesObject
   unless (validateManifest files) Nothing
-  pure (Observation digest stamp (Selection chosen waiting (Just day)) files)
+  snapshot <- if schema == 2 then pure Nothing else
+    case M.lookup "cards" obj of
+      Just J.JSNull -> pure Nothing
+      Just v -> Just <$> parseCards v
+      _ -> Nothing
+  pure (Observation digest stamp (Selection chosen waiting (Just day)) files snapshot)
+
+parseCards :: J.JSValue -> Maybe Render
+parseCards v = do
+  obj <- either (const Nothing) Just (asObject v)
+  unless (M.keysSet obj == S.fromList ["focus","featured","latest","notable"]) Nothing
+  focus <- rows obj "focus" 2
+  featured <- rows obj "featured" 4
+  latest <- rows obj "latest" 3
+  notable <- rows obj "notable" 4
+  pure (Render focus featured latest notable S.empty [])
+  where
+    rows obj key n = case M.lookup key obj of
+      Just (J.JSArray entries) | length entries <= n -> do
+        parsed <- traverse card entries
+        unless (S.size (S.fromList (map target parsed)) == length parsed) Nothing
+        pure parsed
+      _ -> Nothing
+    card row = do
+      obj <- either (const Nothing) Just (asObject row)
+      unless (M.keysSet obj == S.fromList ["caption","detail","label","target","presentation"]) Nothing
+      let text key = value (M.lookup key obj)
+      Card <$> text "caption" <*> text "detail" <*> text "label" <*> text "target" <*> (M.lookup "presentation" obj >>= parsePresentation)
+
+encodeCards :: Render -> J.JSValue
+encodeCards rows = J.makeObj [(k, J.JSArray (map card xs)) | (k,xs) <-
+  [("focus",focusCards rows),("featured",featureCards rows),("latest",latestCards rows),("notable",notableCards rows)]]
+  where
+    card x = J.makeObj (("presentation",encodePresentation (presentation x)) :
+      [(k,J.showJSON (T.unpack t)) | (k,t)<-
+       [("caption",caption x),("detail",detail x),("label",label x),("target",target x)]])
+
+encodePresentation :: Presentation -> J.JSValue
+encodePresentation display = case display of
+  Basic -> J.JSNull
+  FocusCounts n d -> J.JSArray [J.showJSON n,J.showJSON d]
+  DistributionChannels xs -> J.makeObj [("channels",J.showJSON (map T.unpack xs))]
+  ArticleDetails article -> J.makeObj [("article",J.showJSON (T.unpack article))]
+  ContributionDetails day fix -> J.makeObj [("date",J.showJSON (T.unpack day)),
+    ("fix",maybe J.JSNull (J.showJSON . T.unpack) fix)]
+
+parsePresentation :: J.JSValue -> Maybe Presentation
+parsePresentation J.JSNull = Just Basic
+parsePresentation (J.JSArray [n,d]) = do
+  a <- number (Just n)
+  b <- number (Just d)
+  unless (a > 0 && a <= 1000000 && b > 0 && b <= a) Nothing
+  pure (FocusCounts (fromInteger a) (fromInteger b))
+parsePresentation v = do
+  obj <- either (const Nothing) Just (asObject v)
+  case M.toAscList obj of
+    [("channels",J.JSArray xs)] -> DistributionChannels <$> traverse (value . Just) xs
+    [("article",details)] -> ArticleDetails <$> value (Just details)
+    [("date",day),("fix",fix)] -> ContributionDetails <$> value (Just day) <*>
+      (if fix == J.JSNull then pure Nothing else Just <$> value (Just fix))
+    _ -> Nothing
 
 writeObservation :: FilePath -> Observation -> IO ()
 writeObservation path record = do
@@ -85,11 +146,11 @@ writeObservation path record = do
         Nothing -> J.JSNull
         Just a -> J.makeObj [("challenger",J.showJSON (challenger a)),("incumbent",J.showJSON (incumbent a)),
           ("count",J.showJSON (challengeCount a))]
-      frame = J.makeObj [("schema",J.showJSON (2::Int)),("policy_sha256",J.showJSON (T.unpack (policyDigest record))),
+      frame = J.makeObj [("schema",J.showJSON (3::Int)),("cards",maybe J.JSNull encodeCards (previousCards record)),("policy_sha256",J.showJSON (T.unpack (policyDigest record))),
         ("as_of",J.showJSON timestamp),("files",J.makeObj [(name,J.showJSON (T.unpack digest))|(name,digest)<-M.toAscList (managedFiles record)]),
         ("selection",J.makeObj [("selected",J.showJSON (selected picked)),("date",J.showJSON (show day)),("challenge",waiting)])]
       bytes = T.encodeUtf8 (T.pack (J.encode frame))
-  unless (validateManifest (managedFiles record) && B.length bytes <= 262144 && isJust (observationDay picked))
+  unless (validateManifest (managedFiles record) && B.length bytes <= 262144 && isJust (observationDay picked) && maybe True (\r -> S.null (unavailable r) && null (partialPublications r)) (previousCards record))
     (ioError (userError "invalid native observation"))
   bracketOnError (openBinaryTempFile parent ".ox0-observation") (\(staged,h) -> hClose h >> removeFile staged) $ \(staged,h) -> do
     B.hPut h bytes

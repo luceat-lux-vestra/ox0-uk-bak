@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
-module Pipeline (candidate, candidateWithState) where
+module Pipeline (candidate, candidateWithState, refreshPages) where
 
 import Control.Monad (forM_, unless)
 import Control.Monad.Trans.Except (ExceptT(..), runExceptT, throwE)
@@ -9,7 +9,9 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.IO as T
 import Data.Time (getCurrentTime, utctDay)
+import GHC.Clock (getMonotonicTimeNSec)
 import System.Exit (die)
+import System.Environment (lookupEnv)
 import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
 import System.Timeout (timeout)
@@ -18,19 +20,60 @@ import BlogCatalogue
 import CurationRank
 import qualified FeaturedSource as Feature
 import FocusCli (focusObservation,readPolicy)
-import FocusSource (Project(..), Snapshot(..))
+import FocusSource (Project(..), Snapshot(..),decodeFocusPolicy)
 import qualified GitHubEvidence as Git
 import ImpactSource
 import Observation
 import PolicyRegex
 import PublicArtifact
+import PublicVerify (verifyLive)
+import Retention (retentionDecision)
 import qualified Publications as Publication
 
 candidate :: FilePath -> FilePath -> IO ()
 candidate root destination = candidateWithState root destination Nothing
 
 candidateWithState :: FilePath -> FilePath -> Maybe FilePath -> IO ()
-candidateWithState root destination statePath = do
+candidateWithState root destination statePath =
+  runCandidate root destination statePath >>= putStrLn . J.encode . receiptJson
+
+data Receipt = Receipt Mode [Text] Render (M.Map FilePath Text)
+
+manifestJson :: M.Map FilePath Text -> J.JSValue
+manifestJson files = J.makeObj [(name,J.showJSON (T.unpack digest)) | (name,digest)<-M.toAscList files]
+
+receiptJson :: Receipt -> J.JSValue
+receiptJson (Receipt mode partial sections files) =
+  J.makeObj [("mode",J.showJSON (show mode)),("publish_ready",J.showJSON False),
+    ("unavailable_origins",J.showJSON (map T.unpack partial)),
+    ("cards",J.makeObj [("focus",J.showJSON (length (focusCards sections))),("featured",J.showJSON (length (featureCards sections))),
+      ("latest",J.showJSON (length (latestCards sections))),("notable",J.showJSON (length (notableCards sections)))]),
+    ("manifest",manifestJson files)]
+
+-- This command authorizes no deployment by itself. Only the guarded Pages
+-- job consumes these outputs. Production network writes stay in GitHub's
+-- Pages action, never in the curation executable.
+refreshPages :: FilePath -> FilePath -> FilePath -> IO ()
+refreshPages root publicDir state = do
+  ref <- lookupEnv "GITHUB_REF"
+  event <- lookupEnv "GITHUB_EVENT_NAME"
+  runner <- lookupEnv "GITHUB_ACTIONS"
+  output <- lookupEnv "GITHUB_OUTPUT"
+  unless (runner == Just "true" && ref == Just "refs/heads/main" &&
+    event `elem` [Just "push",Just "schedule",Just "workflow_dispatch"] &&
+    not (any (`elem` ("\r\n"::String)) publicDir)) (die "refresh-pages is restricted to the current main Pages workflow")
+  ghOutput <- maybe (die "missing GitHub workflow output path") pure output
+  result <- timeout (25*60*1000000) (runCandidate root publicDir (Just state))
+  receipt@(Receipt mode _ _ files) <- maybe (die "Pages refresh budget exhausted") pure result
+  doesMatch <- if mode == Retained then pure True else verifyLive 20 files
+  let decision = publicationDecision mode doesMatch
+      flag x = if x then "true" else "false"
+  appendFile ghOutput (unlines ["deploy="<>flag (deploy decision),"fresh="<>flag (fresh decision),
+    "mode="<>show mode, "public_path="<>publicDir,"manifest="<>J.encode (manifestJson files)])
+  putStrLn (J.encode (receiptJson receipt))
+
+runCandidate :: FilePath -> FilePath -> Maybe FilePath -> IO Receipt
+runCandidate root destination statePath = do
   now <- getCurrentTime
   let policyPath = root </> "config" </> "curation.json"
   bound <- readPolicyDigest policyPath
@@ -64,7 +107,7 @@ candidateWithState root destination statePath = do
       fatal = either (const True) (const False) finalEligibility || or [isVisibility e | (_,Just e)<-failList]
       partial = Publication.unavailableOrigins latest
       absent = S.fromList ([k | (k,Just _)<-failList] <> ["LATEST"|length partial==3])
-      mode | fatal = SafeShell
+      mode | fatal || S.size absent == 4 = SafeShell
            | S.null absent && null partial = Fresh
            | otherwise = Degraded
       catalog = either (const M.empty) id catalogued
@@ -72,22 +115,33 @@ candidateWithState root destination statePath = do
       fullFeatured = either (const []) (map (featureCard owner)) featuredResult
       fullLatest = map updateCard (Publication.accepted latest)
       fullNotable = either (const []) (map impactCard) contributionsResult
-      sections | fatal = Render [] [] [] [] (S.fromList ["FOCUS","FEATURED","NOTABLE","LATEST"])
-               | otherwise = Render fullFocus fullFeatured fullLatest fullNotable absent
+      sections | fatal = Render [] [] [] [] (S.fromList ["FOCUS","FEATURED","NOTABLE","LATEST"]) []
+               | otherwise = Render fullFocus fullFeatured fullLatest fullNotable absent partial
   forM_ failList (\(section,e) -> maybe (pure ()) (\reason -> hPutStrLn stderr (T.unpack section <> ": " <> show reason)) e)
   either (hPutStrLn stderr . ("FINAL VISIBILITY: " <>) . show) pure finalEligibility
   unless (null partial) (hPutStrLn stderr ("Publication origins unavailable: " <> show partial))
   template <- T.readFile (root </> "templates" </> "index.html")
-  html <- either die pure (render template sections)
-  files <- stageRendered root destination html
-  case (mode,pinned,focusRanked) of
-    (Fresh,Just p,Right (picked,_)) -> writeObservation p (Observation bound now picked files)
-    _ -> pure ()
-  putStrLn (J.encode (J.makeObj [("mode",J.showJSON (show mode)),("publish_ready",J.showJSON False),
-    ("unavailable_origins",J.showJSON (map T.unpack partial)),
-    ("cards",J.makeObj [("focus",J.showJSON (length (focusCards sections))),("featured",J.showJSON (length (featureCards sections))),
-      ("latest",J.showJSON (length (latestCards sections))),("notable",J.showJSON (length (notableCards sections)))]),
-    ("manifest",J.makeObj [(name,J.showJSON (T.unpack digest)) | (name,digest)<-M.toAscList files])]))
+  retained <- case old of
+    Just previous | mode == Degraded -> do
+      started <- getMonotonicTimeNSec
+      result <- timeout (60*1000000) $ retentionDecision getCurrentTime
+        ((<started+60*1000000000) <$> getMonotonicTimeNSec)
+        fatal True
+        (\snapshot -> either die (renderedManifest root) (render template snapshot))
+        (verifyLive 20)
+        (revalidateRetained source owner policy (selection previous) sections partial) previous
+      pure (result == Just True)
+    _ -> pure False
+  files <- case (retained,old) of
+    (True,Just previous) -> pure (managedFiles previous)
+    _ -> do
+      html <- either die pure (render template sections)
+      finished <- stageRendered root destination html
+      case (mode,pinned,focusRanked) of
+        (Fresh,Just p,Right (picked,_)) -> writeObservation p (Observation bound now picked finished (Just sections))
+        _ -> pure ()
+      pure finished
+  pure (Receipt (if retained then Retained else mode) partial sections files)
   where
     isVisibility (Git.VisibilityFailure _) = True
     isVisibility _ = False
@@ -101,6 +155,31 @@ candidateWithState root destination statePath = do
       choice <- mapError (focusSelect settings rows (utctDay now) previous)
       pure (choice,M.fromList [(focusFamily z,z)|z<-rows])
     mapError = either (Left . Git.SourceFailure) Right
+
+-- Retained content must agree with currently trusted cards from the three
+-- independently healthy sections. Focus can be retained during an ordinary
+-- evidence outage only if every represented family still maps to the saved
+-- public catalogue and every selected family's repositories are rechecked.
+revalidateRetained :: Git.Client -> Text -> J.JSValue -> Selection -> Render -> [Text] -> Render -> IO Bool
+revalidateRetained source owner policy picked current partial prior
+  | not (null partial) || not (unavailable current `S.isSubsetOf` S.singleton "FOCUS") = pure False
+  | any (\access -> access prior /= access current) [featureCards,latestCards,notableCards] = pure False
+  | "FOCUS" `S.notMember` unavailable current && focusCards prior /= focusCards current = pure False
+  | otherwise = case decodeFocusPolicy policy of
+      Right (checkedOwner,_,projects,_) | owner == checkedOwner -> do
+        let selectedIds = S.fromList (selected picked)
+            members = filter ((`S.member` selectedIds) . projectFamily) projects
+            exactTargets = S.fromList ["https://github.com/" <> owner <> "/" <> projectSlug p |
+              p<-members,projectId p `S.member` selectedIds]
+            shownTargets = S.fromList (map target (focusCards prior))
+            represented = length (focusCards prior) == S.size selectedIds && exactTargets == shownTargets
+        if not represented then pure False else do
+          verdict <- runExceptT $ forM_ members $ \p -> do
+            latest <- ExceptT (Git.repository source (owner<>"/"<>projectSlug p) (Just (projectId p)))
+            unless (not (Git.forked latest || Git.archived latest))
+              (throwE (Git.VisibilityFailure "retained project no longer eligible"))
+          pure (verdict == Right ())
+      _ -> pure False
 
 recheckProjects :: Git.Client -> Text -> Maybe (FocusPolicy,[Project],Snapshot) -> S.Set Family ->
   [Feature.FeaturedRow] -> IO (Either Git.Failure ())
@@ -126,23 +205,31 @@ recheckProjects client owner current active portfolio = runExceptT $ do
 
 focusLinks :: Text -> [Feature.FeaturedProject] -> M.Map Family Text -> (Selection,M.Map Family FocusRow) -> [Card]
 focusLinks owner projects slugs (picked,rows) =
-  [Card (M.findWithDefault slug key names) ("Completed evidence: " <> T.pack (show (completedCount row)))
-         "Current Focus" ("https://github.com/" <> owner <> "/" <> slug) |
+  [Card (M.findWithDefault slug key names) (M.findWithDefault "" key descriptions)
+         "Current Focus" ("https://github.com/" <> owner <> "/" <> slug) (FocusCounts (completedCount row) (activeDays row)) |
     key<-selected picked, Just row<-[M.lookup key rows],Just slug<-[M.lookup key slugs]]
-  where names = M.fromList [(Feature.featuredId p,Feature.displayName p)|p<-projects]
+  where
+    names = M.fromList [(Feature.featuredId p,Feature.displayName p)|p<-projects]
+    descriptions = M.fromList [(Feature.featuredId p,Feature.description p)|p<-projects]
 
 featureCard :: Text -> Feature.FeaturedRow -> Card
 featureCard owner r = let p=Feature.project r in
   Card (Feature.displayName p) (Feature.description p) "Featured" ("https://github.com/" <> owner <> "/" <> Feature.repositorySlug p)
+    (DistributionChannels (["GitHub Release"|Feature.latestRelease r /= Nothing] <> ["JetBrains Marketplace"|Feature.distribution r /= Nothing]))
 
 updateCard :: Publication.Update -> Card
-updateCard x = Card (Publication.headline x) "" (Publication.label (Publication.origin x)) (Publication.articleUrl x)
+updateCard x =
+  let notes = ["Article in Korean"|T.takeWhile (/='-') (Publication.metadataLanguage x) == "ko"] <>
+        maybe [] (\d -> [T.pack (show (utctDay d))]) (Publication.publishedAt x)
+  in Card (Publication.headline x) "" (Publication.label (Publication.origin x)) (Publication.articleUrl x)
+       (ArticleDetails (T.intercalate " · " notes))
 
 impactCard :: ImpactCard -> Card
 impactCard x =
   let r=contribution x
       tag = case contributionKind r of Report -> "Technical report"; UpstreamFix -> "Verified upstream fix"; MergedPr -> "Merged contribution"
   in Card (contributionTitle x) "" (tag <> " · " <> contributionRepo r) (contributionUrl r)
+       (ContributionDetails (T.pack (show (utctDay (maybe (createdAt r) id (outcomeAt r))))) (fixUrl <$> fix x))
 
 withMatchers :: [(Text,Text,Integer)] -> M.Map Text (Text -> IO (Either String Bool)) ->
   ((Text -> Text -> IO (Either String Bool)) -> IO (Either Git.Failure a)) -> IO (Either Git.Failure a)

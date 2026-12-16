@@ -23,7 +23,7 @@ library
 
 executable ox0-haskell-topn
   main-is: Main.hs
-  other-modules: Publications, SiteContract, GitHubEvidence, FocusSource, FocusCli, PolicyRegex, FeaturedSource, ImpactSource, BlogCatalogue, PublicArtifact, Pipeline, PublicVerify, Observation, WireJson, StrictXML
+  other-modules: Publications, SiteContract, GitHubEvidence, FocusSource, FocusCli, PolicyRegex, FeaturedSource, ImpactSource, BlogCatalogue, PublicArtifact, Pipeline, PublicVerify, Observation, Retention, WireJson, StrictXML, Representation
   pkgconfig-depends: libpcre2-8, expat
   hs-source-dirs: app
   default-language: Haskell2010
@@ -34,11 +34,11 @@ test-suite publications-contract
   type: exitcode-stdio-1.0
   main-is: PublicationsSpec.hs
   hs-source-dirs: tests, app
-  other-modules: Publications, StrictXML
+  other-modules: Publications, StrictXML, Representation, SiteContract
   pkgconfig-depends: expat
   default-language: Haskell2010
   ghc-options: -Wall
-  build-depends: base >= 4.21 && < 4.22, bytestring, containers, directory, process, text, time, xml == 1.3.14, tagsoup == 0.14.8
+  build-depends: base >= 4.21 && < 4.22, bytestring, containers, directory, filepath, process, text, time, xml == 1.3.14, tagsoup == 0.14.8
 
 test-suite topn-contract
   type: exitcode-stdio-1.0
@@ -88,7 +88,7 @@ test-suite artifact-contract
   type: exitcode-stdio-1.0
   main-is: ArtifactSpec.hs
   hs-source-dirs: tests, app
-  other-modules: PublicArtifact, PublicVerify, SiteContract
+  other-modules: PublicArtifact, PublicVerify, SiteContract, Representation
   default-language: Haskell2010
   ghc-options: -Wall
   build-depends: base >= 4.21 && < 4.22, bytestring, containers, cryptohash-sha256 == 0.11.102.1, directory, filepath, json == 0.11, process, tagsoup == 0.14.8, text
@@ -97,7 +97,7 @@ test-suite observation-state
   type: exitcode-stdio-1.0
   main-is: ObservationSpec.hs
   hs-source-dirs: tests, app
-  other-modules: Observation, PublicArtifact, GitHubEvidence, SiteContract, WireJson
+  other-modules: Observation, PublicArtifact, GitHubEvidence, SiteContract, WireJson, Retention
   default-language: Haskell2010
   ghc-options: -Wall
   build-depends: base >= 4.21 && < 4.22, bytestring, containers, cryptohash-sha256 == 0.11.102.1, directory, filepath, json == 0.11, ox0-haskell-topn, process, tagsoup == 0.14.8, text, time

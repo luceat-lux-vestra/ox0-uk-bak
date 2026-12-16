@@ -27,13 +27,25 @@ main = do
               removeFile marker
               pure dir) removeDirectoryRecursive $ \scratch -> do
     template <- T.readFile "../../templates/index.html"
-    let card = Card "An example & its evidence" "Measured behavior" "Research" "https://r2a.ox0.uk/article?a=1&b=2"
-        bundle = Render [card] [card] [card] [card] S.empty
+    let card = Card "An example & its evidence" "Measured behavior" "Research" "https://r2a.ox0.uk/article?a=1&b=2" Basic
+        bundle = Render [card] [card] [card] [card] S.empty []
         verify message ok = unless ok (die message)
         output = scratch </> "out"
     html <- either die pure (render template bundle)
     verify "HTML dropped curation sections or escaping" (T.count "An example &amp; its evidence" html == 4 &&
       T.count "article?a=1&amp;b=2" html == 4 && not ("<!-- CURATION:" `T.isInfixOf` html))
+    curated <- either die pure (render template (Render
+          [card{presentation=FocusCounts 2 1}]
+          [card{presentation=DistributionChannels ["GitHub Release","JetBrains Marketplace"]}]
+          [card{presentation=ArticleDetails "Article in Korean · 2026-12-14"}]
+          [card{presentation=ContributionDetails "2026-12-14" (Just "https://github.com/sample/upstream/pull/788")}]
+          S.empty ["Writing"]))
+    verify "focused card class, verified metadata, and partial source notice were preserved"
+      (all (`T.isInfixOf` curated) ["class=\"feature-card\"","2 completed activities","1 active day","JetBrains Marketplace",
+        "Article in Korean","View upstream fix","Updates temporarily unavailable: Writing."])
+    verify "non-provider fix URL accepted"
+      (case render template bundle{notableCards=[card{presentation=ContributionDetails "2026-12-14" (Just "https://example.invalid/fake")}]} of
+        Left _ -> True; _ -> False)
     verify "template slots in inert wrapper accepted" (case render (T.replace "<!-- CURATION:LATEST -->" "<template><!-- CURATION:LATEST --></template>" template) bundle of
       Left _ -> True; _ -> False)
     manifest <- stageRendered "../.." output html

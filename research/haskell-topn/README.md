@@ -88,3 +88,32 @@ public file, and the new tests run natively without the legacy interpreter.
 - Preserve existing Pages deployment authorization, stale-main/re-run checks,
   archive allowlist, freshness gate and verification; prove the exact candidate
   in Actions before switching entrypoints or deleting the legacy implementation.
+
+
+## Release-chain qualification record
+
+Exact diagnostic run [49756329585](https://github.com/luceat-lux-vestra/ox0-uk/actions/runs/49756329585)
+finished successfully on commit `65ae02517428db792282c121c57dc32b68c1d537`.
+The runner built and tested the Haskell executable, authenticated using its
+scoped read credential, ran the curation executable with only curl on its
+runtime PATH, required observed cards from all four sections and at least
+two verified publication sources, and checked the exact four-file artifact.
+No deploy or review job was run.
+
+Follow-up changes preserve the published card component classes, article dates
+and language badges, verified upstream fix links, and explicit partial-origin
+notices. They harden live and origin MIME/framing checks, support one-pass
+public path encoding, and add conservative recovery. Retention requires a
+current policy-bound snapshot, matching hashes reconstructed from the
+current template and static files, two live canonical byte matches, fresh
+revalidation of all represented project families, and exact evidence from
+the other three sections. It never restages or republishes stale bytes.
+Older observation files without saved cards cannot be retained. Only
+a successful fresh collection writes a new observation.
+
+`refresh-pages` sets a decision record for a guarded Pages workflow; it is
+rejected on a non-main ref. It does not deploy anything by itself. The
+isolated diagnostic exercises the same curation core and deliberately marks
+its receipt `publish_ready: false`. Hosted acceptance must pass on the exact
+follow-up commit before replacing the legacy workflow or removing the
+legacy source. No Pages deployment is authorized by the diagnostic.

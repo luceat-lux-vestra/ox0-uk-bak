@@ -5,12 +5,12 @@ import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, bracket, try)
 import Control.Monad (unless)
 import qualified Data.ByteString as B
-import qualified Data.ByteString.Char8 as C
 import qualified Data.Map.Strict as M
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
 import GHC.Clock (getMonotonicTimeNSec)
 import PublicArtifact
+import Representation (Media(..), validateHeaders)
 import SiteContract (publicFiles)
 import System.Directory (getTemporaryDirectory, removeFile)
 import System.Exit (ExitCode(..), die)
@@ -85,9 +85,10 @@ fetchLive name seconds
              "--dump-header",headers,"--output",body,"--write-out","%{http_code}","--",url] ""
           if code /= ExitSuccess || status /= "200" then pure Nothing else do
             rawHeaders <- withBinaryFile headers ReadMode (`B.hGet` 131073)
-            -- Reject ambiguity even if curl accepted the representation.
-            if B.length rawHeaders > 131072 || any forbidden (C.lines rawHeaders) then pure Nothing
-              else withBinaryFile body ReadMode $ \h -> do
+            let kind = case name of "index.html" -> Article; "styles.css" -> PublicCss; "robots.txt" -> PublicRobots; _ -> Feed
+            case validateHeaders kind rawHeaders of
+              Left _ -> pure Nothing
+              Right () -> withBinaryFile body ReadMode $ \h -> do
                 bytes <- B.hGet h (maxSize+1)
                 pure (if B.length bytes <= maxSize then Just bytes else Nothing)
       pure (either (const Nothing) id (acquired :: Either IOException (Maybe B.ByteString)))
@@ -96,8 +97,3 @@ fetchLive name seconds
       (p,h) <- openBinaryTempFile dir "ox0-live"
       hClose h
       pure p
-    forbidden raw = let line=C.map lower (C.dropWhile (\c -> c==' ' || c=='\t') raw)
-                    in "content-range:" `B.isPrefixOf` line ||
-                       ("content-encoding:" `B.isPrefixOf` line && C.words (C.drop 17 line) /= ["identity"])
-    lower c | c>='A' && c<='Z' = toEnum (fromEnum c+32)
-            | otherwise = c
