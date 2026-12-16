@@ -161,6 +161,7 @@ outsideTextOnly = walk [] []
   where
     walk seen _ [] = Right (reverse seen)
     walk seen foreignContexts (t@(TagOpen raw _):rest)
+      | name == "noscript" = Left "unsupported noscript metadata context"
       | not (null foreignContexts) && name == "script" =
         Left "unsupported foreign script context"
       | name `elem` ["svg","math"] = walk (t:seen) (name:foreignContexts) rest

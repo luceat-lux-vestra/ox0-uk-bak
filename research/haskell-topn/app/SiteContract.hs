@@ -1,6 +1,6 @@
 {-# LANGUAGE CPP #-}
 {-# LANGUAGE OverloadedStrings #-}
-module SiteContract (validateAndStage, validateHtml, validateSitemap, allowedDisplay, publicFiles, regularPublicFile) where
+module SiteContract (validateAndStage, validateHtml, validateSitemap, allowedDisplay, allowedPublicDisplay, publicFiles, regularPublicFile) where
 
 import Control.Exception (bracketOnError)
 import Control.Monad (forM, forM_, unless, when)
@@ -50,6 +50,9 @@ publicChars = not . T.any (containsRange [(0x1100,0x11ff),(0x302e,0x302f),(0x313
 allowedDisplay :: Text -> Bool
 allowedDisplay x = publicChars x && T.all (\c -> generalCategory c /= Format &&
   (not (isAlpha c) || containsRange latinRanges c)) x
+
+allowedPublicDisplay :: Text -> Bool
+allowedPublicDisplay x = publicText x && allowedDisplay x
 
 -- Generated once from Unicode character names and kept as policy data so the
 -- build and runtime do not need a second language or a Unicode database fetch.

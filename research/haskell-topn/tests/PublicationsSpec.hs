@@ -38,6 +38,8 @@ main = do
     (not (isLeft (estimate k u valid (html "ko" u "<style>.x::before{content:'<em>example</em>'}</style>"))))
   check "foreign script processing is outside the supported metadata subset"
     (isLeft (estimate k u valid (T.replace "</body>" "<svg><script>data</script></svg></body>" (html "ko" u ""))))
+  check "ambiguous scripting fallback is outside the supported metadata subset"
+    (isLeft (estimate k u valid (T.replace "</body>" "<noscript>Alternative text</noscript></body>" (html "ko" u ""))))
   check "Quartz timestamp is not publication evidence" (publishedAt liveKnowledge == Nothing)
   let encoded = "https://ek.ox0.uk/concepts/%EA%B0%80"
   check "percent-encoded public path carries a verified English title" (case estimate k encoded valid (html "ko" encoded "") of Right x -> articleUrl x == encoded; _ -> False)
@@ -45,7 +47,7 @@ main = do
   check "Ghost timestamp is parsed" (publishedAt liveWriting == Just (read "2026-12-14 08:30:51 UTC"))
   let knownBad :: [(String, Either String Update)]
       knownBad =
-        [ ("foreign target", estimate k "https://unrelated.invalid/x" valid (html "ko" u ""))
+        [ ("foreign target", let path = "https://unrelated.invalid/x" in estimate k path valid (html "ko" path ""))
         , ("dot segment", let path = "https://ek.ox0.uk/x/../y" in estimate k path valid (html "en" path ""))
         , ("encoded dot segments", let path = "https://ek.ox0.uk/x/%2e%2e/y" in estimate k path valid (html "en" path ""))
         , ("double-encoded path", estimate k "https://ek.ox0.uk/x/%252e" valid (html "en" u ""))
@@ -57,7 +59,7 @@ main = do
         , ("Korean editorial text", estimate k u valid (html "ko" u "<meta property='og:title' content='한국어와 Haskell'>"))
         , ("internal host in editorial text", estimate k u valid (html "ko" u "<meta property='og:title' content='See npm.ox0.uk'>"))
         , ("wrong writing locale", estimate b bu valid (html "ko" bu ""))
-        , ("wrong writing path", estimate b "https://blog.ox0.uk/a-verified/" valid (html "en" bu ""))
+        , ("wrong writing path", let path = "https://blog.ox0.uk/a-verified/" in estimate b path valid (html "en" path ""))
         , ("future writing date", estimate b bu "Thu, 17 Dec 2026 08:30:51 GMT" (html "en" bu ""))
         , ("invalid date", estimate b bu "later" (html "en" bu ""))
         ]
@@ -82,7 +84,7 @@ main = do
   checkHttp "unclear compression disqualified" (isLeft (validateHeaders Feed (heads "Content-Encoding:\r\n")))
   checkHttp "case-insensitive HTTP Refresh is not valid article evidence"
     (isLeft (validateHeaders Article (heads "Content-Type: text/html\r\nReFrEsH: 0;url=https://example.invalid/\r\n")))
-  let [knowledge,_,writingSource] = origins
+  let [knowledge,research,writingSource] = origins
       exactPageDate = read "2026-12-10 00:00:00 UTC" :: UTCTime
       otherPageDate = read "2026-12-11 00:00:00 UTC" :: UTCTime
       fixtureNow = read "2026-12-16 00:00:00 UTC" :: UTCTime
@@ -101,4 +103,9 @@ main = do
   check "Undated Quartz candidates preserve feed order rather than sorting by URL"
     (map articleUrl (rankPublications [make "z" Nothing,make "a" Nothing,make "m" (Just exactPageDate)]) ==
       ["m","z","a"])
+  check "Undated candidates prefer origin label while preserving within-origin feed order"
+    (map articleUrl (rankPublications
+      [(make "research-first" Nothing){origin=research}, make "knowledge-first" Nothing,
+       (make "research-second" Nothing){origin=research}, make "knowledge-second" Nothing]) ==
+      ["knowledge-first","knowledge-second","research-first","research-second"])
   putStrLn "PASS: publication admission, date authority, feed ordering and HTTP representation checks"

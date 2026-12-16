@@ -146,10 +146,10 @@ runCandidate root destination statePath = do
       pure (snapshot,finished)
     _ -> do
       html <- either die pure (render template sections)
-      finished <- stageRenderedChecked root destination html Nothing $ \manifest install ->
+      finished <- stageRenderedChecked root destination html Nothing $ \stagedFiles install ->
         case (mode,pinned,focusRanked) of
           (Fresh,Just p,Right (picked,_)) ->
-            withPreparedObservation p (Observation bound now picked manifest (Just sections)) install
+            withPreparedObservation p (Observation bound now picked stagedFiles (Just sections)) install
           _ -> install (pure ())
       pure (sections,finished)
   pure (Receipt (if retained then Retained else mode) partial publishedSections files)

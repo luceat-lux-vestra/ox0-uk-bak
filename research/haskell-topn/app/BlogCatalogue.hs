@@ -23,9 +23,9 @@ collectLocales client cfg = runExceptT $ do
   except (required (catalogueId cfg > 0 && maxEntries cfg >= 2 && maxEntries cfg <= 1000 &&
     safe (directory cfg) && safe (manifest cfg)) "invalid Blog locale catalogue")
   first <- getRepo
-  -- Use the repository's HEAD hash via /commits: no user-defined branch
-  -- syntax or default-branch mutation can alter the frozen contents request.
-  commits <- ExceptT (arrayGet client (root <> "/commits") [("per_page","1")])
+  -- Bind the immutable revision to the default branch observed above.
+  -- The client URL-encodes the branch name as a query parameter.
+  commits <- ExceptT (arrayGet client (root <> "/commits") [("sha",T.unpack (defaultBranch first)),("per_page","1")])
   sha <- case commits of
     [row] -> except (get row "sha")
     _ -> throwE (SourceFailure "Blog HEAD observation incomplete")

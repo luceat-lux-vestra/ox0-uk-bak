@@ -6,6 +6,8 @@ import WireJson (decodeWire)
 import Data.Either (isLeft)
 import qualified Data.Text as T
 import qualified Data.Set as S
+import qualified Data.Map.Strict as M
+import BlogCatalogue (Catalogue(..), collectLocales)
 import Data.Time (UTCTime)
 import qualified FeaturedSource as F
 import CurationRank (FeaturedPolicy(..))
@@ -29,6 +31,17 @@ main = do
         | otherwise = pure (Left (SourceFailure "unexpected request"))
       normal = client metadata ("[" <> stable <> "," <> draft <> "]")
       check name v = unless v (die ("FAIL " <> name))
+  let observedRevision = "0123456789abcdef0123456789abcdef01234567"
+      localeClient route args
+        | route == path = pure (Right (HttpReply 200 metadata))
+        | route == path <> "/commits" && lookup "sha" args == Just "main" &&
+            lookup "per_page" args == Just "1" =
+            pure (Right (HttpReply 200 (TE.encodeUtf8 ("[{\"sha\":\"" <> observedRevision <> "\"}]"))))
+        | route == path <> "/contents/posts" && lookup "ref" args == Just (T.unpack observedRevision) =
+            pure (Right (HttpReply 200 "[]"))
+        | otherwise = pure (Left (SourceFailure "locale catalogue did not resolve the observed branch by exact SHA"))
+  locale <- collectLocales localeClient (Catalogue slug 12 "posts" "article.json" 1000)
+  check "locale catalogue resolves the observed branch, then reads frozen contents" (locale == Right M.empty)
   check "bearer token framing allows supported opaque formats"
     (all bearerTextSafe ["ghs_example_test", "eyJ-example.abc_def.xyz", "opaque+base64/=="])
   check "bearer credential must never inject config or headers"
@@ -111,6 +124,9 @@ main = do
   check "Featured policy must fit the rendered section"
     (isLeft (decodePortfolio (T.replace "\"slots\": 4" "\"slots\": 5" shipped)))
   check "the shipped Featured configuration passes the production decoder" (not (isLeft (decodePortfolio shipped)))
+  check "Featured text must meet the public display contract"
+    (isLeft (decodePortfolio (T.replace "WYSIWYG Markdown editing for JetBrains IDEs." "成" shipped)) &&
+     isLeft (decodePortfolio (T.replace "\"display_name\": \"MarkFlow\"" "\"display_name\": \"See npm.ox0.uk\"" shipped)))
   check "Featured description must respect the configured bound" (isLeft (decodePortfolio longDescription))
   check "Featured name must respect the renderer and policy bound" (isLeft (decodePortfolio longName))
   putStrLn "PASS: GitHub public identity and release evidence checks"

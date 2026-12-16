@@ -120,6 +120,7 @@ fetch token body path query
                          (key == "content-encoding" && C.map lower val /= "identity")) pairs
                   then (Left (SourceFailure "ambiguous GitHub HTTP framing"),Nothing)
                   else (Right (HttpReply code bytes),wait)
+          (ExitFailure 63,_) -> pure (Left (SourceFailure "GitHub response exceeds size limit"),Nothing)
           _ -> pure (Left (SourceFailure "GitHub HTTPS request failed"),Nothing)
       pure $ either (const (Left (SourceFailure "GitHub HTTPS worker failed"),Nothing)) id
         (result :: Either IOException (Either Failure HttpReply,Maybe Int))

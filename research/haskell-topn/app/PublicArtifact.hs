@@ -64,7 +64,7 @@ render template rows = do
         (Left "invalid publication availability labels")
       foldReplace (T.replace marker sectionOutput current) xs
     validateCard slot c = do
-      unless (not (T.null (T.strip (caption c))) && all allowedDisplay [caption c,detail c,label c]) (Left "invalid card display text")
+      unless (not (T.null (T.strip (caption c))) && all allowedPublicDisplay [caption c,detail c,label c]) (Left "invalid card display text")
       unless (T.length (caption c) <= captionLimit && T.length (label c) <= (if slot == "NOTABLE" then notableLabelLimit else 100) && T.length (detail c) <= 480 &&
         safeUrl (target c)) (Left "invalid card boundary")
       case presentation c of
