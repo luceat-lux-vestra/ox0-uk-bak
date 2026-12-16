@@ -167,9 +167,20 @@ collectFocus client rules owner policy projects now = runExceptT $ do
         noise <- noiseTitle rules title
         if noise then pure [] else do
           count <- except (fieldNumber row "changed_files")
-          need (count >= 0 && count <= 3000) "unsupported PR file count"
+          -- The comparison file set is available only on its first page,
+          -- capped at 300. The mutable PR-files endpoint is not evidence.
+          need (count >= 0 && count <= 300) "unsupported PR comparison file count"
           before <- except (prRevision row)
-          files <- ExceptT (pageObjects client (pr <> "/files") 31 (fromInteger count))
+          (headSha,baseSha) <- case before of
+            ([(headRevision,_),(baseRevision,_)],_,_,_) -> pure (headRevision,baseRevision)
+            _ -> throwE (SourceFailure "missing PR comparison revision")
+          comparison <- ExceptT (objectGet client ("/repos/" <> slug <> "/compare/" <> baseSha <> "..." <> headSha)
+                          [("per_page","1")])
+          compareBase <- except (fieldObject comparison "base_commit" >>= (`fieldText` "sha"))
+          need (compareBase == baseSha) "unexpected comparison base"
+          files <- case M.lookup "files" comparison of
+            Just (J.JSArray xs) | toInteger (length xs) == count -> except (traverse asObject xs)
+            _ -> throwE (SourceFailure "incomplete PR revision comparison")
           after <- ExceptT (objectGet client pr []) >>= except . prRevision
           need (before == after) "PR revision changed during file collection"
           paths <- except (traverse (`fieldText` "filename") files)
@@ -193,6 +204,7 @@ decodeFocusPolicy input = do
   schema <- fieldNumber o "schema"
   required (schema==1) "unsupported policy schema"
   owner <- fieldText o "owner"
+  required (validSlug (owner <> "/sample")) "invalid Focus owner"
   fo <- fieldObject o "focus"
   weights <- fieldObject fo "weights"
   weighted <- traverse (\(key,k) -> (,) k <$> scalar weights key) [("merged",Merged),("open",Open),("proof",Proof),("release",Release)]
@@ -214,6 +226,7 @@ decodeFocusPolicy input = do
         _ -> Left (SourceFailure "unknown repository role")
       row <- Project <$> fieldNumber e "id" <*> fieldNumber e "family" <*> fieldText e "name" <*> pure kind
       required (projectId row > 0 && projectFamily row > 0) "invalid catalogue ID"
+      required (validSlug (owner <> "/" <> projectSlug row)) "invalid Focus repository name"
       required (productAnchored row) "Focus product must anchor its own repository family"
       pure [row]
   required (S.size (S.fromList (map projectId projects)) == length projects) "duplicate enabled Focus project ID"

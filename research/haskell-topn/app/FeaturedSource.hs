@@ -178,7 +178,11 @@ decodeFeaturedPolicy v = do
         all allowedPublicDisplay [name,about]) "Featured text outside public display contract"
       maybeMarket <- case (M.lookup "marketplace_xml_id" p,M.lookup "marketplace_id" p) of
         (Nothing,Nothing) -> pure Nothing
-        _ -> Just <$> ((,) <$> get "marketplace_xml_id" p <*> getN "marketplace_id" p)
+        _ -> do
+          xmlId <- get "marketplace_xml_id" p
+          marketId <- getN "marketplace_id" p
+          required (validPart xmlId && marketId > 0) "invalid Marketplace project identity"
+          pure (Just (xmlId,marketId))
       required (identifier > 0 && validPart repo) "invalid project identity"
       pure [FeaturedProject identifier repo name about maybeMarket]
   required (S.size (S.fromList (map featuredId found)) == length found) "duplicate enabled Featured project ID"

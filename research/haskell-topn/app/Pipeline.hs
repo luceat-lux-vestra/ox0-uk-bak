@@ -72,11 +72,31 @@ refreshPages root publicDir state = do
     "mode="<>show mode, "public_path="<>publicDir,"manifest="<>J.encode (manifestJson files)])
   putStrLn (J.encode (receiptJson receipt))
 
+-- These are implementation limits, not tunable knobs. Refuse policy drift
+-- rather than accept a value the publisher will silently ignore.
+validateFixedRuntimeLimits :: J.JSValue -> Either String ()
+validateFixedRuntimeLimits input = do
+  root <- either (Left . show) Right (Git.asObject input)
+  advanced <- obj root "advanced"
+  publications <- obj advanced "publications"
+  snapshotLimits <- obj root "snapshot"
+  publicationLimits <- obj root "publication"
+  let fixed parent key value = unless (Git.number (M.lookup key parent) == Just value)
+        (Left ("unsupported fixed curation limit: " <> key))
+  fixed publications "max_items" 3
+  fixed snapshotLimits "state_max_age_days" 7
+  fixed publicationLimits "retain_max_age_hours" 48
+  fixed publicationLimits "max_state_bytes" 262144
+  where
+    obj parent key = maybe (Left ("missing curation policy section: " <> key))
+      (either (Left . show) Right . Git.asObject) (M.lookup key parent)
+
 runCandidate :: FilePath -> FilePath -> Maybe FilePath -> IO Receipt
 runCandidate root destination statePath = do
   now <- getCurrentTime
   let policyPath = root </> "config" </> "curation.json"
   (bound,policy) <- readBoundPolicy policyPath
+  either die pure (validateFixedRuntimeLimits policy)
   pinned <- traverse (distinctState root destination) statePath
   old <- maybe (pure Nothing) (\p -> readObservation p bound now) pinned
   (owner,portfolio,page,marketBytes,projects) <- either (die . show) pure (Feature.decodeFeaturedPolicy policy)

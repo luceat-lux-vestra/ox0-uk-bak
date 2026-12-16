@@ -125,6 +125,19 @@ main = do
     (case decodePortfolio (T.replace "\"id\": 1315088383" "\"id\": 1198454552" shipped) of
       Left (SourceFailure "duplicate enabled Featured project ID") -> True
       _ -> False)
+  check "Featured decoder rejects invalid Marketplace identity"
+    (case decodeWire (T.unpack shipped) of
+      J.Ok (J.JSObject o) -> case lookup "projects" (J.fromJSObject o) of
+        Just (J.JSArray rows) ->
+          let invalidate (J.JSObject project) = J.makeObj [(k, if k == "marketplace_id" then J.showJSON (0 :: Integer) else v)
+                                                           | (k,v) <- J.fromJSObject project]
+              invalidate row = row
+          in case F.decodeFeaturedPolicy (J.makeObj [(k, if k == "projects" then J.JSArray (map invalidate rows) else v)
+                                                     | (k,v) <- J.fromJSObject o]) of
+               Left (SourceFailure "invalid Marketplace project identity") -> True
+               _ -> False
+        _ -> False
+      _ -> False)
   check "Featured project name must have visible text"
     (isLeft (decodePortfolio (T.replace "\"display_name\": \"MarkFlow\"" "\"display_name\": \"   \"" shipped)))
   check "Featured policy must fit the rendered section"

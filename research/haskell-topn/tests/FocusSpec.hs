@@ -28,6 +28,10 @@ main = do
   case decodeWire (T.unpack duplicate) of
     J.Ok v | Left (SourceFailure "duplicate enabled Focus project ID") <- decodeFocusPolicy v -> pure ()
     _ -> die "Focus decoder did not reject duplicate enabled IDs"
+  let missingName = T.replace (T.pack (show "oxide-batch")) (T.pack (show ("" :: String))) (T.pack policyBlob)
+  case decodeWire (T.unpack missingName) of
+    J.Ok v | Left (SourceFailure "invalid Focus repository name") <- decodeFocusPolicy v -> pure ()
+    _ -> die "Focus decoder allowed an empty project name"
   let excess = T.unpack (T.replace "\"slots\": 2" "\"slots\": 3" (T.pack policyBlob))
   case decodeWire excess of
     J.Ok v | Left _ <- decodeFocusPolicy v -> pure ()
@@ -80,7 +84,9 @@ main = do
             client route args
               | route == path = respond metadata
               | route == "/search/issues" = respond (if maybe False ("is:merged" `contains`) (lookup "q" args) then one else none)
-              | route == path <> "/pulls/1/files" = respond "[{\"filename\":\"src/core.rs\"}]"
+              | route == path <> "/compare/" <> TE.decodeUtf8 sha <> "..." <> TE.decodeUtf8 sha =
+                  respond (B.concat ["{",jsonKey "base_commit",":{",jsonKey "sha",":",jsonKey sha,"},",
+                    jsonKey "files",":[{",jsonKey "filename",":",jsonKey "src/core.rs","}]}"])
               | route == path <> "/pulls/1" = do
                   n <- atomicModifyIORef' detailCounter (\i -> (i+1,i))
                   let row = activePr (if n > 0 then "2026-12-16T00:00:00Z" else "2026-12-15T00:00:00Z")
@@ -89,6 +95,7 @@ main = do
               | route == path <> "/releases" = respond "[]"
               | otherwise = die ("unexpected Focus request " <> show route)
         collectFocus client rules ownerName policy [project] today
+      jsonKey b = B.concat [B.singleton 34,b,B.singleton 34]
       contains needle haystack = any (starts needle) (suffixes haystack)
       starts a b = take (length a) b == a
       suffixes [] = [[]]

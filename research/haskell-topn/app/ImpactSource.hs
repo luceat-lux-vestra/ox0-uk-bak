@@ -215,6 +215,7 @@ decodeImpactPolicy v = do
   policy <- ImpactPolicy <$> count cfg "report_slots" <*> count cfg "outcome_slots" <*> integer cfg "recent_fix_days"
     <*> count cfg "min_body_chars" <*> integer cfg "min_score" <*> count cfg "max_title_chars" <*> pure rules
   required (reportSlots policy + outcomeSlots policy <= notableCardLimit) "invalid Notable card slots"
+  required (recentFixDays policy >= 0) "invalid Notable recency window"
   required (maxTitleChars policy <= captionLimit) "invalid Notable title limit"
   pure (owner,policy)
   where
