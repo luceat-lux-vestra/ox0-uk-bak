@@ -53,17 +53,20 @@ main = do
       (case render template bundle{notableCards=[card{label=longName}]} of
         Right result -> longName `T.isInfixOf` result; _ -> False)
     let hasFailed (Left _) = True; hasFailed _ = False
-    same <- try (stageRenderedChecked "../.." output html (Just M.empty) (\_ install -> install (pure ())))
+    same <- try (stageRenderedChecked "../.." output html (Just M.empty) (const (pure (pure (),pure ()))))
     absentAfterMismatch <- not <$> doesPathExist output
     verify "manifest mismatch must not install output" (hasFailed (same :: Either IOException (M.Map FilePath T.Text)) && absentAfterMismatch)
-    saveFailed <- try (stageRenderedChecked "../.." output html Nothing (\_ install -> install (ioError (userError "observation commit failed"))))
+    saveFailed <- try (stageRenderedChecked "../.." output html Nothing (const (pure (ioError (userError "observation commit failed"),pure ()))))
     absentAfterStateError <- not <$> doesPathExist output
     verify "observation commit failure must not strand output" (hasFailed (saveFailed :: Either IOException (M.Map FilePath T.Text)) && absentAfterStateError)
     manifest <- stageRendered "../.." output html
     verify "invalid manifest" (validateManifest manifest && M.keysSet manifest == S.fromList publicFiles)
     contract <- validateAndStage output Nothing
     verify "invalid committed public bytes" (contract == Right ())
-    duplicate <- try (stageRendered "../.." output html)
+    alternate <- either die pure (render template bundle{focusCards=[card{caption="Different valid candidate"}]})
+    duplicate <- try (stageRendered "../.." output alternate)
+    unchanged <- artifactManifest output
+    verify "failed replacement changed previously installed files" (unchanged == manifest)
     verify "no-replace commit overwritten" (case (duplicate :: Either IOException (M.Map FilePath T.Text)) of Left _ -> True; _ -> False)
     mismatch <- liveMatches (pure 0) (\_ _ -> pure (Just (B.pack [1,2]))) 100000000 manifest
     verify "unrelated public bytes matched" (not mismatch)

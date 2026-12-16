@@ -7,7 +7,6 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Text (Text)
 import qualified Data.Text as T
-import qualified Data.Text.IO as T
 import Data.Time (getCurrentTime, utctDay)
 import GHC.Clock (getMonotonicTimeNSec)
 import System.Exit (die)
@@ -19,7 +18,7 @@ import qualified Text.JSON as J
 import BlogCatalogue
 import CurationRank
 import qualified FeaturedSource as Feature
-import FocusCli (focusObservation,readPolicy)
+import FocusCli (focusObservation,readBoundPolicy)
 import FocusSource (Project(..), Snapshot(..),decodeFocusPolicy)
 import qualified GitHubEvidence as Git
 import ImpactSource
@@ -27,6 +26,7 @@ import Observation
 import PolicyRegex
 import PublicArtifact
 import PublicVerify (verifyLive)
+import SiteContract (readUtf8Template)
 import Retention (retentionDecision, rebuildRetained)
 import qualified Publications as Publication
 
@@ -76,10 +76,9 @@ runCandidate :: FilePath -> FilePath -> Maybe FilePath -> IO Receipt
 runCandidate root destination statePath = do
   now <- getCurrentTime
   let policyPath = root </> "config" </> "curation.json"
-  bound <- readPolicyDigest policyPath
+  (bound,policy) <- readBoundPolicy policyPath
   pinned <- traverse (distinctState root destination) statePath
   old <- maybe (pure Nothing) (\p -> readObservation p bound now) pinned
-  policy <- readPolicy policyPath
   (owner,portfolio,page,projects) <- either (die . show) pure (Feature.decodeFeaturedPolicy policy)
   (impactOwner,impact) <- either (die . show) pure (decodeImpactPolicy policy)
   unless (owner == impactOwner) (die "policy owner mismatch")
@@ -124,7 +123,7 @@ runCandidate root destination statePath = do
   forM_ failList (\(section,e) -> maybe (pure ()) (\reason -> hPutStrLn stderr (T.unpack section <> ": " <> show reason)) e)
   either (hPutStrLn stderr . ("FINAL VISIBILITY: " <>) . show) pure finalEligibility
   unless (null partial) (hPutStrLn stderr ("Publication origins unavailable: " <> show partial))
-  template <- T.readFile (root </> "templates" </> "index.html")
+  template <- readUtf8Template (root </> "templates" </> "index.html")
   retained <- case old of
     Just previous | mode == Degraded -> do
       started <- getMonotonicTimeNSec
@@ -142,15 +141,15 @@ runCandidate root destination statePath = do
       html <- either die pure (render template snapshot)
       rebuilt <- renderedManifest root html
       unless (rebuilt == managedFiles previous) (die "retained public snapshot changed")
-      finished <- stageRenderedChecked root destination html (Just rebuilt) (\_ install -> install (pure ()))
+      finished <- stageRenderedChecked root destination html (Just rebuilt) (const (pure (pure (),pure ())))
       pure (snapshot,finished)
     _ -> do
       html <- either die pure (render template sections)
-      finished <- stageRenderedChecked root destination html Nothing $ \stagedFiles install ->
+      finished <- stageRenderedChecked root destination html Nothing $ \stagedFiles ->
         case (mode,pinned,focusRanked) of
           (Fresh,Just p,Right (picked,_)) ->
-            withPreparedObservation p (Observation bound now picked stagedFiles (Just sections)) install
-          _ -> install (pure ())
+            prepareObservation p (Observation bound now picked stagedFiles (Just sections))
+          _ -> pure (pure (),pure ())
       pure (sections,finished)
   pure (Receipt (if retained then Retained else mode) partial publishedSections files)
   where

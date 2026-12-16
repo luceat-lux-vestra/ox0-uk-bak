@@ -43,7 +43,7 @@ main = do
     writeObservation path state
     actual <- readObservation path "bound-current-policy" now
     check "current observation or hysteresis lost" (actual == Just state)
-    abandoned <- try (withPreparedObservation path state (\_ -> ioError (userError "output was not installed"))) :: IO (Either IOException ())
+    abandoned <- try (withPreparedObservation path state{selection=picked{selected=[3,4],challenge=Nothing}} (\_ -> ioError (userError "output was not installed"))) :: IO (Either IOException ())
     prior <- readObservation path "bound-current-policy" now
     check "abandoned artifact must not overwrite observation"
       (case abandoned of Left _ -> prior == Just state; _ -> False)

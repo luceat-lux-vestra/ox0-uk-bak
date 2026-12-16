@@ -1,9 +1,9 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Observation
-  ( Observation(..), readObservation, writeObservation, withPreparedObservation, distinctState, readPolicyDigest
+  ( Observation(..), readObservation, writeObservation, withPreparedObservation, prepareObservation, distinctState
   ) where
 
-import Control.Exception (IOException, bracket, try)
+import Control.Exception (IOException, bracket, bracketOnError, try)
 import Control.Monad (unless, when)
 import qualified Data.ByteString as B
 import qualified Data.Map.Strict as M
@@ -14,7 +14,7 @@ import qualified Data.Text.Encoding as T
 import Data.Time (Day, UTCTime(..), defaultTimeLocale, diffUTCTime, formatTime, parseTimeM)
 import CurationRank
 import GitHubEvidence (asObject, number, value)
-import PublicArtifact (Card(..), Presentation(..), Render(..), digestBytes, validateManifest)
+import PublicArtifact (Card(..), Presentation(..), Render(..), validateManifest)
 import WireJson (decodeWire)
 import SiteContract (regularPublicFile)
 import System.IO.Error (catchIOError)
@@ -32,9 +32,6 @@ readBounded maximumBytes path = withBinaryFile path ReadMode $ \handle -> do
   bytes <- B.hGet handle (maximumBytes+1)
   when (B.length bytes > maximumBytes) (ioError (userError "state or policy input too large"))
   pure bytes
-
-readPolicyDigest :: FilePath -> IO T.Text
-readPolicyDigest p = digestBytes <$> readBounded 262144 p
 
 readObservation :: FilePath -> T.Text -> UTCTime -> IO (Maybe Observation)
 readObservation p bind now = do
@@ -70,7 +67,7 @@ parseObservation bind now raw = do
       next <- integer t "challenger"
       lastOne <- integer t "incumbent"
       count <- integer t "count"
-      unless (next > 0 && lastOne `elem` chosen && next `notElem` chosen && count > 0 && count < 1000) Nothing
+      unless (next > 0 && lastOne `elem` chosen && next `notElem` chosen && count > 0 && count < fromIntegral confirmationDayLimit) Nothing
       pure (Just (Challenge next lastOne (fromInteger count)))
     _ -> Nothing
   filesObject <- field obj "files"
@@ -142,7 +139,11 @@ writeObservation :: FilePath -> Observation -> IO ()
 writeObservation path record = withPreparedObservation path record id
 
 withPreparedObservation :: FilePath -> Observation -> (IO () -> IO a) -> IO a
-withPreparedObservation path record publish = do
+withPreparedObservation path record publish =
+  bracket (prepareObservation path record) snd (publish . fst)
+
+prepareObservation :: FilePath -> Observation -> IO (IO (), IO ())
+prepareObservation path record = do
   let parent = takeDirectory path
       picked = selection record
       timestamp = formatTime defaultTimeLocale "%Y-%m-%dT%H:%M:%S%QZ" (observedAt record)
@@ -157,10 +158,10 @@ withPreparedObservation path record publish = do
       bytes = T.encodeUtf8 (T.pack (J.encode frame))
   unless (validateManifest (managedFiles record) && B.length bytes <= 262144 && isJust (observationDay picked) && maybe True (\r -> S.null (unavailable r) && null (partialPublications r)) (previousCards record))
     (ioError (userError "invalid native observation"))
-  bracket (openBinaryTempFile parent ".ox0-observation") clean $ \(staged,h) -> do
+  bracketOnError (openBinaryTempFile parent ".ox0-observation") clean $ \pending@(staged,h) -> do
     B.hPut h bytes
     hClose h
-    publish (renameFile staged path)
+    pure (renameFile staged path, clean pending)
   where
     clean (staged,h) = do
       catchIOError (hClose h) (const (pure ()))

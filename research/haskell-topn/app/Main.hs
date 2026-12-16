@@ -2,6 +2,7 @@
 module Main (main) where
 
 import Control.Monad (unless, when)
+import qualified Data.ByteString as B
 import qualified Data.ByteString.Lazy as Bytes
 import Data.Char (isControl, isSpace)
 import qualified Data.Set as Set
@@ -10,7 +11,6 @@ import Data.Maybe (fromMaybe)
 import Data.Ratio (denominator, numerator)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import qualified Data.Text.IO as Text
 import qualified Data.Text.Encoding as Text
 import Data.Time (UTCTime, defaultTimeLocale, parseTimeM)
 import System.Environment (getArgs)
@@ -18,7 +18,7 @@ import System.Exit (die)
 import System.IO (IOMode (ReadMode), withBinaryFile)
 import qualified Text.JSON as JSON
 import qualified Publications as Live
-import SiteContract (validateAndStage)
+import SiteContract (validateAndStage,readUtf8Template)
 import FocusCli (focusDiagnostic, featuredDiagnostic)
 import Pipeline (candidate, candidateWithState, refreshPages)
 import PublicVerify (verifyFile)
@@ -92,13 +92,13 @@ main = do
       putStrLn (JSON.encode (map ident articles))
     ["preview", input, template] -> do
       articles <- load input
-      shell <- Text.readFile template
-      either die Text.putStr (renderPreview shell articles)
+      shell <- readUtf8Template template
+      either die (B.putStr . Text.encodeUtf8) (renderPreview shell articles)
     ["live-preview", template] -> do
       updates <- Live.previewUpdates
       when (null updates) (die "no live source supplied admissible evidence")
-      shell <- Text.readFile template
-      either die Text.putStr (renderUpdates shell [(Live.label (Live.origin item), Live.articleUrl item, Live.headline item) | item <- updates])
+      shell <- readUtf8Template template
+      either die (B.putStr . Text.encodeUtf8) (renderUpdates shell [(Live.label (Live.origin item), Live.articleUrl item, Live.headline item) | item <- updates])
     ["candidate", root, destination] -> candidate root destination
     ["candidate", root, destination, "--state", state] -> candidateWithState root destination (Just state)
     ["refresh-pages", root, destination, state] -> refreshPages root destination state

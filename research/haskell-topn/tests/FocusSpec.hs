@@ -28,6 +28,10 @@ main = do
   case decodeWire excess of
     J.Ok v | Left _ <- decodeFocusPolicy v -> pure ()
     _ -> die "Focus policy accepted more cards than the rendered section"
+  let excessiveConfirmation = T.unpack (T.replace "\"confirm_days\": 2" "\"confirm_days\": 1001" (T.pack policyBlob))
+  case decodeWire excessiveConfirmation of
+    J.Ok v | Left _ <- decodeFocusPolicy v -> pure ()
+    _ -> die "Focus policy accepted confirmation beyond the observation contract"
   let ownerName = "sample"
       slug = "sample/engine"
       path = "/repos/" <> slug

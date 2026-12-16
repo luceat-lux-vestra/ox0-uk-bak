@@ -1,6 +1,6 @@
 {-# LANGUAGE CPP #-}
 {-# LANGUAGE OverloadedStrings #-}
-module SiteContract (validateAndStage, validateHtml, validateSitemap, allowedDisplay, allowedPublicDisplay, publicFiles, regularPublicFile) where
+module SiteContract (validateAndStage, validateHtml, validateSitemap, allowedDisplay, allowedPublicDisplay, publicFiles, regularPublicFile, readUtf8Template) where
 
 import Control.Exception (bracketOnError)
 import Control.Monad (forM, forM_, unless, when)
@@ -156,6 +156,7 @@ openTag s tag pairs = do
   forM_ pairs $ \(k,v) -> do
     require (publicText (percentDecode v)) "operations host in HTML attribute"
     require (publicChars v && (not (display k) || allowedDisplay v)) "invalid public attribute characters"
+  require (tag /= "base") "document base URL is unsupported"
   require (tag `notElem` ["script","iframe","object","embed","noscript","plaintext"]) ("runtime content: " <> T.unpack tag)
   require (not (any (T.isPrefixOf "on" . fst) pairs)) "inline event handler"
   when (M.member "id" attrMap) $ require (rootId /= "" && (not sharesIds || rootId `S.notMember` documentIds s)) "duplicate or empty id"
@@ -223,6 +224,14 @@ regularPublicFile path = catchIOError check (const (pure False))
 #else
     check = isRegularFile <$> getSymbolicLinkStatus path
 #endif
+
+readUtf8Template :: FilePath -> IO Text
+readUtf8Template path = do
+  regular <- regularPublicFile path
+  unless regular (ioError (userError "template must be a regular file"))
+  bytes <- withBinaryFile path ReadMode (`B.hGet` (4194304+1))
+  unless (B.length bytes <= 4194304) (ioError (userError "template exceeds size limit"))
+  either (const (ioError (userError "template must be UTF-8"))) pure (E.decodeUtf8' bytes)
 
 validateAndStage :: FilePath -> Maybe FilePath -> IO (Either String ())
 validateAndStage root stage = do

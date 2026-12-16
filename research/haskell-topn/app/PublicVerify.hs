@@ -12,7 +12,7 @@ import GHC.Clock (getMonotonicTimeNSec)
 import Numeric (showFFloat)
 import PublicArtifact
 import Representation (Media(..), validateHeaders)
-import SiteContract (publicFiles)
+import SiteContract (publicFiles, regularPublicFile)
 import System.Directory (getTemporaryDirectory, removeFile)
 import System.Exit (ExitCode(..), die)
 import System.IO (IOMode(ReadMode), hClose, openBinaryTempFile, withBinaryFile)
@@ -64,6 +64,9 @@ verifyLive seconds expected
 
 verifyFile :: FilePath -> Integer -> IO ()
 verifyFile manifestPath seconds = do
+  unless (seconds > 0 && seconds <= 600) (die "invalid verification budget")
+  regular <- regularPublicFile manifestPath
+  unless regular (die "verification manifest must be a regular file")
   raw <- withBinaryFile manifestPath ReadMode (`B.hGet` 8193)
   unless (B.length raw <= 8192) (die "invalid verification manifest size")
   decoded <- either (const (die "invalid verification manifest UTF-8")) (pure . T.unpack) (T.decodeUtf8' raw)
