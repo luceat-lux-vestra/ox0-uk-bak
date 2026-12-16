@@ -9,7 +9,7 @@ import qualified Data.Map.Strict as M
 import Data.List (sortOn)
 import Data.Ord (Down(..))
 import qualified Data.ByteString as B
-import Data.Char (GeneralCategory(Format), generalCategory, isAsciiLower, isAsciiUpper, isHexDigit, digitToInt, isAlpha, isControl)
+import Data.Char (GeneralCategory(Format), generalCategory, isAsciiLower, isAsciiUpper, isHexDigit, digitToInt, isAlpha, isControl, toLower)
 import Data.Maybe (catMaybes, listToMaybe)
 import qualified Data.Set as Set
 import Data.Text (Text)
@@ -129,6 +129,7 @@ isEditorial value =
 
 metadataHead :: Text -> Either String ([(Text,Text)],[Tag Text],[Tag Text])
 metadataHead html = do
+  unless (supportedLiteralSyntax html) (Left "unsupported article text syntax")
   let rawTags = parseTags html
   tags <- outsideTextOnly rawTags
   let (preamble,fromHead) = break (== TagOpen "head" []) tags
@@ -156,6 +157,40 @@ metadataHead html = do
 
 htmlSpace :: Char -> Bool
 htmlSpace c = c `elem` (" \t\r\n\f" :: String)
+
+-- Optional article evidence deliberately supports only the unambiguous
+-- subset of text-element syntax. Check the source before TagSoup normalizes
+-- token boundaries; uncertain documents are omitted rather than guessed.
+supportedLiteralSyntax :: Text -> Bool
+supportedLiteralSyntax html = all check names
+  where
+    source = T.map toLower html
+    names = ["title","style","script","textarea","xmp","noembed","noframes","iframe"]
+    check name = occurrences name source
+    occurrences name input =
+      case T.stripPrefix ("<" <> name) (snd (T.breakOn ("<" <> name) input)) of
+        Nothing -> True
+        Just rest -> case T.uncons rest of
+          Just (c,_) | not (htmlSpace c || c == '/' || c == '>') -> occurrences name rest
+          _ -> case opener Nothing False rest of
+            Just (False, body) ->
+              (name /= "script" || not (escapedScript body)) &&
+                occurrences name body
+            _ -> False
+    escapedScript input =
+      let (content, end) = T.breakOn "</script" input
+      in "<!--" `T.isInfixOf` content || case T.uncons (T.drop 8 end) of
+           Just (c, rest) | not (htmlSpace c || c == '/' || c == '>') -> escapedScript rest
+           _ -> False
+    opener quote slash input = case T.uncons input of
+      Nothing -> Nothing
+      Just (c,rest) -> case quote of
+        Just q -> if c == q then opener Nothing False rest else opener quote slash rest
+        Nothing
+          | c == '>' -> Just (slash,rest)
+          | c == '"' || c == '\'' -> opener (Just c) False rest
+          | htmlSpace c -> opener Nothing slash rest
+          | otherwise -> opener Nothing (c == '/') rest
 
 -- TagSoup has flat tokens, not browser parsing contexts. Do not use tags
 -- found inside elements where their contents are treated as literal text.

@@ -80,9 +80,12 @@ runCandidate root destination statePath = do
   pinned <- traverse (distinctState root destination) statePath
   old <- maybe (pure Nothing) (\p -> readObservation p bound now) pinned
   (owner,portfolio,page,marketBytes,projects) <- either (die . show) pure (Feature.decodeFeaturedPolicy policy)
-  (focusOwner,_,_,_) <- either (die . show) pure (decodeFocusPolicy policy)
+  (focusOwner,_,_,focusPatterns) <- either (die . show) pure (decodeFocusPolicy policy)
   (impactOwner,impact) <- either (die . show) pure (decodeImpactPolicy policy)
   unless (owner == impactOwner && owner == focusOwner) (die "policy owner mismatch")
+  -- Policy failures are fatal, unlike runtime evidence-source outages.
+  forM_ (S.toList (S.fromList (M.elems focusPatterns <> [pat | (_,pat,_) <- signals impact]))) $ \pat ->
+    withPattern pat (const (pure ())) >>= either (die . ("invalid curation policy regex: " <>)) pure
   source <- Git.publicClient
   closure <- Git.publicClosureClient
   focusResult <- bounded "Focus" (focusObservation source policy now)

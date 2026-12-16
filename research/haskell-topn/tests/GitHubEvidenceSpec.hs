@@ -121,6 +121,10 @@ main = do
         J.Error msg -> Left (SourceFailure msg)
       longDescription = T.replace "WYSIWYG Markdown editing for JetBrains IDEs." (T.replicate 241 "a") shipped
       longName = T.replace "\"display_name\": \"MarkFlow\"" ("\"display_name\": \"" <> T.replicate 241 "a" <> "\"") shipped
+  check "Featured decoder rejects duplicate enabled IDs"
+    (case decodePortfolio (T.replace "\"id\": 1315088383" "\"id\": 1198454552" shipped) of
+      Left (SourceFailure "duplicate enabled Featured project ID") -> True
+      _ -> False)
   check "Featured project name must have visible text"
     (isLeft (decodePortfolio (T.replace "\"display_name\": \"MarkFlow\"" "\"display_name\": \"   \"" shipped)))
   check "Featured policy must fit the rendered section"

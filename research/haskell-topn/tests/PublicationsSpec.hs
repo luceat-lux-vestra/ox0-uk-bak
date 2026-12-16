@@ -36,6 +36,8 @@ main = do
   check "decoded editorial title" (headline liveKnowledge == "Proof & bounds")
   check "ordinary styles and titles remain admissible"
     (not (isLeft (estimate k u valid (html "ko" u "<style>.x::before{content:'<em>example</em>'}</style>"))))
+  check "ordinary scripts with quoted attributes remain admissible"
+    (not (isLeft (estimate k u valid (html "ko" u "<script data-label='size > 2'>const count = 3;</script>"))))
   check "foreign script processing is outside the supported metadata subset"
     (isLeft (estimate k u valid (T.replace "</body>" "<svg><script>data</script></svg></body>" (html "ko" u ""))))
   check "ambiguous scripting fallback is outside the supported metadata subset"

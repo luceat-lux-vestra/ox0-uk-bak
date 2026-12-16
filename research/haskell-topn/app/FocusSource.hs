@@ -216,6 +216,7 @@ decodeFocusPolicy input = do
       required (projectId row > 0 && projectFamily row > 0) "invalid catalogue ID"
       required (productAnchored row) "Focus product must anchor its own repository family"
       pure [row]
+  required (S.size (S.fromList (map projectId projects)) == length projects) "duplicate enabled Focus project ID"
   patterns <- fieldObject o "classification"
   rules <- traverse (\k -> (,) k <$> fieldText patterns k)
     ["noise_title","proof_title","proof_noise_title","product_path","proof_path","excluded_path","support_path"]
