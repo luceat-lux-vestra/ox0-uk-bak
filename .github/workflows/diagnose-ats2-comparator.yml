@@ -1,0 +1,83 @@
+name: ATS2 native and static-safety comparator
+on:
+  push:
+    branches: [diagnostics/ats3-capability]
+    paths: [.github/workflows/diagnose-ats2-comparator.yml]
+permissions:
+  contents: read
+jobs:
+  ats2:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - name: Install distro ATS2 and memory checker
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ats2-lang valgrind
+          dpkg-query -W ats2-lang valgrind
+          patsopt --version
+          gcc --version | sed -n '1p'
+      - name: Check native execution, branch linearity, indexed bounds and small proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$(mktemp -d)"
+          cat > valid.dats <<'ATS'
+          #include "share/atspre_staload.hats"
+          datavtype ticket = Ticket of int
+          fun release(t: ticket): int = let
+            val+ ~Ticket(n) = t
+          in
+            n
+          end
+          fun choose(flag: bool, t: ticket): int =
+            if flag then release(t) else release(t)
+          fun take_bound {n,m:nat | m <= n} (available: int(n), taking: int(m)): int = taking
+          dataprop DOUBLED (int, int) =
+            | {n:nat} Doubled (n, n+n) of ()
+          fun use_proof {n,m:nat} (pf: DOUBLED(n,m) | x: int(n), y: int(m)): int(m) = y
+          implement main0 () = let
+            prval good: DOUBLED(3,6) = Doubled()
+            val a = choose(true, Ticket(40))
+            val b = choose(false, Ticket(2))
+            val n = take_bound(5,3)
+            val doubled = use_proof(good | 3,6)
+          in
+            println!("ATS2_NATIVE=", a+b, ",BOUND=", n, ",PROOF=", doubled)
+          end
+          ATS
+          sed 's/else release(t)/else 0/' valid.dats > leak_else.dats
+          sed 's/then release(t)/then 0/' valid.dats > leak_then.dats
+          sed 's/if flag then release(t) else release(t)/let val a = release(t) in a + release(t) end/' valid.dats > linear_double.dats
+          sed 's/take_bound(5,3)/take_bound(5,6)/' valid.dats > invalid_bound.dats
+          sed -e 's/DOUBLED(3,6) = Doubled()/DOUBLED(3,7) = Doubled()/' \
+              -e 's/use_proof(good | 3,6)/use_proof(good | 3,7)/' valid.dats > invalid_proof.dats
+          compile() { patscc -g -O0 -DATS_MEMALLOC_LIBC "$@"; }
+          compile -o valid valid.dats
+          test "$(timeout 10s ./valid)" = "ATS2_NATIVE=42,BOUND=3,PROOF=6"
+          ./valid
+          readelf -d valid | grep NEEDED
+          nm -D valid | grep -E ' (malloc|free)(@|$)'
+          valgrind --leak-check=full --errors-for-leak-kinds=all --error-exitcode=73 ./valid
+          echo "ATS2_NATIVE_AND_MEMORY_CONTROL=PASS"
+          fails=0
+          for n in leak_else leak_then linear_double invalid_bound invalid_proof; do
+            rc=0
+            compile -o "$n" "$n.dats" > "$n.out" 2> "$n.err" || rc=$?
+            echo "NEGATIVE[$n] EXIT=$rc"
+            sed -n '1,14p' "$n.err"
+            case "$n" in
+              leak_*|linear_double) expected='linear dynamic variable|linear variable|linearity' ;;
+              *) expected='unsolved constraint|type.*(mismatch|compatible|different)|mismatch of static terms' ;;
+            esac
+            if [ "$rc" -ne 0 ] && grep -Eqi "$expected" "$n.err" &&
+               ! grep -Eqi 'parsing error|lexing error|segmentation fault' "$n.err" && [ ! -e "$n" ]; then
+              echo "EXPECTED_STATIC_REJECTION[$n]=PASS"
+            else
+              echo "EXPECTED_STATIC_REJECTION[$n]=FAIL_OR_UNVERIFIED"
+              fails=1
+            fi
+          done
+          exit "$fails"
