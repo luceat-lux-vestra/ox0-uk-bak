@@ -14,7 +14,7 @@ import Data.Word (Word8)
 import System.Directory (createDirectory, doesFileExist, listDirectory, pathIsSymbolicLink, removeDirectoryRecursive)
 import System.FilePath ((</>))
 import System.IO (IOMode(ReadMode), withBinaryFile)
-import Text.HTML.TagSoup (Tag(..), ParseOptions(..), parseOptions, parseTagsOptions)
+import Text.HTML.TagSoup (Tag(..), ParseOptions(..), parseOptions, parseTagsOptions, renderTags)
 
 publicFiles :: [FilePath]
 publicFiles = ["index.html","styles.css","robots.txt","sitemap.xml"]
@@ -47,7 +47,7 @@ allowedDisplay x = publicChars x && T.all (\c -> generalCategory c /= Format &&
 -- Generated once from Unicode character names and kept as policy data so the
 -- build and runtime do not need a second language or a Unicode database fetch.
 latinRanges :: [(Int,Int)]
-latinRanges = [(0x41,0x5a),(0x61,0x7a),(0xc0,0xd6),(0xd8,0xf6),(0xf8,0x2af),(0x1d00,0x1d25),(0x1d62,0x1d65),(0x1d6b,0x1d77),(0x1d79,0x1d9a),(0x1e00,0x1eff),(0x2071,0x2071),(0x207f,0x207f),(0x2090,0x209c),(0x2184,0x2184),(0x2c2e,0x2c2e),(0x2c5e,0x2c5e),(0x2c60,0x2c7c),(0x2c7e,0x2c7f),(0xa722,0xa76f),(0xa771,0xa787),(0xa78b,0xa7ca),(0xa7d0,0xa7d1),(0xa7d3,0xa7d3),(0xa7d5,0xa7d9),(0xa7f5,0xa7f7),(0xa7fa,0xa7ff),(0xab30,0xab5a),(0xab60,0xab64),(0xab66,0xab68),(0xfb00,0xfb06),(0xff21,0xff3a),(0xff41,0xff5a),(0x1df00,0x1df1e),(0x1df25,0x1df2a)]
+latinRanges = [(0x41,0x5a),(0x61,0x7a),(0xc0,0xd6),(0xd8,0xf6),(0xf8,0x2af),(0x1d00,0x1d25),(0x1d62,0x1d65),(0x1d6b,0x1d77),(0x1d79,0x1d9a),(0x1e00,0x1eff),(0x2071,0x2071),(0x207f,0x207f),(0x2090,0x209c),(0x2184,0x2184),(0x2c60,0x2c7c),(0x2c7e,0x2c7f),(0xa722,0xa76f),(0xa771,0xa787),(0xa78b,0xa7ca),(0xa7d0,0xa7d1),(0xa7d3,0xa7d3),(0xa7d5,0xa7d9),(0xa7f5,0xa7f7),(0xa7fa,0xa7ff),(0xab30,0xab5a),(0xab60,0xab64),(0xab66,0xab68),(0xfb00,0xfb06),(0xff21,0xff3a),(0xff41,0xff5a),(0x1df00,0x1df1e),(0x1df25,0x1df2a)]
 
 data Audit = Audit
   { documentIds :: S.Set Text, activeIds :: S.Set Text, links :: S.Set Text
@@ -84,7 +84,9 @@ walk s (Positioned row col (TagOpen raw attrs):xs) = do
     then do
       let input = maybe xs id syntheticClose
           (region, ending) = break (\(Positioned _ _ t) -> case t of TagClose n -> lowerAscii n == tag; _ -> False) input
-          literal = T.concat [t | Positioned _ _ (TagText t) <- region]
+          literal = T.concat [case t of TagText v -> v; _ -> renderTags [t]
+            | Positioned _ _ t <- region]
+      require (allowedDisplay literal) "invalid public text characters"
       require (not (null ending)) "unclosed text-only context"
       require (publicText literal) "operations host in HTML text"
       walk y{texts=literal:texts y} (drop 1 ending)

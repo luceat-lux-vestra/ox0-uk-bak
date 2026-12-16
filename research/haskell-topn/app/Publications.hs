@@ -129,22 +129,44 @@ isEditorial value =
 
 metadataHead :: Text -> Either String ([(Text,Text)],[Tag Text],[Tag Text])
 metadataHead html = do
-  let tags = parseTags html
-      (preamble,fromHead) = break (== TagOpen "head" []) tags
+  tags <- outsideTextOnly (parseTags html)
+  let (preamble,fromHead) = break (== TagOpen "head" []) tags
       (inside,endHead) = break (== TagClose "head") (drop 1 fromHead)
       -- Unlike TagSoup's flat tokens, HTML closes the head on a body element.
       headElements = ["base","link","meta","title","style","script"]
       bad (TagOpen name attrs) = name `notElem` headElements || Set.size (Set.fromList (map fst attrs)) /= length attrs ||
         (name=="meta" && maybe False (`notElem` ["utf-8","utf8"]) (fmap T.toLower (lookup "charset" attrs)))
+      bad (TagText v) = not (T.all htmlSpace v)
       bad _ = False
       refresh (TagOpen name attrs) = T.toCaseFold name == "meta" &&
         any (\(key,v) -> T.toCaseFold key == "http-equiv" && T.toCaseFold (T.strip v) == "refresh") attrs
       refresh _ = False
   unless (not (null endHead) && not (any bad inside) && not (any refresh tags) && not ("<![" `T.isInfixOf` html) &&
-    all (\t -> case t of TagOpen n _ -> n=="html" || n=="!DOCTYPE" || n=="!doctype"; _ -> True) preamble)
+    all (\t -> case t of
+      TagOpen n _ -> n=="html" || n=="!DOCTYPE" || n=="!doctype"
+      TagText v -> T.all htmlSpace v
+      _ -> True) preamble)
       (Left "unsupported HTML metadata context")
   attrs <- exactly "document root" [a|TagOpen "html" a<-preamble]
   pure (attrs,inside,drop 1 endHead)
+
+htmlSpace :: Char -> Bool
+htmlSpace c = c `elem` (" \t\r\n\f" :: String)
+
+-- TagSoup has flat tokens, not browser parsing contexts. Do not use tags
+-- found inside elements where their contents are treated as literal text.
+outsideTextOnly :: [Tag Text] -> Either String [Tag Text]
+outsideTextOnly = walk []
+  where
+    walk seen [] = Right (reverse seen)
+    walk seen (t@(TagOpen raw _):rest)
+      | let name = T.toCaseFold raw, name `elem` ["title","style","script","textarea","xmp","noembed","noframes","iframe"] =
+        case dropWhile (not . closing (T.toCaseFold raw)) rest of
+          end:more -> walk (end:t:seen) more
+          [] -> Left "unclosed article text context"
+    walk seen (t:rest) = walk (t:seen) rest
+    closing name (TagClose v) = T.toCaseFold v == name
+    closing _ _ = False
 
 documentMetadata :: Text -> Either String (Text, Text, Maybe Text)
 documentMetadata html = do

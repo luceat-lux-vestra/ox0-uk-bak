@@ -8,6 +8,7 @@ import Data.IORef (newIORef, atomicModifyIORef')
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import Data.Time (UTCTime)
 import GitHubEvidence hiding (Release)
 import FocusSource
@@ -66,7 +67,9 @@ main = do
               | route == path <> "/pulls/1/files" = respond "[{\"filename\":\"src/core.rs\"}]"
               | route == path <> "/pulls/1" = do
                   n <- atomicModifyIORef' detailCounter (\i -> (i+1,i))
-                  respond (activePr (if alter && n > 0 then "2026-12-16T00:00:00Z" else "2026-12-15T00:00:00Z"))
+                  let row = activePr (if n > 0 then "2026-12-16T00:00:00Z" else "2026-12-15T00:00:00Z")
+                      changedRow = TE.encodeUtf8 . T.replace "fix: behavior" "fix: renamed" . TE.decodeUtf8 $ row
+                  respond (if alter && n > 0 then changedRow else row)
               | route == path <> "/releases" = respond "[]"
               | otherwise = die ("unexpected Focus request " <> show route)
         collectFocus client rules ownerName policy [project] today
@@ -79,7 +82,7 @@ main = do
   check "an unanchored product family was silently accepted"
     (invalid == Left (SourceFailure "Focus product must anchor its own repository family"))
   normal <- exercise False >>= either (die . show) pure
-  check "expected stable candidate with classified activity" (eligible normal == S.singleton 10 && map eventKind (observed normal) == [Merged])
+  check "timestamp-only provider updates do not invalidate classification" (eligible normal == S.singleton 10 && map eventKind (observed normal) == [Merged])
   changed <- exercise True
   check "must fail closed on changed PR evidence" (changed == Left (SourceFailure "PR revision changed during file collection"))
   -- A failed classification cannot turn into a positive.
