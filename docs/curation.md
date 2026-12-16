@@ -4,7 +4,7 @@
 the editorial and publication contract. [Sub-issue #10](https://github.com/luceat-lux-vestra/ox0-uk/issues/10)
 tracks the Haskell cutover. The prior implementation and its engineering
 records remain available in the [legacy design at the preserved revision](https://github.com/luceat-lux-vestra/ox0-uk/blob/867efd668a39b2c59e98ce7ea36fcffdb05872db/docs/curation.md).
-This candidate does not publish to the live site.
+Only the current-main Pages workflow can publish to the live site.
 
 ## Architecture
 
@@ -23,7 +23,10 @@ template. No client-side runtime or network dependency is added.
 [`research/haskell-topn`](../research/haskell-topn) contains the Haskell
 program, fixtures and regression suites. HTTP is delegated to curl with
 bounded HTTPS reads; strict XML, PCRE2, SHA-256 and HTML parsing dependencies
-are used for the corresponding low-level contracts. No private credentials,
+are used for the corresponding low-level contracts. Undated Knowledge and Research items retain their order within each feed;
+when neither origin has a verified date, their cross-origin order is a
+stable source-name tie-break, not a claim of cross-feed freshness.
+No private credentials,
 raw source bodies or cached state belong in published files.
 
 ## Run and validate
@@ -49,10 +52,10 @@ only four files in a new directory, and does not upload or deploy.
 
 ## Pages and recovery
 
-The Pages workflow validates offline for pull requests. The isolated
-`diagnostics/haskell-curation-cutover` branch runs authenticated read-only
-qualification and cannot reach the production refresh or deploy jobs. The
-qualified artifact is limited to `index.html`, `styles.css`, `robots.txt`,
+The production Pages workflow validates offline for pull requests and has
+no diagnostic branch entrypoint. The [one-off read-only rehearsal](https://github.com/luceat-lux-vestra/ox0-uk/actions/runs/49770626647)
+qualified authenticated collection without any deployment permission. The
+public artifact is limited to `index.html`, `styles.css`, `robots.txt`,
 and `sitemap.xml`.
 
 Production refresh is eligible only on current `main` pushes, scheduled runs
@@ -76,5 +79,8 @@ last-good or safe shell remains visible. Previous-format cached observations
 are not treated as an authoritative retained page.
 
 The authored HTML validation is a conservative contract, not a general
-browser-equivalent HTML5 parser. Formal LiquidHaskell checks are separate
-from this delivery; no formal-proof result is inferred from CI.
+browser-equivalent HTML5 parser. The separate Curation proof workflow uses
+LiquidHaskell to verify the production selection bound and the fixture
+Top-N count and input membership properties. It also rejects deliberately
+invalid variants. These proofs do not establish ranking, URL authenticity,
+network behavior or the correctness of the full publication pipeline.
