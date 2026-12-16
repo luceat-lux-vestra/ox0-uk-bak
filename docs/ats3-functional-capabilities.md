@@ -30,3 +30,17 @@ This is broader than the [ox0.uk native-adoption decision](ats3-feasibility.md).
 | Further research, not verified | Full HM/value restriction, polymorphic recursion, rank-n generality, ML functors and separate linkage, continuation operators, effect handlers and row polymorphism, and broader representation/performance guarantees. Ordinary expressibility with a hand-built dictionary is not a claim of built-in support. |
 
 No changes to main, deployment, or PR #5.
+
+## Required advanced features: follow-up controls
+
+The advanced feature set is a hard requirement, not a bonus. Use a demonstrated positive and relevant negative control before marking a capability supported on the intended backend. An unavailable or unverified capability does not clear a required gate.
+
+| Requirement | Follow-up verdict |
+| --- | --- |
+| Polymorphic recursion | **Pass for one real nested datatype.** The same universally quantified function recurses from `deep(a)` to `deep(@(a,a))`, checking and returning the expected depth 2. An ordinary same-type recursive control also passes. [Logs](https://github.com/luceat-lux-vestra/ox0-uk/actions/runs/49734330439/job/153207645315). |
+| Built-in type-directed selection | **Partial.** A generic caller uses `g_equal` for integers and strings without a passed dictionary and produces true/false. This is legitimate compile-time instance selection, documented in [TBP notes](https://github.com/githwxi/ATS-Xanadu/blob/01d993ea9772de76d6c7e1edcdd2e14a5deeb242/docgenx/TEMPTORY/TEXT/TBP-intro.md). The attempted recursive user-defined specialization for nested Cell values contains a type mismatch at the constructor pattern even in the positive fixture. The missing-instance variant shares this failure and does not establish negative checking. No claim of a complete Haskell-style typeclass system. [Logs](https://github.com/luceat-lux-vestra/ox0-uk/actions/runs/49734659779/job/153208730708). |
+| Open record / row polymorphism | **Not demonstrated.** A function accepting the closed type `@{id=sint}` successfully reads its field; the same function rejects both a record with an extra field and a record lacking id. This tests closed-record width compatibility, not a universal proof about row polymorphism. [Logs](https://github.com/luceat-lux-vestra/ox0-uk/actions/runs/49734330439/job/153207645315). |
+| Rank-2 callback | **No working positive on this toolchain.** A third formulation passes a named explicitly universally quantified function to an inline universally quantified parameter; it still yields a type mismatch. Do not conflate HKT success or polymorphic recursion with higher-rank values. [Logs](https://github.com/luceat-lux-vestra/ox0-uk/actions/runs/49734330439/job/153207645315). |
+| ML module functors and resumable algebraic effects | **Not established.** The pinned [syntax guide](https://github.com/githwxi/ATS-Xanadu/blob/01d993ea9772de76d6c7e1edcdd2e14a5deeb242/docgenx/SYNTAX/ATS3-ConcreteSyntax.md) documents static namespaces and exception handlers. A template or an exception handler is not evidence for a parameterized module or a resumable operation with a typed effect row. No passing positive example or documented direct facility was verified in this pass. |
+
+**Selection:** ATS3 does not clear the combined advanced-language and native/PwTP requirements for ox0.uk. ATS2 has the smaller proven native/safety benchmark, not evidence of full advanced-language parity.
