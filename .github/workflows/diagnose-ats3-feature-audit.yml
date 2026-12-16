@@ -175,13 +175,13 @@ jobs:
           ATS
           pattern='PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR'
           probe() {
-            local n="$1" expected="$2" cr er rr
+            local n="$1" expected="$2" cr er2 rr
             echo "=== PROBE $n ==="
             set +e
             timeout 45s node --stack-size=8801 "$checker" "$n.dats" > "$n.check.out" 2> "$n.check.err"
             cr=$?
             timeout 45s node --stack-size=8801 "$compiler" "$n.dats" > "$n.emit.js" 2> "$n.emit.err"
-            cr2=$?
+            er2=$?
             set -e
             echo "CHECK_EXIT[$n]=$cr EMIT_EXIT=$er2"
             for phase in check emit; do
