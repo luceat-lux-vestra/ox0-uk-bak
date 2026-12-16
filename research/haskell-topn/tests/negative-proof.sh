@@ -25,7 +25,7 @@ for control in length membership production-length; do
     echo "Negative proof did not modify the intended function: $control" >&2
     exit 1
   fi
-  (cd "$work"; ghc -fno-code -fforce-recomp "$source" > plain.log 2>&1)
+  (cd "$work"; ghc -fno-code -fforce-recomp "$source")
   set +e
   # Run in a Cabal environment where the pinned plugin is available.
   cabal exec --project-dir="$project" -fproof "$@" -- ghc -fno-code -fforce-recomp \

@@ -34,6 +34,9 @@ main = do
     html <- either die pure (render template bundle)
     verify "HTML dropped curation sections or escaping" (T.count "An example &amp; its evidence" html == 4 &&
       T.count "article?a=1&amp;b=2" html == 4 && not ("<!-- CURATION:" `T.isInfixOf` html))
+    verify "stylesheet text does not change template structure"
+      (case render (T.replace "</head>" "<style>/* <template> */</style></head>" template) bundle of
+        Right _ -> True; _ -> False)
     curated <- either die pure (render template (Render
           [card{presentation=FocusCounts 2 1}]
           [card{presentation=DistributionChannels ["GitHub Release","JetBrains Marketplace"]}]

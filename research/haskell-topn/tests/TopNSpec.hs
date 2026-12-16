@@ -24,8 +24,9 @@ main = do
          (key,(a,b,c)) <- zip [1..(i `mod` 24)] (triples (drop 1 (iterate next (909+i))))] | i <- [0..127] ]
       triples (a:b:c:rest) = (a,b,c) : triples rest
       triples _ = []
-      cases = ([] : permutations sample) <> permutations ties <> vectors
-  forM_ [(rows,n) | rows <- cases, n <- [0,1,2,4,20]] $ \(rows,n) -> do
+      distinct = [Candidate i i i i | i <- [1..4]]
+      cases = ([] : permutations sample) <> permutations distinct <> permutations ties <> vectors
+  forM_ [(rows,n) | rows <- cases, n <- [0,1,2,3,4,20]] $ \(rows,n) -> do
     let result = topN n rows
     unless (result == reference n rows &&
             toInteger (length result) <= n &&
@@ -35,4 +36,4 @@ main = do
         liveResult = takeDistinctBy sourceRank urlRank (fromInteger n) sorted
     unless (liveResult == reference n rows)
       (die "Production selector disagreed with the stable ranking oracle")
-  putStrLn ("PASS: " <> show (length cases * 5) <> " fixture Top-N and production selection cases")
+  putStrLn ("PASS: " <> show (length cases * 6) <> " fixture Top-N and production selection cases")

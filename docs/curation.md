@@ -90,3 +90,8 @@ LiquidHaskell to verify the production selection bound and the fixture
 Top-N count and input membership properties. It also rejects deliberately
 invalid variants. These proofs do not establish ranking, URL authenticity,
 network behavior or the correctness of the full publication pipeline.
+
+The article collector rejects ambiguous document-wide Refresh markup rather
+than guessing browser parsing context. This may exclude an article that includes
+unescaped markup examples inside otherwise inert text. Escaped examples and the
+article itself are not republished by the collector.

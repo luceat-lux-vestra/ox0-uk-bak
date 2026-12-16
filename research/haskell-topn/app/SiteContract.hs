@@ -108,7 +108,7 @@ walk s (Positioned _ _ (TagClose tag):xs) = closeTag s (lowerAscii tag) >>= \z -
 walk s (_:xs) = walk s xs
 
 rawText, foreignDecorations, foreignText, displayAttributes, nonDisplayInputs, socialMetadata, displayMetadata :: S.Set Text
-rawText = list "title textarea xmp noembed noframes"
+rawText = list "title style textarea xmp noembed noframes"
 foreignDecorations = list "svg math g path rect circle ellipse line polyline polygon title desc defs lineargradient radialgradient stop clippath mask text tspan mrow mi mn mo ms mtext mspace mfrac msqrt mroot msub msup msubsup mover munder munderover mtable mtr mtd"
 foreignText = list "title desc mi mn mo ms mtext"
 displayAttributes = list "alt title aria-label aria-description aria-valuetext aria-roledescription aria-placeholder aria-braillelabel aria-brailleroledescription placeholder label summary"

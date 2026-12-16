@@ -73,9 +73,9 @@ focusObservation client policy now = case decodeFocusPolicy policy of
 featuredDiagnostic :: FilePath -> IO ()
 featuredDiagnostic path = do
   policy <- readPolicy path
-  (owner,portfolio,page,projects) <- either (die . show) pure (Featured.decodeFeaturedPolicy policy)
+  (owner,portfolio,page,marketBytes,projects) <- either (die . show) pure (Featured.decodeFeaturedPolicy policy)
   now <- getCurrentTime
   client <- GitHub.publicClient
-  rows <- Featured.collectFeatured client fetchMarketplace portfolio page owner projects S.empty now >>= either (die . show) pure
+  rows <- Featured.collectFeatured client (fetchMarketplace marketBytes) portfolio page marketBytes owner projects S.empty now >>= either (die . show) pure
   putStrLn (J.encode (J.JSArray [J.makeObj [("id",J.showJSON (Featured.featuredId (Featured.project r))),
     ("score",J.showJSON (Featured.portfolioScore r)),("name",J.showJSON (T.unpack (Featured.displayName (Featured.project r))))] | r<-rows]))

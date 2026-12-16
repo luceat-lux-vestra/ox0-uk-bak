@@ -201,7 +201,7 @@ decodeFocusPolicy input = do
     <*> scalar fo "active_day_weight" <*> int fo "open_limit" <*> pure (M.fromList weighted)
     <*> scalar fo "switch_margin" <*> int fo "confirm_days"
   required (focusSlots f > 0 && focusSlots f <= focusCardLimit) "invalid Focus card slots"
-  required (confirmationDays f > 0 && confirmationDays f <= confirmationDayLimit) "invalid Focus confirmation days"
+  either (Left . SourceFailure) pure (validateFocus f)
   entries <- case M.lookup "projects" o of
     Just (J.JSArray xs) | length xs <= 100 -> traverse asObject xs
     _ -> Left (SourceFailure "invalid project catalogue")
