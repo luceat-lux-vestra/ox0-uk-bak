@@ -36,32 +36,34 @@ jobs:
           runtime="$XATSHOME/srcgen2/xats2js/srcgenx/xshared/runtime"
           sha256sum "$checker" "$compiler"
           cd "$(mktemp -d)"
+          cat > builtin_instances.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun<a:t0> equal_inferred(x:a,y:a):bool = g_equal<a>(x,y)
+          val () = printsln("BUILTIN_INSTANCES=",equal_inferred(42,42),",",equal_inferred("ats","other"))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
           cat > nested_instances.dats <<'ATS'
           #include "prelude/HATS/prelude_dats.hats"
           #include "prelude/HATS/prelude_JS_dats.hats"
           datatype cell(a:t0) = Cell of a
-          #extern
-          fun<a:t0> same(a,a):bool
-          #impltmp
-          same<sint>(x,y) = (x=y)
-          #impltmp
-          same<strn>(x,y) = (x=y)
+          datatype token = Token of sint
           #impltmp
           <a:t0>
-          same<cell(a)>(x,y) =
+          g_equal<cell(a)>(x,y) =
             let
               val+ Cell(p) = x
               val+ Cell(q) = y
             in
-              same<a>(p,q)
+              g_equal<a>(p,q)
             end
-          fun<a:t0> equal_inferred(x:a,y:a):bool = same<a>(x,y)
+          fun<a:t0> equal_inferred(x:a,y:a):bool = g_equal<a>(x,y)
           val a = equal_inferred(Cell(Cell(42)),Cell(Cell(42)))
           val b = equal_inferred(Cell(Cell("ats")),Cell(Cell("other")))
           val () = printsln("NESTED_INSTANCES=",a,",",b)
           val () = console_log(the_print_store_flush((*void*)))
           ATS
-          sed 's/"ats"/true/; s/"other"/false/' nested_instances.dats > missing_nested_instance.dats
+          sed 's/Cell(Cell("ats"))/Cell(Cell(Token(1)))/; s/Cell(Cell("other"))/Cell(Cell(Token(2)))/' nested_instances.dats > missing_nested_instance.dats
           cat > recursion_baseline.dats <<'ATS'
           #include "prelude/HATS/prelude_dats.hats"
           #include "prelude/HATS/prelude_JS_dats.hats"
@@ -102,7 +104,7 @@ jobs:
           val () = console_log(the_print_store_flush((*void*)))
           ATS
           pat='PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR'
-          for n in nested_instances missing_nested_instance recursion_baseline recursion_nested records_closed records_wider records_missing rankn_named; do
+          for n in builtin_instances nested_instances missing_nested_instance; do
             echo "=== FEATURE $n ==="
             cr=0; er=0
             timeout 45s node --max-old-space-size=700 --stack-size=8801 "$checker" "$n.dats" > "$n.check.out" 2> "$n.check.err" || cr=$?
@@ -121,6 +123,7 @@ jobs:
             echo "RUNTIME[$n] EXIT=$rr OUTPUT=$output"
             if [ "$rr" != 0 ]; then sed -n '1,10p' "$n.run.err" 2>/dev/null || true; continue; fi
             case "$n" in
+              builtin_instances) expected='BUILTIN_INSTANCES=true,false' ;;
               nested_instances) expected='NESTED_INSTANCES=true,false' ;;
               recursion_baseline) expected='UNIVERSAL_RECURSION=2' ;;
               recursion_nested) expected='POLYMORPHIC_RECURSION=2' ;;
