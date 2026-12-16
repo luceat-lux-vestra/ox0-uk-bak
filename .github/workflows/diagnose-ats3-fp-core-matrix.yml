@@ -1,0 +1,164 @@
+name: ATS3 functional core and type-system boundary matrix
+on:
+  push:
+    branches: [diagnostics/ats3-capability]
+    paths: [.github/workflows/diagnose-ats3-fp-core-matrix.yml]
+permissions:
+  contents: read
+jobs:
+  fp-core:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/ATS-Xanadu
+          ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          path: source
+          persist-credentials: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            source/srcgen2/UTIL/xatsopt_tcheck00_ats2.js
+            source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit00_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          key: ats3-compiler-ubuntu2604-v2-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
+          fail-on-cache-miss: true
+      - name: Probe language features and classify frontend versus execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          test "$(git -C "$XATSHOME" rev-parse HEAD)" = 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          compiler="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js"
+          checker="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck01_ats2.js"
+          runtime="$XATSHOME/srcgen2/xats2js/srcgenx/xshared/runtime"
+          sha256sum "$checker" "$compiler"
+          cd "$(mktemp -d)"
+          cat > curry.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun add(x:sint)(y:sint):sint = x+y
+          fun twice(f:sint->sint, x:sint):sint = f(f(x))
+          val add2 = add(2)
+          val add7 = add(7)
+          val () = printsln("CURRY=",twice(add2,38),",",add7(3))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > guards.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype inner = Number of sint | Text of strn
+          datatype outer = Empty of () | Both of (inner,inner)
+          fun score(x:outer):sint = case+ x of
+            | Both(Number(n),Number(m)) when(n > m) => n-m
+            | Both(Number(n),Number(m)) => m-n+10
+            | Both(Text(_),_) => 90
+            | Both(_,Text(_)) => 91
+            | Empty() => 0
+          val () = printsln("GUARDS=",score(Both(Number(8),Number(3))),",",score(Both(Number(3),Number(8))),",",score(Both(Text("ats"),Number(0))),",",score(Empty()))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > mutual.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fun even(n:sint):bool = if n > 0 then odd(n-1) else true
+          and odd(n:sint):bool = if n > 0 then even(n-1) else false
+          val () = if even(42) then (if odd(41) then printsln("MUTUAL=PASS") else printsln("MUTUAL=FAIL")) else printsln("MUTUAL=FAIL")
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > tail_fnx.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          fnx loop(n:sint,acc:sint):sint = if n > 0 then loop(n-1,acc+1) else acc
+          val () = printsln("TAIL_FNX=",loop(100000,0))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          sed -e 's/^fnx loop/fun loop/' -e 's/TAIL_FNX/TAIL_FUN/' tail_fnx.dats > tail_fun.dats
+          cat > immutable.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype chain = End of () | More of (sint,chain)
+          fun total(xs:chain):sint = case+ xs of | End() => 0 | More(x,rest) => x+total(rest)
+          fun appendone(xs:chain, n:sint):chain =
+            case+ xs of | End() => More(n,End()) | More(x,rest) => More(x,appendone(rest,n))
+          val original = More(20,More(21,End()))
+          val updated = appendone(original,1)
+          val () = printsln("PERSISTENT=",total(original),",",total(updated),",",total(original))
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > abstract_ok.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          #abstype counter
+          #extern
+          fun count_make(x:sint):counter
+          #extern
+          fun count_read(x:counter):sint
+          local
+            #absimpl counter = sint
+          in
+            #implfun count_make(x) = x
+            #implfun count_read(x) = x
+          end
+          val measured: sint = count_read(count_make(42))
+          val () = printsln("ABSTRACT=",measured)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          sed 's/count_read(count_make(42))/count_make(42)/' abstract_ok.dats > abstract_bad.dats
+          cat > inferred_identity.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          val ident = lam(x) => x
+          val i: sint = ident(42)
+          val s: strn = ident("ats")
+          val () = printsln("INFERRED_ID=",i,",",s)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          cat > gadt_ok.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype term(a:t0) = | Num(sint) of sint | Word(strn) of strn
+          fun<a:t0> eval(t:term(a)):a =
+            case+ t of | Num(n) => n | Word(s) => s
+          val n: sint = eval<sint>(Num(42))
+          val s: strn = eval<strn>(Word("ats"))
+          val () = printsln("GADT=",n,",",s)
+          val () = console_log(the_print_store_flush((*void*)))
+          ATS
+          sed 's/val s: strn = eval<strn>(Word("ats"))/val s: strn = eval<strn>(Num(42))/' gadt_ok.dats > gadt_bad.dats
+          pat='PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR'
+          for n in curry guards mutual tail_fnx tail_fun immutable abstract_ok abstract_bad inferred_identity gadt_ok gadt_bad; do
+            echo "=== FEATURE $n ==="
+            cr=0; er=0
+            timeout 55s node --stack-size=8801 "$checker" "$n.dats" > "$n.check.out" 2> "$n.check.err" || cr=$?
+            timeout 55s node --stack-size=8801 "$compiler" "$n.dats" > "$n.emit.js" 2> "$n.emit.err" || er=$?
+            check_n=$(grep -Ec "$pat" "$n.check.err" || true)
+            emit_n=$(grep -Ec "$pat" "$n.emit.err" || true)
+            echo "FRONTEND[$n] CHECK_EXIT=$cr CHECK_DIAG=$check_n EMIT_EXIT=$er EMIT_DIAG=$emit_n"
+            if [ "$cr" != 0 ] || [ "$er" != 0 ] || [ "$check_n" != 0 ] || [ "$emit_n" != 0 ] || [ ! -s "$n.emit.js" ]; then
+              grep -Ei "$pat|error:|exception" "$n.check.err" "$n.emit.err" | cut -c1-620 | sed -n '1,9p' || true
+              continue
+            fi
+            cat "$runtime/xats2js_js1emit.js" "$runtime/srcgen2_precats.js" \
+              "$runtime/srcgen2_prelude.js" "$n.emit.js" > "$n.js"
+            rr=0
+            output=$(node --check "$n.js" && timeout 15s node "$n.js" 2> "$n.run.err") || rr=$?
+            echo "RUNTIME[$n] EXIT=$rr OUTPUT=$output"
+            if [ "$rr" != 0 ]; then sed -n '1,12p' "$n.run.err" 2>/dev/null || true; continue; fi
+            case "$n" in
+              curry) expected='CURRY=42,10' ;;
+              guards) expected='GUARDS=5,15,90,0' ;;
+              mutual) expected='MUTUAL=PASS' ;;
+              tail_fnx) expected='TAIL_FNX=100000' ;;
+              tail_fun) expected='TAIL_FUN=100000' ;;
+              immutable) expected='PERSISTENT=41,42,41' ;;
+              abstract_ok) expected='ABSTRACT=42' ;;
+              inferred_identity) expected='INFERRED_ID=42,ats' ;;
+              gadt_ok) expected='GADT=42,ats' ;;
+              *) expected='INTENTIONALLY_INVALID_SHOULD_NOT_EXECUTE' ;;
+            esac
+            if [ "$expected" = "$output" ]; then echo "EXPECTED_OUTPUT[$n]=PASS"; fi
+          done
+          echo 'This harness records observations; a green job does not mean all tested features passed.'
