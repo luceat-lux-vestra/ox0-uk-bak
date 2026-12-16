@@ -1,0 +1,46 @@
+cabal-version: 3.0
+name: ox0-haskell-topn
+version: 0.1.0.0
+build-type: Simple
+
+tested-with: GHC == 9.12.2
+
+flag proof
+  description: Check TopN.hs using the LiquidHaskell GHC plugin.
+  default: False
+  manual: True
+
+library
+  exposed-modules: TopN
+  hs-source-dirs: src
+  default-language: Haskell2010
+  ghc-options: -Wall
+  build-depends: base >= 4.21 && < 4.22, containers >= 0.7 && < 0.9
+  if flag(proof)
+    build-depends: liquidhaskell == 0.9.12.2.1
+    ghc-options: -fplugin=LiquidHaskell
+
+executable ox0-haskell-topn
+  main-is: Main.hs
+  other-modules: Publications
+  hs-source-dirs: app
+  default-language: Haskell2010
+  ghc-options: -Wall
+  build-depends: base >= 4.21 && < 4.22, json == 0.11, bytestring, containers, text, time, ox0-haskell-topn, directory, process, xml == 1.3.14, tagsoup == 0.14.8
+
+test-suite publications-contract
+  type: exitcode-stdio-1.0
+  main-is: PublicationsSpec.hs
+  hs-source-dirs: tests, app
+  other-modules: Publications
+  default-language: Haskell2010
+  ghc-options: -Wall
+  build-depends: base >= 4.21 && < 4.22, bytestring, containers, directory, process, text, time, xml == 1.3.14, tagsoup == 0.14.8
+
+test-suite topn-contract
+  type: exitcode-stdio-1.0
+  main-is: TopNSpec.hs
+  hs-source-dirs: tests
+  default-language: Haskell2010
+  ghc-options: -Wall
+  build-depends: base >= 4.21 && < 4.22, containers, ox0-haskell-topn

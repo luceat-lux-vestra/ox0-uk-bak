@@ -1,0 +1,9 @@
+{
+  "limit": 3,
+  "articles": [
+    {"id":1,"source":"knowledge","url":"https://ek.ox0.uk/concepts/structured-concurrency","title":"Structured Concurrency","published":"2026-12-13T00:00:00Z"},
+    {"id":2,"source":"research","url":"https://r2a.ox0.uk/research-freshness-is-an-end-to-end-slo-for-derived-search-and-index-systems","title":"Research freshness is an end-to-end SLO","published":"2026-12-14T09:00:00+09:00"},
+    {"id":3,"source":"writing","url":"https://blog.ox0.uk/rust-custom-allocators-oxidebatch-benchmark-en/","title":"Are Custom Rust Allocators Actually Faster? — An OxideBatch Workload Benchmark","published":"2026-11-22T01:23:12Z"},
+    {"id":4,"source":"writing","url":"https://blog.ox0.uk/github-actions-ci-optimization-measure-what-matters-en/","title":"GitHub Actions CI Optimization — Measure What You Actually Reduce","published":"2026-11-14T07:24:54Z"}
+  ]
+}
