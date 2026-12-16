@@ -1,0 +1,175 @@
+name: ATS3 curation ordering and Node file boundary
+on:
+  push:
+    branches: [diagnostics/ats3-capability]
+    paths: [.github/workflows/diagnose-ats3-curation-slice.yml]
+permissions:
+  contents: read
+jobs:
+  curation-slice:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: githwxi/ATS-Xanadu
+          ref: 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          path: source
+          persist-credentials: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            source/srcgen2/UTIL/xatsopt_tcheck00_ats2.js
+            source/srcgen2/UTIL/xatsopt_tcheck01_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit00_ats2.js
+            source/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js
+          key: ats3-compiler-ubuntu2604-v2-44da6b898e52fa2e51673e1149737fb2d2b6a635bdb4cb2c62a0feefc09c784a
+          fail-on-cache-miss: true
+      - name: Compare ATS3 ordering with a Python oracle using local files
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XATSHOME="$GITHUB_WORKSPACE/source"
+          test "$(git -C "$XATSHOME" rev-parse HEAD)" = 01d993ea9772de76d6c7e1edcdd2e14a5deeb242
+          compiler="$XATSHOME/srcgen2/xats2js/srcgen1/UTIL/xats2js_jsemit01_ats2.js"
+          checker="$XATSHOME/srcgen2/UTIL/xatsopt_tcheck01_ats2.js"
+          runtime="$XATSHOME/srcgen2/xats2js/srcgenx/xshared/runtime"
+          sha256sum "$checker" "$compiler"
+          cd "$(mktemp -d)"
+          cat > rank.dats <<'ATS'
+          #include "prelude/HATS/prelude_dats.hats"
+          #include "prelude/HATS/prelude_JS_dats.hats"
+          datatype entryrow = Entry of (sint, sint)
+          datatype rowset = Rnil of () | Rcons of (entryrow, rowset)
+          fun better(a:entryrow, b:entryrow): bool =
+            let
+              val+ Entry(aid, sca) = a
+              val+ Entry(bid, scb) = b
+            in
+              if sca = scb then aid < bid else sca > scb
+            end
+          fun ins(x:entryrow, xs:rowset): rowset =
+            case+ xs of
+            | Rnil() => Rcons(x, Rnil())
+            | Rcons(y, ys) =>
+                if better(x, y) then Rcons(x, xs) else Rcons(y, ins(x, ys))
+          fun rankall(xs:rowset): rowset =
+            case+ xs of
+            | Rnil() => Rnil()
+            | Rcons(x, ys) => ins(x, rankall(ys))
+          fun limit(xs:rowset, cap:sint): rowset =
+            if cap <= 0 then Rnil() else
+            case+ xs of
+            | Rnil() => Rnil()
+            | Rcons(x, ys) => Rcons(x, limit(ys, cap-1))
+          fun top(cap:sint): (rowset -> rowset) =
+            lam(xs:rowset) => limit(rankall(xs), cap)
+          #extern
+          fun probe_size(): sint = $extnam()
+          #extern
+          fun probe_id(i:sint): sint = $extnam()
+          #extern
+          fun probe_score(i:sint): sint = $extnam()
+          #extern
+          fun probe_cap(): sint = $extnam()
+          #extern
+          fun probe_add(id:sint): void = $extnam()
+          #extern
+          fun probe_write(): void = $extnam()
+          fun ingest(i:sint, n:sint): rowset =
+            if i >= n then Rnil() else
+            Rcons(Entry(probe_id(i), probe_score(i)), ingest(i+1, n))
+          fun report(xs:rowset): void =
+            case+ xs of
+            | Rnil() => ()
+            | Rcons(x, ys) =>
+                let
+                  val+ Entry(id, score) = x
+                  val () = probe_add(id)
+                in
+                  report(ys)
+                end
+          val pick = top(probe_cap())
+          val () = report(pick(ingest(0, probe_size())))
+          val () = probe_write()
+          ATS
+          pattern='PREAD00-ERROR|TREAD[0-9a-z]+-ERROR|F[23]PERR0-ERROR'
+          compile() {
+            local name="$1" tool="$2" code=0
+            timeout 60s node --stack-size=8801 "$tool" rank.dats > "$name.out" 2> "$name.err" || code=$?
+            echo "COMPILER_EXIT[$name]=$code"
+            if [ "$code" -ne 0 ] || grep -Eq "$pattern" "$name.err" "$name.out"; then
+              grep -E "$pattern" "$name.err" "$name.out" | cut -c1-550 | sed -n '1,16p' || true
+              tail -n 8 "$name.err"
+              return 1
+            fi
+          }
+          compile check "$checker"
+          compile emit "$compiler"
+          test -s emit.out
+          cat > host.js <<'JS'
+          const probeFs = require("node:fs");
+          const probeInput = JSON.parse(probeFs.readFileSync(process.argv[2], "utf8"));
+          const probeDecisions = [];
+          const probeBounded = n => Number.isSafeInteger(n) && Math.abs(n) <= 1000000;
+          if (
+              !probeInput || !Array.isArray(probeInput.rows) ||
+              !probeBounded(probeInput.cap) || probeInput.cap < 0 || probeInput.rows.length > 64 ||
+              !probeInput.rows.every(r => Array.isArray(r) && r.length === 2 &&
+                  probeBounded(r[0]) && r[0] > 0 && probeBounded(r[1])) ||
+              new Set(probeInput.rows.map(r => r[0])).size !== probeInput.rows.length
+          ) {
+              console.error("INVALID_RANK_FIXTURE");
+              process.exit(65);
+          }
+          function probe_size() { return probeInput.rows.length; }
+          function probe_id(i) { return probeInput.rows[i][0]; }
+          function probe_score(i) { return probeInput.rows[i][1]; }
+          function probe_cap() { return probeInput.cap; }
+          function probe_add(id) { probeDecisions.push(id); }
+          function probe_write() {
+              probeFs.writeFileSync(process.argv[3], JSON.stringify(probeDecisions) + "\n", {flag: "wx"});
+          }
+          JS
+          cat "$runtime/xats2js_js1emit.js" "$runtime/srcgen2_precats.js" \
+            "$runtime/srcgen2_prelude.js" host.js emit.out > candidate.js
+          node --check candidate.js
+          cat > reference.py <<'PY'
+          import json
+          import random
+          from pathlib import Path
+
+          cases = {
+              "mixed": ([(8, -4), (5, 20), (7, 20), (2, 11), (1, 20)], 2),
+              "permutation": ([(1, 20), (2, 11), (7, 20), (5, 20), (8, -4)], 2),
+              "empty": ([], 3),
+              "zero_capacity": ([(1, 20)], 0),
+              "shortfall": ([(4, -5), (2, -5), (1, -9)], 8),
+          }
+          rng = random.Random(117)
+          for i in range(8):
+              rows = [(j + 1, rng.randrange(-3, 4)) for j in range(24)]
+              rng.shuffle(rows)
+              cases[f"seeded_{i}"] = rows, i * 4
+          for name, (rows, cap) in cases.items():
+              # Same ordering key as ox0-uk selection: descending score, ascending id.
+              selected = [key for key, _ in sorted(rows, key=lambda row: (-row[1], row[0]))[:cap]]
+              Path(f"{name}.input").write_text(json.dumps({"rows": rows, "cap": cap}))
+              Path(f"{name}.expect").write_text(json.dumps(selected, separators=(",", ":")) + "\n")
+          Path("invalid.input").write_text('{"rows":[[1,2],[1,9]],"cap":2}')
+          PY
+          python3 reference.py
+          for expected in *.expect; do
+            name="$(basename "$expected" .expect)"
+            timeout 15s node candidate.js "$name.input" "$name.actual"
+            diff -u "$expected" "$name.actual"
+            echo "ORDERING_AND_FILE_IO[$name]=PASS"
+          done
+          diff -u mixed.actual permutation.actual
+          code=0
+          timeout 15s node candidate.js invalid.input invalid.actual 2> invalid.err || code=$?
+          test "$code" = 65
+          grep -Fx INVALID_RANK_FIXTURE invalid.err
+          test ! -e invalid.actual
+          echo "JS_HOST_REJECTS_DUPLICATE_WITHOUT_WRITING=PASS"
+          echo "Scope: tie-break/top-k and Node host file I/O only. No HTTP, native FFI, formal proof, or full curation claim."
