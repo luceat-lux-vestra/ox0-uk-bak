@@ -181,6 +181,7 @@ decodeFeaturedPolicy v = do
         _ -> Just <$> ((,) <$> get "marketplace_xml_id" p <*> getN "marketplace_id" p)
       required (identifier > 0 && validPart repo) "invalid project identity"
       pure [FeaturedProject identifier repo name about maybeMarket]
+  required (S.size (S.fromList (map featuredId found)) == length found) "duplicate enabled Featured project ID"
   pure (owner,settings,page,maxBytes,found)
   where
     nested o k = maybe (Left (SourceFailure "missing configuration object")) asObject (M.lookup k o)

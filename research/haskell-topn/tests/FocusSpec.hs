@@ -24,6 +24,10 @@ main = do
   (owner,policy,_,patterns) <- case decodeWire policyBlob of
     J.Ok dataValue -> either (die . show) pure (decodeFocusPolicy dataValue)
     J.Error e -> die e
+  let duplicate = T.replace "1315088383" "1198454552" (T.pack policyBlob)
+  case decodeWire (T.unpack duplicate) of
+    J.Ok v | Left (SourceFailure "duplicate enabled Focus project ID") <- decodeFocusPolicy v -> pure ()
+    _ -> die "Focus decoder did not reject duplicate enabled IDs"
   let excess = T.unpack (T.replace "\"slots\": 2" "\"slots\": 3" (T.pack policyBlob))
   case decodeWire excess of
     J.Ok v | Left _ <- decodeFocusPolicy v -> pure ()
