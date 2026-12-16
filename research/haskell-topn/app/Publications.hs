@@ -1,9 +1,12 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- Publication transport and admission for the isolated Haskell preview.
-module Publications (Origin(..), Update(..), parseFeed, admit, previewUpdates, origins) where
+module Publications (Origin(..), Update(..), parseFeed, admit, previewUpdates, origins, fetchMarketplace, collectAuthority, PublicationResult(..)) where
 
 import Control.Exception (IOException, bracket, try)
 import Control.Monad (unless, when)
+import qualified Data.Map.Strict as M
+import Data.List (sortOn)
+import Data.Ord (Down(..))
 import qualified Data.ByteString as B
 import Data.Char (GeneralCategory(Format), generalCategory, isAsciiLower, isAsciiUpper, isAscii, isAlpha, isControl)
 import Data.Maybe (catMaybes, listToMaybe)
@@ -164,7 +167,7 @@ fetch kind timeout url = do
                 "--output", path, "--write-out", "%{http_code} %{content_type}", "--", T.unpack url]
     (exit, status, _) <- readProcessWithExitCode "curl" args ""
     let media = takeWhile (/= ';') . drop 4 $ status
-        allowed = if kind == "rss" then ["application/rss+xml","application/xml","text/xml"] else ["text/html"]
+        allowed = case kind of "rss" -> ["application/rss+xml","application/xml","text/xml"]; "json" -> ["application/json"]; _ -> ["text/html"]
     if exit /= ExitSuccess || take 4 status /= "200 " || media `notElem` allowed
       then pure (Left ("HTTP/media rejected (" <> take 3 status <> ")"))
       else withBinaryFile path ReadMode $ \input -> do
@@ -172,3 +175,140 @@ fetch kind timeout url = do
         pure $ if B.length bytes > maxBytes then Left "body exceeds byte limit" else
           either (const (Left "expected UTF-8")) Right (T.decodeUtf8' bytes)
   pure $ either (const (Left "HTTP worker failed")) id (outcome :: Either IOException (Either String Text))
+
+fetchMarketplace :: Text -> IO (Either String Text)
+fetchMarketplace path
+  | "/api/plugins/" `T.isPrefixOf` path &&
+    T.all (\c -> isAsciiLower c || isAsciiUpper c || c >= '0' && c <= '9' || c `elem` ("/_.-?=&"::String)) path &&
+    not (".." `T.isInfixOf` path || "//" `T.isInfixOf` path) =
+      fetch "json" 15 ("https://plugins.jetbrains.com" <> path)
+  | otherwise = pure (Left "unsupported Marketplace path")
+
+data PublicationResult = PublicationResult
+  { accepted :: [Update], unavailableOrigins :: [Text] } deriving (Eq,Show)
+
+-- Authoritative candidate collection: Blogging additionally requires the
+-- GitHub locale catalogue and reports total origin failures independently.
+collectAuthority :: IO (Either String (M.Map Text Text)) -> IO PublicationResult
+collectAuthority readCatalogue = do
+  now <- getCurrentTime
+  rows <- mapM (one now) origins
+  let ordered = sortOn (\(priority,item) -> (Down priority,label (origin item),articleUrl item))
+        (concat [x | (_,Right x)<-rows])
+      choose _ _ 0 _ = []
+      choose _ _ _ [] = []
+      choose used urls n ((_,u):xs)
+        | label (origin u) `Set.member` used || articleUrl u `Set.member` urls = choose used urls n xs
+        | otherwise = u:choose (Set.insert (label (origin u)) used) (Set.insert (articleUrl u) urls) (n-1) xs
+      failureNames = [label o | (o,Left _) <- rows]
+  pure (PublicationResult (choose Set.empty Set.empty (3::Int) ordered) failureNames)
+  where
+    one :: UTCTime -> Origin -> IO (Origin,Either String [(UTCTime,Update)])
+    one now o = do
+      start <- getMonotonicTimeNSec
+      let deadline = start + 120*1000000000
+          get kind url = do
+            current <- getMonotonicTimeNSec
+            if current >= deadline then pure (Left "publication origin budget exhausted") else
+              fetch kind (min 20 (fromIntegral (deadline-current) / 1000000000)) url
+          articleSlug u = T.takeWhileEnd (/='/') (T.dropWhileEnd (=='/') u)
+          permitted locales (Entry _ url _) =
+            strictArticleUrl o url && (not (writing o) || M.lookup (articleSlug url) locales == Just "en")
+      budgeted <- get "rss" (ownedPrefix o <> T.drop 1 (feedPath o))
+      result <- case budgeted >>= parseFeed of
+        Left e -> pure (Left e)
+        Right entries -> do
+          allowed <- if writing o then readCatalogue else pure (Right M.empty)
+          case allowed of
+            Left e -> pure (Left e)
+            Right catalogue -> do
+              -- Avoid a sitemap request for sources that already provide a
+              -- matching canonical. Fallbacks obtain one public sitemap.
+              let candidates = filter (permitted catalogue) entries
+              submit o now get deadline [] Nothing candidates
+      pure (o,result)
+    submit o now get deadline rows cached xs = do
+      arrived <- getMonotonicTimeNSec
+      if arrived >= deadline then pure (Left "publication origin budget exhausted") else
+        case xs of
+          [] -> pure (Right (reverse rows))
+          (Entry title url feedDate:rest) -> do
+            page <- get "html" url
+            case page of
+              Left why -> pure (Left why)
+              Right html ->
+                case confirmedMetadata html of
+                  Left _ -> submit o now get deadline rows cached rest
+                  Right (lang,canonicalLink,ogUrl,dates)
+                    | not (isEditorial (T.unwords (T.words title))) ||
+                      lang `notElem` (if writing o then ["en","en-us","en-gb"] else ["en","en-us","en-gb","ko","ko-kr"]) ->
+                        submit o now get deadline rows cached rest
+                    | otherwise -> do
+                        proof <- if canonicalLink == Just url then pure (Right (True,cached))
+                          else if canonicalLink /= Nothing || writing o || ogUrl /= Just url then pure (Right (False,cached))
+                          else do
+                            result <- maybe (fmap (>>= readSitemap o) (get "rss" (ownedPrefix o <> "sitemap.xml"))) (pure . Right) cached
+                            pure (fmap (\urls -> (url `Set.member` urls,Just urls)) result)
+                        case proof of
+                          Left reason -> pure (Left reason)
+                          Right (matched,nextCache) ->
+                            let date = parseRssTime feedDate
+                                eligibleDate = if length dates > 1 then Nothing else case dates of
+                                  [exact] -> Just (exact,Just exact)
+                                  [] -> fmap (\d -> (d,if writing o then Just d else Nothing)) date
+                                  _ -> Nothing
+                            in case eligibleDate of
+                              Just (ordering,displayDate) | matched && ordering <= now ->
+                                submit o now get deadline ((ordering,Update o (T.unwords (T.words title)) url displayDate):rows) nextCache rest
+                              _ -> submit o now get deadline rows nextCache rest
+
+parseRssTime :: Text -> Maybe UTCTime
+parseRssTime raw = case parseTimeM False defaultTimeLocale "%a, %d %b %Y %H:%M:%S GMT" (T.unpack raw) of
+  Just x -> Just x
+  Nothing -> parseTimeM False defaultTimeLocale "%a, %d %b %Y %H:%M:%S %z" (T.unpack raw)
+
+confirmedMetadata :: Text -> Either String (Text,Maybe Text,Maybe Text,[UTCTime])
+confirmedMetadata html = do
+  let tags = parseTags html
+      (preamble,fromHead) = break (== TagOpen "head" []) tags
+      (inside,endHead) = break (== TagClose "head") (drop 1 fromHead)
+      forbidden = ["body","head","template","noscript","svg","math","plaintext","xmp","textarea","iframe"]
+      bad (TagOpen name attrs) = name `elem` forbidden || Set.size (Set.fromList (map fst attrs)) /= length attrs ||
+        (name=="meta" && fmap T.toLower (lookup "http-equiv" attrs) == Just "refresh") ||
+        (name=="meta" && maybe False (`notElem` ["utf-8","utf8"]) (fmap T.toLower (lookup "charset" attrs)))
+      bad _ = False
+      fields name property content = [v|TagOpen tag a<-inside,tag==name,property a,Just v<-[lookup content a]]
+      hrefs = fields "link" (\a -> lookup "rel" a == Just "canonical") "href"
+      meta name = fields "meta" (\a -> lookup "property" a == Just name || lookup "name" a == Just name) "content"
+      visibleDate = [v | TagOpen "time" attrs <- drop 1 endHead, lookup "itemprop" attrs == Just "datePublished",
+        Just v <- [lookup "datetime" attrs]]
+  unless (not (null endHead) && not (any bad inside) && not ("<![" `T.isInfixOf` html) &&
+    all (\t -> case t of TagOpen n _ -> n=="html" || n=="!DOCTYPE" || n=="!doctype"; _ -> True) preamble)
+      (Left "unsupported HTML metadata context")
+  attrs <- exactly "document root" [a|TagOpen "html" a<-preamble]
+  lang <- exactly "root language" [T.toLower v | (k,v)<-attrs,k=="lang"]
+  unless (length hrefs <= 1 && length (meta "og:url") <= 1) (Left "ambiguous canonical metadata")
+  -- Only head-owned publication metadata is accepted here. If another
+  -- source of publication dates is present, don't guess at its ownership.
+  unless (null visibleDate) (Left "publication date ownership not confirmed")
+  dates <- traverse pageTime (meta "article:published_time" <> meta "datePublished")
+  pure (lang,listToMaybe hrefs,listToMaybe (meta "og:url"),Set.toList (Set.fromList dates))
+  where
+    pageTime input =
+      let normalized = maybe input (<> "+00:00") (T.stripSuffix "Z" input)
+      in maybe (Left "unsupported publication timestamp") Right
+        (parseTimeM False defaultTimeLocale "%Y-%m-%dT%H:%M:%S%Q%Ez" (T.unpack normalized))
+
+readSitemap :: Origin -> Text -> Either String (Set.Set Text)
+readSitemap o xml = do
+  unless (not (any (`T.isInfixOf` T.toUpper xml) ["<!DOCTYPE","<!ENTITY"])) (Left "unsupported sitemap declaration")
+  root <- maybe (Left "invalid sitemap") Right (parseXMLDoc (T.unpack xml))
+  let namespace = Just "http://www.sitemaps.org/schemas/sitemap/0.9"
+      named tag item = qName (elName item) == tag && qURI (elName item) == namespace
+      entries = elChildren root
+  unless (named "urlset" root && all (named "url") entries && length entries <= 10000) (Left "invalid sitemap shape")
+  urls <- traverse (\entry -> do
+    loc <- exactly "sitemap loc" (filter (named "loc") (elChildren entry))
+    unless (null (elChildren loc)) (Left "non-scalar sitemap loc")
+    pure (T.strip (T.pack (strContent loc)))) entries
+  pure (Set.fromList (filter (strictArticleUrl o) urls))

@@ -38,3 +38,53 @@ The existing Pages pipeline stays unchanged until the complete replacement passe
 ## Proof boundary
 
 `cabal build lib:ox0-haskell-topn -fproof` and `bash tests/negative-proof.sh` are the separate LiquidHaskell/Z3 proof check. The annotations target normalized Top-N length and membership; they do not prove URL authority, authenticity, sorting order, or HTML correctness. No passing formal proof is claimed by this checkpoint.
+
+## Native integration candidate
+
+The Haskell package now also owns public GitHub repository/release admission,
+Current Focus evidence collection and scoring, Featured/Marketplace evidence,
+upstream contributions and provider-backed closure checks, public Blog locale
+catalogue reads, four-section rendering, static artifact validation and
+atomic no-replace staging, observation state, SHA-256 manifests, and
+deadline-bounded public-byte verification. It still publishes nothing.
+
+Linux build prerequisites include pkg-config and libpcre2 development headers.
+The canonical Hackage revision of cryptohash-sha256 0.11.102.1 supports GHC
+9.12; the original tarball's unrevised dependency bounds do not.
+
+```sh
+cabal update
+cabal build exe:ox0-haskell-topn
+cabal test topn-contract site-contract focus-source curation-rank publications-contract github-evidence artifact-contract --test-show-details=direct
+exe=$(cabal list-bin exe:ox0-haskell-topn)
+bash tests/render-contract.sh "$exe"
+"$exe" validate-site ../..
+"$exe" candidate ../.. /tmp/ox0-haskell-artifact
+```
+
+`candidate` builds a local four-file artifact, prints a manifest and deliberately
+returns `publish_ready: false`. The full GitHub route needs a public-read
+`GITHUB_TOKEN` for REST request volume and fixed read-only GraphQL. Do not
+export a personal write token just to run the diagnostic. A partial candidate
+does not advance observation state. An explicit `--state` is only for
+isolated local evaluation and must not overlap the artifact path.
+
+The 126 compatibility regressions in `tests/site-contract-cases.jsonl` were
+captured against the legacy validator on the pinned original shell from
+`867efd668a39b2c59e98ce7ea36fcffdb05872db`. Each case is a patch relative to a
+public file, and the new tests run natively without the legacy interpreter.
+
+### Remaining cutover gates
+
+- Authenticated exact-head acceptance of all seven project identities, public
+  Marketplace and Blog locale catalogue, external GraphQL closure, and the
+  full representative website. The unauthenticated run is not that acceptance.
+- Resolve stricter publication false negatives and enforce the complete response
+  framing/encoding/metadata authority contract. In particular do not interpret
+  a missing article as a verified absence when the source could not be read.
+- Compare persisted state and retained content against the legacy authority,
+  including stored snapshot revalidation and live-byte provenance. The migration
+  candidate does not yet issue a production retention or deploy decision.
+- Preserve existing Pages deployment authorization, stale-main/re-run checks,
+  archive allowlist, freshness gate and verification; prove the exact candidate
+  in Actions before switching entrypoints or deleting the legacy implementation.

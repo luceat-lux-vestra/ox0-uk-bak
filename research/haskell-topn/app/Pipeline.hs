@@ -1,0 +1,123 @@
+{-# LANGUAGE OverloadedStrings #-}
+module Pipeline (candidate, candidateWithState) where
+
+import Control.Monad (forM_, unless)
+import qualified Data.Map.Strict as M
+import qualified Data.Set as S
+import Data.Text (Text)
+import qualified Data.Text as T
+import qualified Data.Text.IO as T
+import Data.Time (getCurrentTime, utctDay)
+import System.Exit (die)
+import System.FilePath ((</>))
+import System.IO (hPutStrLn, stderr)
+import System.Timeout (timeout)
+import qualified Text.JSON as J
+import BlogCatalogue
+import CurationRank
+import qualified FeaturedSource as Feature
+import FocusCli (focusObservation,readPolicy)
+import FocusSource (Project(..), Snapshot(..))
+import qualified GitHubEvidence as Git
+import ImpactSource
+import Observation
+import PolicyRegex
+import PublicArtifact
+import qualified Publications as Publication
+
+candidate :: FilePath -> FilePath -> IO ()
+candidate root destination = candidateWithState root destination Nothing
+
+candidateWithState :: FilePath -> FilePath -> Maybe FilePath -> IO ()
+candidateWithState root destination statePath = do
+  now <- getCurrentTime
+  let policyPath = root </> "config" </> "curation.json"
+  bound <- readPolicyDigest policyPath
+  pinned <- traverse (distinctState destination) statePath
+  old <- maybe (pure Nothing) (\p -> readObservation p bound now) pinned
+  policy <- readPolicy policyPath
+  (owner,portfolio,page,projects) <- either (die . show) pure (Feature.decodeFeaturedPolicy policy)
+  (impactOwner,impact) <- either (die . show) pure (decodeImpactPolicy policy)
+  unless (owner == impactOwner) (die "policy owner mismatch")
+  source <- Git.publicClient
+  closure <- Git.publicClosureClient
+  focusResult <- bounded "Focus" (focusObservation source policy now)
+  let catalogued = catalogue <$> focusResult
+      focusRanked = focusResult >>= rankFocus now (selection <$> old)
+      focused = S.fromList . selected . fst <$> focusRanked
+  featuredResult <- bounded "Featured" (Feature.collectFeatured source Publication.fetchMarketplace portfolio page
+                      owner projects (either (const S.empty) id focused) now)
+  contributionsResult <- bounded "Notable" (withMatchers (signals impact) M.empty (\regex ->
+                           collectImpact source closure regex impact owner now))
+  let blogCheck = do
+        match <- timeout (90*1000000) (collectLocales source (Catalogue (owner<>"/ox0-blog") 1359376622 "posts" "article.json" 1000))
+        pure (case match of
+          Nothing -> Left "Blog catalogue deadline exceeded"
+          Just p -> either (Left . show) Right p)
+  latest <- Publication.collectAuthority blogCheck
+  let failList = [("FOCUS", either Just (const Nothing) focusRanked),
+                  ("FEATURED",either Just (const Nothing) featuredResult),("NOTABLE",either Just (const Nothing) contributionsResult)]
+      fatal = or [isVisibility e | (_,Just e)<-failList]
+      partial = Publication.unavailableOrigins latest
+      absent = S.fromList ([k | (k,Just _)<-failList] <> ["LATEST"|length partial==3])
+      mode | fatal = SafeShell
+           | S.null absent && null partial = Fresh
+           | otherwise = Degraded
+      catalog = either (const M.empty) id catalogued
+      fullFocus = either (const []) (focusLinks owner projects catalog) focusRanked
+      fullFeatured = either (const []) (map (featureCard owner)) featuredResult
+      fullLatest = map updateCard (Publication.accepted latest)
+      fullNotable = either (const []) (map impactCard) contributionsResult
+      sections | fatal = Render [] [] [] [] (S.fromList ["FOCUS","FEATURED","NOTABLE","LATEST"])
+               | otherwise = Render fullFocus fullFeatured fullLatest fullNotable absent
+  forM_ failList (\(section,e) -> maybe (pure ()) (\reason -> hPutStrLn stderr (T.unpack section <> ": " <> show reason)) e)
+  unless (null partial) (hPutStrLn stderr ("Publication origins unavailable: " <> show partial))
+  template <- T.readFile (root </> "templates" </> "index.html")
+  html <- either die pure (render template sections)
+  files <- stageRendered root destination html
+  case (mode,pinned,focusRanked) of
+    (Fresh,Just p,Right (picked,_)) -> writeObservation p (Observation bound now picked files)
+    _ -> pure ()
+  putStrLn (J.encode (J.makeObj [("mode",J.showJSON (show mode)),("publish_ready",J.showJSON False),
+    ("unavailable_origins",J.showJSON (map T.unpack partial)),
+    ("manifest",J.makeObj [(name,J.showJSON (T.unpack digest)) | (name,digest)<-M.toAscList files])]))
+  where
+    isVisibility (Git.VisibilityFailure _) = True
+    isVisibility _ = False
+    bounded what action = do
+      v <- timeout (360 * 1000000) action
+      pure (maybe (Left (Git.SourceFailure (what <> " evidence deadline exceeded"))) id v)
+    catalogue (_,projects,_) = M.fromList [(projectId p,projectSlug p)|p<-projects]
+    rankFocus now previous (settings,projects,snapshot) = do
+      let ids = M.fromList [(projectId p,projectFamily p)|p<-projects]
+      rows <- mapError (focusRank settings ids (eligible snapshot) (observed snapshot) now)
+      choice <- mapError (focusSelect settings rows (utctDay now) previous)
+      pure (choice,M.fromList [(focusFamily z,z)|z<-rows])
+    mapError = either (Left . Git.SourceFailure) Right
+
+focusLinks :: Text -> [Feature.FeaturedProject] -> M.Map Family Text -> (Selection,M.Map Family FocusRow) -> [Card]
+focusLinks owner projects slugs (selection,rows) =
+  [Card (M.findWithDefault slug key names) ("Completed evidence: " <> T.pack (show (completedCount row)))
+         "Current Focus" ("https://github.com/" <> owner <> "/" <> slug) |
+    key<-selected selection, Just row<-[M.lookup key rows],Just slug<-[M.lookup key slugs]]
+  where names = M.fromList [(Feature.featuredId p,Feature.displayName p)|p<-projects]
+
+featureCard :: Text -> Feature.FeaturedRow -> Card
+featureCard owner r = let p=Feature.project r in
+  Card (Feature.displayName p) (Feature.description p) "Featured" ("https://github.com/" <> owner <> "/" <> Feature.repositorySlug p)
+
+updateCard :: Publication.Update -> Card
+updateCard x = Card (Publication.headline x) "" (Publication.label (Publication.origin x)) (Publication.articleUrl x)
+
+impactCard :: ImpactCard -> Card
+impactCard x =
+  let r=contribution x
+      tag = case contributionKind r of Report -> "Technical report"; UpstreamFix -> "Verified upstream fix"; MergedPr -> "Merged contribution"
+  in Card (contributionTitle x) "" (tag <> " · " <> contributionRepo r) (contributionUrl r)
+
+withMatchers :: [(Text,Text,Integer)] -> M.Map Text (Text -> IO (Either String Bool)) ->
+  ((Text -> Text -> IO (Either String Bool)) -> IO (Either Git.Failure a)) -> IO (Either Git.Failure a)
+withMatchers [] table action = action (\p body -> maybe (pure (Left "unregistered impact rule")) (\f -> f body) (M.lookup p table))
+withMatchers ((_,pat,_):xs) table action = do
+  result <- withPattern pat (\match -> withMatchers xs (M.insert pat match table) action)
+  pure (either (Left . Git.SourceFailure) id result)

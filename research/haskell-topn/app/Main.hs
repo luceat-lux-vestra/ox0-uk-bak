@@ -18,6 +18,12 @@ import System.Exit (die)
 import System.IO (IOMode (ReadMode), withBinaryFile)
 import qualified Text.JSON as JSON
 import qualified Publications as Live
+import SiteContract (validateAndStage)
+import FocusCli (focusDiagnostic, featuredDiagnostic)
+import Pipeline (candidate, candidateWithState)
+import PublicVerify (verifyFile)
+import Text.Read (readMaybe)
+import qualified GitHubEvidence as GitHub
 import TopN (Candidate (..), topN)
 
 data Feed = Feed Integer [Article]
@@ -93,7 +99,22 @@ main = do
       when (null updates) (die "no live source supplied admissible evidence")
       shell <- Text.readFile template
       either die Text.putStr (renderUpdates shell [(Live.label (Live.origin item), Live.articleUrl item, Live.headline item) | item <- updates])
-    _ -> die "usage: ox0-haskell-topn ids FEED.json | preview FEED.json INDEX.html | live-preview INDEX.html"
+    ["candidate", root, destination] -> candidate root destination
+    ["candidate", root, destination, "--state", state] -> candidateWithState root destination (Just state)
+    ["verify-live", manifest, seconds] -> maybe (die "invalid verification budget") (verifyFile manifest) (readMaybe seconds)
+    ["focus-diagnostic", policy] -> focusDiagnostic policy
+    ["featured-diagnostic", policy] -> featuredDiagnostic policy
+    ["github-releases", slug] -> do
+      client <- GitHub.publicClient
+      repo <- GitHub.repository client (Text.pack slug) Nothing >>= either (die . show) pure
+      releases <- GitHub.stableReleases client repo >>= either (die . show) pure
+      putStrLn (Text.unpack (GitHub.fullName repo) <> ": " <> show (length releases) <> " verified stable release records")
+    ["validate-site", root] -> checkSite root Nothing
+    ["validate-site", root, "--stage", dst] -> checkSite root (Just dst)
+    _ -> die "usage: ox0-haskell-topn ids FEED.json | preview FEED.json INDEX.html | live-preview INDEX.html | validate-site ROOT [--stage NEW_DIR] | github-releases OWNER/REPO | focus-diagnostic POLICY.json | featured-diagnostic POLICY.json"
+
+checkSite :: FilePath -> Maybe FilePath -> IO ()
+checkSite root stage = validateAndStage root stage >>= either die (const (putStrLn "PASS: public site contract"))
 
 load :: FilePath -> IO [Article]
 load path = withBinaryFile path ReadMode $ \input -> do

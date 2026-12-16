@@ -4,6 +4,7 @@ version: 0.1.0.0
 build-type: Simple
 
 tested-with: GHC == 9.12.2
+extra-source-files: tests/site-contract-cases.jsonl
 
 flag proof
   description: Check TopN.hs using the LiquidHaskell GHC plugin.
@@ -11,22 +12,23 @@ flag proof
   manual: True
 
 library
-  exposed-modules: TopN
+  exposed-modules: TopN, CurationRank
   hs-source-dirs: src
   default-language: Haskell2010
   ghc-options: -Wall
-  build-depends: base >= 4.21 && < 4.22, containers >= 0.7 && < 0.9
+  build-depends: base >= 4.21 && < 4.22, containers >= 0.7 && < 0.9, text, time
   if flag(proof)
     build-depends: liquidhaskell == 0.9.12.2.1
     ghc-options: -fplugin=LiquidHaskell
 
 executable ox0-haskell-topn
   main-is: Main.hs
-  other-modules: Publications
+  other-modules: Publications, SiteContract, GitHubEvidence, FocusSource, FocusCli, PolicyRegex, FeaturedSource, ImpactSource, BlogCatalogue, PublicArtifact, Pipeline, PublicVerify, Observation
+  pkgconfig-depends: libpcre2-8
   hs-source-dirs: app
   default-language: Haskell2010
   ghc-options: -Wall
-  build-depends: base >= 4.21 && < 4.22, json == 0.11, bytestring, containers, text, time, ox0-haskell-topn, directory, process, xml == 1.3.14, tagsoup == 0.14.8
+  build-depends: base >= 4.21 && < 4.22, json == 0.11, bytestring, containers, text, time, ox0-haskell-topn, directory, process, xml == 1.3.14, tagsoup == 0.14.8, filepath, transformers, base64-bytestring == 1.2.1.0, cryptohash-sha256 == 0.11.102.1
 
 test-suite publications-contract
   type: exitcode-stdio-1.0
@@ -44,3 +46,48 @@ test-suite topn-contract
   default-language: Haskell2010
   ghc-options: -Wall
   build-depends: base >= 4.21 && < 4.22, containers, ox0-haskell-topn
+
+test-suite site-contract
+  type: exitcode-stdio-1.0
+  main-is: SiteContractSpec.hs
+  hs-source-dirs: tests, app
+  other-modules: SiteContract
+  default-language: Haskell2010
+  ghc-options: -Wall
+  build-depends: base >= 4.21 && < 4.22, bytestring, containers, directory, filepath, json == 0.11, tagsoup == 0.14.8, text
+
+test-suite curation-rank
+  type: exitcode-stdio-1.0
+  main-is: CurationRankSpec.hs
+  hs-source-dirs: tests
+  default-language: Haskell2010
+  ghc-options: -Wall
+  build-depends: base >= 4.21 && < 4.22, containers, ox0-haskell-topn, time
+
+test-suite github-evidence
+  type: exitcode-stdio-1.0
+  main-is: GitHubEvidenceSpec.hs
+  hs-source-dirs: tests, app
+  other-modules: GitHubEvidence
+  default-language: Haskell2010
+  ghc-options: -Wall
+  build-depends: base >= 4.21 && < 4.22, bytestring, containers, directory, json == 0.11, process, text, time
+
+test-suite focus-source
+  type: exitcode-stdio-1.0
+  main-is: FocusSpec.hs
+  hs-source-dirs: tests, app
+  other-modules: FocusSource, GitHubEvidence, PolicyRegex
+  pkgconfig-depends: libpcre2-8
+  default-language: Haskell2010
+  ghc-options: -Wall
+  build-depends: base >= 4.21 && < 4.22, bytestring, containers, directory, json == 0.11, ox0-haskell-topn, process, text, time, transformers
+
+test-suite artifact-contract
+  type: exitcode-stdio-1.0
+  main-is: ArtifactSpec.hs
+  hs-source-dirs: tests, app
+  other-modules: PublicArtifact, PublicVerify, SiteContract
+  default-language: Haskell2010
+  ghc-options: -Wall
+  build-depends: base >= 4.21 && < 4.22, bytestring, containers, cryptohash-sha256 == 0.11.102.1, directory, filepath, json == 0.11, process, tagsoup == 0.14.8, text
