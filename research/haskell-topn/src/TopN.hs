@@ -1,4 +1,4 @@
-{-# OPTIONS_GHC -Wno-unused-imports #-}
+{-# OPTIONS_GHC -Wno-unused-top-binds #-}
 module TopN (Candidate (..), topN) where
 
 -- The Haskell input layer maps timestamps, source names and canonical URLs to
@@ -14,11 +14,10 @@ data Candidate = Candidate
   } deriving (Eq, Ord, Read, Show)
 
 -- A logical measure over lists, not a set allocated by the running program.
-{-@
-measure members :: [Candidate] -> Set.Set Candidate
-members [] = Set_empty 0
-members (x:xs) = Set_cup (Set_sng x) (members xs)
-@-}
+{-@ measure members @-}
+members :: [Candidate] -> Set.Set Candidate
+members [] = Set.empty
+members (x:xs) = Set.singleton x `Set.union` members xs
 
 first :: Candidate -> Candidate -> Bool
 first x y =

@@ -1,4 +1,5 @@
 module Main (main) where
+import BoundedSelection (takeDistinctBy)
 import Control.Monad (forM_, unless)
 import Data.List (permutations, sortOn)
 import Data.Ord (Down(..))
@@ -30,4 +31,8 @@ main = do
             toInteger (length result) <= n &&
             Set.fromList result `Set.isSubsetOf` Set.fromList rows)
       (die "TopN disagreed with the stable ranking oracle")
-  putStrLn ("PASS: " <> show (length cases * 5) <> " TopN cases")
+    let sorted = sortOn (\r -> (Down (timeRank r), sourceRank r, urlRank r)) rows
+        liveResult = takeDistinctBy sourceRank urlRank (fromInteger n) sorted
+    unless (liveResult == reference n rows)
+      (die "Production selector disagreed with the stable ranking oracle")
+  putStrLn ("PASS: " <> show (length cases * 5) <> " fixture Top-N and production selection cases")

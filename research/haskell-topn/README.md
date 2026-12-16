@@ -34,7 +34,24 @@ runner jobs, the atomic observation file, and rejection of non-main refresh.
 
 ## Proof boundary
 
-`cabal build lib:ox0-haskell-topn -fproof` and `bash tests/negative-proof.sh`
-are separate LiquidHaskell/Z3 experiments for normalized Top-N length and
-membership. No formal-proof success is claimed; these annotations do not
-establish URL authority, authenticity, ranking order or HTML correctness.
+Build the proof-only component with GHC 9.12.2, Cabal 3.14.2.0,
+LiquidHaskell 0.9.12.2.1 (via the package freeze), and Z3 4.15.4:
+
+```sh
+cabal build lib:proof-core -fproof --disable-optimization
+bash tests/negative-proof.sh --disable-optimization
+```
+
+The component checks the same Haskell files compiled into the ordinary
+executable. In the live Latest collector, the selector used after metadata
+admission and sorting cannot return more rows than its nonnegative limit
+(currently 3). For the separate normalized Top-N fixture path, the proof
+also checks that every result belongs to the input. Negative controls
+compile with ordinary GHC but must fail refinement checking after changing
+the length limit, inserting a foreign candidate, or omitting the production
+selector's recursive budget decrement.
+
+Ranking order, source/URL deduplication, visibility, metadata authority,
+external I/O, publication behavior, and generated HTML are not formal
+consequences of these checks. They retain their separate tests and gates.
+The production executable does not depend on LiquidHaskell or Z3 at runtime.

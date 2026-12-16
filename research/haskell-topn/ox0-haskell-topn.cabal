@@ -7,19 +7,29 @@ tested-with: GHC == 9.12.2
 extra-source-files: tests/site-contract-cases.jsonl
 
 flag proof
-  description: Check TopN.hs using the LiquidHaskell GHC plugin.
+  description: Check selection contracts using the LiquidHaskell GHC plugin.
   default: False
   manual: True
 
 library
-  exposed-modules: TopN, CurationRank
+  exposed-modules: TopN, CurationRank, BoundedSelection
   hs-source-dirs: src
   default-language: Haskell2010
   ghc-options: -Wall
   build-depends: base >= 4.21 && < 4.22, containers >= 0.7 && < 0.9, text, time
+
+-- Check the same source files the runtime library compiles. Do not apply the
+-- verifier to unrelated ranking or effectful publication implementation.
+library proof-core
+  exposed-modules: TopN, BoundedSelection
+  hs-source-dirs: src
+  default-language: Haskell2010
+  build-depends: base >= 4.21 && < 4.22, containers >= 0.7 && < 0.9
   if flag(proof)
     build-depends: liquidhaskell == 0.9.12.2.1
-    ghc-options: -fplugin=LiquidHaskell
+    ghc-options: -Wall -fplugin=LiquidHaskell
+  else
+    buildable: False
 
 executable ox0-haskell-topn
   main-is: Main.hs
@@ -38,7 +48,7 @@ test-suite publications-contract
   pkgconfig-depends: expat
   default-language: Haskell2010
   ghc-options: -Wall
-  build-depends: base >= 4.21 && < 4.22, bytestring, containers, directory, filepath, process, text, time, xml == 1.3.14, tagsoup == 0.14.8
+  build-depends: base >= 4.21 && < 4.22, bytestring, containers, directory, filepath, process, text, time, xml == 1.3.14, tagsoup == 0.14.8, ox0-haskell-topn
 
 test-suite topn-contract
   type: exitcode-stdio-1.0

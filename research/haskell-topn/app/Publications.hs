@@ -2,6 +2,7 @@
 -- Publication transport and admission for the isolated Haskell preview.
 module Publications (Origin(..), Update(..), parseFeed, admit, previewUpdates, origins, fetchMarketplace, collectAuthority, PublicationResult(..)) where
 
+import BoundedSelection (takeDistinctBy)
 import Control.Exception (IOException, bracket, try)
 import Control.Monad (unless, when)
 import qualified Data.Map.Strict as M
@@ -236,13 +237,8 @@ collectAuthority readCatalogue = do
   rows <- mapM (one now) origins
   let ordered = sortOn (\(priority,item) -> (Down priority,label (origin item),articleUrl item))
         (concat [x | (_,Right x)<-rows])
-      choose _ _ 0 _ = []
-      choose _ _ _ [] = []
-      choose used urls n ((_,u):xs)
-        | label (origin u) `Set.member` used || articleUrl u `Set.member` urls = choose used urls n xs
-        | otherwise = u:choose (Set.insert (label (origin u)) used) (Set.insert (articleUrl u) urls) (n-1) xs
       failureNames = [label o | (o,Left _) <- rows]
-  pure (PublicationResult (choose Set.empty Set.empty (3::Int) ordered) failureNames)
+  pure (PublicationResult (map snd (takeDistinctBy (label . origin . snd) (articleUrl . snd) 3 ordered)) failureNames)
   where
     one :: UTCTime -> Origin -> IO (Origin,Either String [(UTCTime,Update)])
     one now o = do
