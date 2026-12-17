@@ -157,7 +157,12 @@ collectImpact client closure regex p owner now = runExceptT $ do
           "open" -> pure False
           "closed" -> recent p now <$> except (field item "closed_at" >>= utc)
           _ -> throwE (SourceFailure "invalid external search state")
-        if score < minEvidence p && not closureRecent && not (isPr && status == "open") then pure (found,repos,cards) else do
+        -- Search can expose a recent update before it reflects the new state
+        -- or closed_at. Use it only to admit detail reads, never as an outcome.
+        let recentlyUpdated = case value (M.lookup "updated_at" item) of
+              Just raw -> either (const False) (recent p now) (utc raw)
+              Nothing -> False
+        if score < minEvidence p && not closureRecent && not recentlyUpdated && not (isPr && status == "open") then pure (found,repos,cards) else do
           repo <- maybe (ExceptT (repository client slug Nothing)) pure (M.lookup (T.toCaseFold slug) repos)
           let cache = M.insert (T.toCaseFold slug) repo repos
           if forked repo || archived repo then pure (found,cache,cards) else do

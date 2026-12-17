@@ -78,7 +78,7 @@ main = do
         check "classification diverged" ([direct,noiseChange,proofChange] == [Just Merged,Nothing,Just Proof])
   let rules = Rules (const (pure False)) (const (pure True)) (const (pure False))
                 (\pathName -> pure (pathName == "src/core.rs")) (const (pure False)) (const (pure False)) (const (pure False))
-      exercise alter = do
+      exercise alter oversized = do
         detailCounter <- newIORef (0 :: Int)
         let respond x = pure (Right (HttpReply 200 x))
             client route args
@@ -91,7 +91,8 @@ main = do
                   n <- atomicModifyIORef' detailCounter (\i -> (i+1,i))
                   let row = activePr (if n > 0 then "2026-12-16T00:00:00Z" else "2026-12-15T00:00:00Z")
                       changedRow = TE.encodeUtf8 . T.replace "fix: behavior" "fix: renamed" . TE.decodeUtf8 $ row
-                  respond (if alter && n > 0 then changedRow else row)
+                  let large = TE.encodeUtf8 . T.replace "\"changed_files\":1" "\"changed_files\":301" . TE.decodeUtf8
+                  respond (if oversized then large row else if alter && n > 0 then changedRow else row)
               | route == path <> "/releases" = respond "[]"
               | otherwise = die ("unexpected Focus request " <> show route)
         collectFocus client rules ownerName policy [project] today
@@ -104,9 +105,11 @@ main = do
     rules ownerName policy [project{projectFamily=11}] today
   check "an unanchored product family was silently accepted"
     (invalid == Left (SourceFailure "Focus product must anchor its own repository family"))
-  normal <- exercise False >>= either (die . show) pure
+  normal <- exercise False False >>= either (die . show) pure
   check "timestamp-only provider updates do not invalidate classification" (eligible normal == S.singleton 10 && map eventKind (observed normal) == [Merged])
-  changed <- exercise True
+  oversized <- exercise False True >>= either (die . show) pure
+  check "oversized candidate must not disable Focus" (eligible oversized == S.singleton 10 && null (observed oversized) && skippedOversized oversized == 1)
+  changed <- exercise True False
   check "must fail closed on changed PR evidence" (changed == Left (SourceFailure "PR revision changed during file collection"))
   -- A failed classification cannot turn into a positive.
   reject <- runExceptT (classify rules ProductRole "fix: behavior" ["docs/policy.md"])

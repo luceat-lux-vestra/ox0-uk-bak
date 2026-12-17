@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Pipeline (candidate, candidateWithState, refreshPages) where
 
-import Control.Monad (forM_, unless)
+import Control.Monad (when, forM_, unless)
 import Control.Monad.Trans.Except (ExceptT(..), runExceptT, throwE)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -79,11 +79,25 @@ validateFixedRuntimeLimits input = do
   root <- either (Left . show) Right (Git.asObject input)
   advanced <- obj root "advanced"
   publications <- obj advanced "publications"
+  sources <- case M.lookup "sources" publications of
+    Just (J.JSArray rows) -> traverse (either (Left . show) Right . Git.asObject) rows
+    _ -> Left "missing publication source list"
+  writing <- case filter ((== Just "Writing") . Git.value . M.lookup "name") sources of
+    [row] -> pure row
+    _ -> Left "expected one Writing source"
+  writingCatalogue <- obj writing "locale_catalogue"
   snapshotLimits <- obj root "snapshot"
   publicationLimits <- obj root "publication"
   let fixed parent key value = unless (Git.number (M.lookup key parent) == Just value)
         (Left ("unsupported fixed curation limit: " <> key))
   fixed publications "max_items" 3
+  fixed writingCatalogue "id" 1359376622
+  fixed writingCatalogue "max_entries" 1000
+  let fixedText key value = unless (Git.value (M.lookup key writingCatalogue) == Just value)
+        (Left ("unsupported Writing catalogue value: " <> key))
+  fixedText "repo" "ox0-blog"
+  fixedText "directory" "posts"
+  fixedText "manifest" "article.json"
   fixed snapshotLimits "state_max_age_days" 7
   fixed publicationLimits "retain_max_age_hours" 48
   fixed publicationLimits "max_state_bytes" 262144
@@ -134,8 +148,9 @@ runCandidate root destination statePath = do
       fatal = either (const True) (const False) finalEligibility || or [isVisibility e | (_,Just e)<-failList]
       partial = Publication.unavailableOrigins latest
       absent = S.fromList ([k | (k,Just _)<-failList] <> ["LATEST"|length partial==3])
+      focusPartial = either (const 0) (\(_,_,snapshot) -> skippedOversized snapshot) focusResult
       mode | fatal || S.size absent == 4 = SafeShell
-           | S.null absent && null partial = Fresh
+           | S.null absent && null partial && focusPartial == 0 = Fresh
            | otherwise = Degraded
       catalog = either (const M.empty) id catalogued
       fullFocus = either (const []) (focusLinks owner projects catalog) focusRanked
@@ -147,6 +162,7 @@ runCandidate root destination statePath = do
   forM_ failList (\(section,e) -> maybe (pure ()) (\reason -> hPutStrLn stderr (T.unpack section <> ": " <> show reason)) e)
   either (hPutStrLn stderr . ("FINAL VISIBILITY: " <>) . show) pure finalEligibility
   unless (null partial) (hPutStrLn stderr ("Publication origins unavailable: " <> show partial))
+  when (focusPartial > 0) (hPutStrLn stderr ("Focus partial; oversized revision comparisons omitted: " <> show focusPartial))
   template <- readUtf8Template (root </> "templates" </> "index.html")
   retained <- case old of
     Just previous | mode == Degraded -> do
