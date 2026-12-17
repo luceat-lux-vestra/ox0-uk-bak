@@ -218,12 +218,12 @@ stableReleases client repo
     path = "/repos/" <> fullName repo <> "/releases"
     enumerate :: Int -> S.Set Integer -> [Release] -> IO (Either Failure [Release])
     enumerate page seen previous
-      | page > 20 = pure (Left (SourceFailure "release pagination capacity exceeded"))
-      | otherwise = do
+      = do
           raw <- client path [("per_page","100"),("page",show page)]
           case raw >>= jsonResponse >>= parsePage seen of
             Left err -> pure (Left err)
             Right (count,known,admitted)
+              | page == 21 && count /= 0 -> pure (Left (SourceFailure "release pagination capacity exceeded"))
               | count < 100 -> do
                   again <- repository client (fullName repo) (Just (repositoryId repo))
                   pure $ do

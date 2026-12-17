@@ -61,6 +61,17 @@ main = do
       available _ _ = pure (Right (HttpReply 200
         "{\"id\":22,\"full_name\":\"sample/upstream\",\"private\":false,\"visibility\":\"public\",\"fork\":false,\"archived\":false,\"default_branch\":\"main\"}"))
       withdrawn _ _ = pure (Right (HttpReply 404 ""))
+  let updatedSearch route params
+        | route == "/search/issues" =
+            if maybe False (T.isInfixOf "is:issue" . T.pack) (lookup "q" params)
+            then pure (Right (HttpReply 200 "{\"total_count\":1,\"incomplete_results\":false,\"items\":[{\"id\":391,\"repository_url\":\"https://api.github.com/repos/sample/upstream\",\"number\":43,\"user\":{\"login\":\"tester\"},\"state\":\"open\",\"updated_at\":\"2026-12-14T00:00:02Z\"}]}"))
+            else pure (Right (HttpReply 200 "{\"total_count\":0,\"incomplete_results\":false,\"items\":[]}"))
+        | route == "/repos/sample/upstream" = available route params
+        | route == "/repos/sample/upstream/issues/43" = pure (Right (HttpReply 200 "{\"number\":43,\"html_url\":\"https://github.com/sample/upstream/issues/43\",\"user\":{\"login\":\"tester\"},\"state\":\"closed\",\"state_reason\":\"completed\",\"created_at\":\"2026-12-10T00:00:00Z\",\"closed_at\":\"2026-12-14T00:00:01Z\",\"title\":\"Sample fix\"}"))
+        | otherwise = die "unexpected updated-search request"
+  repaired <- collectImpact updatedSearch (provide positive) (\_ _ -> pure (Right False)) p "tester" whenNow
+  verify "recent update is a detail-read hint, not positive outcome evidence by itself"
+    (case repaired of Right [card] -> fix card == Just (VerifiedFix "https://github.com/sample/upstream/pull/78" (read "2026-12-14 00:00:00 UTC")); _ -> False)
   eligible <- recheckImpactRepositories available [row]
   declined <- recheckImpactRepositories withdrawn [row]
   verify "unchanged public repository passes final Notable eligibility" (eligible == Right ())

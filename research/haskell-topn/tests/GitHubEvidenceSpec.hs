@@ -50,6 +50,18 @@ main = do
   check "metadata ID, branch and stars" (repositoryId repo == 12 && defaultBranch repo == "main" && starCount repo == Just 5)
   verified <- stableReleases normal repo >>= either (die . show) pure
   check "draft ignored, stable admitted" (map releaseId verified == [1])
+  let fullPages overflow route args
+        | route == rel, Just p <- lookup "page" args =
+            let page = read p :: Int
+                offset = (page - 1) * 100
+                ids = if page <= 20 then [offset+1..offset+100] else [2001 | overflow]
+                row n = TE.encodeUtf8 ("{\"id\":" <> T.pack (show n) <> ",\"prerelease\":false,\"draft\":true}")
+            in pure (Right (HttpReply 200 ("[" <> B.intercalate "," (map row ids) <> "]")))
+        | otherwise = normal route args
+  terminalFull <- stableReleases (fullPages False) repo
+  check "exactly 20 full pages followed by an empty terminal page are accepted" (terminalFull == Right [])
+  overflow <- stableReleases (fullPages True) repo
+  check "a nonempty page beyond the release capacity is refused" (overflow == Left (SourceFailure "release pagination capacity exceeded"))
   decimalId <- repository (client ("{\"id\":12.0," <> B.drop 9 metadata) "[]") slug (Just 12)
   check "wire decimals are not repository integer identities" (isLeft decimalId)
   duplicateNested <- repository (client ("{\"unused\":{\"dup\":1,\"dup\":2}," <> B.drop 1 metadata) "[]") slug (Just 12)

@@ -150,6 +150,7 @@ metadataHead html = do
     all (\t -> case t of
       TagOpen n _ -> n=="html" || n=="!DOCTYPE" || n=="!doctype"
       TagText v -> T.all htmlSpace v
+      TagClose _ -> False
       _ -> True) preamble)
       (Left "unsupported HTML metadata context")
   attrs <- exactly "document root" [a|TagOpen "html" a<-preamble]

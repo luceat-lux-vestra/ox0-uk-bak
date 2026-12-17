@@ -8,6 +8,7 @@ import Control.Monad (forM, forM_, unless)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Except (ExceptT(..), except, runExceptT, throwE)
 import qualified Data.ByteString as B
+import Data.Maybe (catMaybes, isNothing)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Ratio (denominator)
@@ -22,7 +23,7 @@ import GitHubEvidence hiding (Release)
 data Role = ProductRole | SupportRole deriving (Eq,Show)
 data Project = Project { projectId :: Integer, projectFamily :: Family, projectSlug :: Text, projectRole :: Role } deriving (Eq,Show)
 data Rules m = Rules { noiseTitle, proofTitle, proofNoise, productPath, proofPath, excludePath, supportPath :: Text -> m Bool }
-data Snapshot = Snapshot { eligible :: S.Set Family, observed :: [Event], observations :: [(Integer,Repo)] } deriving (Eq,Show)
+data Snapshot = Snapshot { eligible :: S.Set Family, observed :: [Event], observations :: [(Integer,Repo)], skippedOversized :: Int } deriving (Eq,Show)
 type R = ExceptT Failure IO
 
 classify :: Monad m => Rules m -> Role -> Text -> [Text] -> m (Maybe Kind)
@@ -105,7 +106,7 @@ collectFocus client rules owner policy projects now = runExceptT $ do
     if not (usable x) || projectFamily p `S.notMember` families then pure []
     else recheckOnError p x (eventsFor p x)
   forM_ initial $ \(p,before) -> verifySame p before
-  pure (Snapshot families entries [(projectId p,r) | (p,r)<-initial])
+  pure (Snapshot families (catMaybes entries) [(projectId p,r) | (p,r)<-initial] (length (filter isNothing entries)))
   where
     usable r = not (forked r || archived r)
     meta p = ExceptT (repository client (owner <> "/" <> projectSlug p) (Just (projectId p)))
@@ -136,7 +137,7 @@ collectFocus client rules owner policy projects now = runExceptT $ do
         need (refValid tag) "invalid release tag"
         pure (Event (projectId project) (projectFamily project) Releases (releaseId row) Release
                  (releaseAt row) ("https://github.com/" <> fullName repo <> "/releases/tag/" <> urlComponent tag))
-      pure (prEvents <> releaseEvents)
+      pure (prEvents <> map Just releaseEvents)
     inWindow t = start <= t && t <= now
     prEvent project repo mode item n = do
       let slug = fullName repo
@@ -169,25 +170,26 @@ collectFocus client rules owner policy projects now = runExceptT $ do
           count <- except (fieldNumber row "changed_files")
           -- The comparison file set is available only on its first page,
           -- capped at 300. The mutable PR-files endpoint is not evidence.
-          need (count >= 0 && count <= 300) "unsupported PR comparison file count"
-          before <- except (prRevision row)
-          (headSha,baseSha) <- case before of
-            ([(headRevision,_),(baseRevision,_)],_,_,_) -> pure (headRevision,baseRevision)
-            _ -> throwE (SourceFailure "missing PR comparison revision")
-          comparison <- ExceptT (objectGet client ("/repos/" <> slug <> "/compare/" <> baseSha <> "..." <> headSha)
-                          [("per_page","1")])
-          compareBase <- except (fieldObject comparison "base_commit" >>= (`fieldText` "sha"))
-          need (compareBase == baseSha) "unexpected comparison base"
-          files <- case M.lookup "files" comparison of
-            Just (J.JSArray xs) | toInteger (length xs) == count -> except (traverse asObject xs)
-            _ -> throwE (SourceFailure "incomplete PR revision comparison")
-          after <- ExceptT (objectGet client pr []) >>= except . prRevision
-          need (before == after) "PR revision changed during file collection"
-          paths <- except (traverse (`fieldText` "filename") files)
-          need (all (not . T.null) paths && S.size (S.fromList paths) == length paths) "invalid PR file list"
-          kind <- classify rules (projectRole project) title paths
-          pure [Event (projectId project) (projectFamily project) Pr n
-            (if mode == OpenResult then Open else k) stamp ("https://github.com/" <> slug <> "/pull/" <> T.pack (show n)) | Just k <- [kind]]
+          need (count >= 0) "invalid PR comparison file count"
+          if count > 300 then pure [Nothing] else do
+            before <- except (prRevision row)
+            (headSha,baseSha) <- case before of
+              ([(headRevision,_),(baseRevision,_)],_,_,_) -> pure (headRevision,baseRevision)
+              _ -> throwE (SourceFailure "missing PR comparison revision")
+            comparison <- ExceptT (objectGet client ("/repos/" <> slug <> "/compare/" <> baseSha <> "..." <> headSha)
+                            [("per_page","1")])
+            compareBase <- except (fieldObject comparison "base_commit" >>= (`fieldText` "sha"))
+            need (compareBase == baseSha) "unexpected comparison base"
+            files <- case M.lookup "files" comparison of
+              Just (J.JSArray xs) | toInteger (length xs) == count -> except (traverse asObject xs)
+              _ -> throwE (SourceFailure "incomplete PR revision comparison")
+            after <- ExceptT (objectGet client pr []) >>= except . prRevision
+            need (before == after) "PR revision changed during file collection"
+            paths <- except (traverse (`fieldText` "filename") files)
+            need (all (not . T.null) paths && S.size (S.fromList paths) == length paths) "invalid PR file list"
+            kind <- classify rules (projectRole project) title paths
+            pure [Just (Event (projectId project) (projectFamily project) Pr n
+              (if mode == OpenResult then Open else k) stamp ("https://github.com/" <> slug <> "/pull/" <> T.pack (show n))) | Just k <- [kind]]
 
 urlComponent :: Text -> Text
 urlComponent = T.pack . concatMap encode . B.unpack . T.encodeUtf8
