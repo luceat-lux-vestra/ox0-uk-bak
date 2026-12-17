@@ -15,7 +15,7 @@ import qualified Data.ByteString.Lazy as LBS
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text (Text)
-import Data.Time (Day, UTCTime (..), diffUTCTime)
+import Data.Time (UTCTime (..), diffUTCTime)
 import Ox0.Codec.StrictJson
 import Ox0.Core.Rank (Challenge (..), FocusSelection (..))
 import Ox0.Policy
@@ -71,7 +71,7 @@ instance FromJSON Observation where
     sel   <- withObject "Selection" (\so -> do
       checkClosedKeys ["selected", "date", "challenge"] so
       fams <- so .: "selected" >>= traverse requireExactInteger
-      day  <- so .: "date" :: _ (Maybe Day)
+      day  <- so .: "date"
       ch   <- so .: "challenge"
       pure (FocusSelection fams ch day)) selO
     pure (Observation sch sha at sel files)

@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 -- | Single Source of Truth for config/curation.json.
 -- Every field in the JSON schema is parsed into a strongly typed record and

@@ -18,7 +18,7 @@ import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
 import Data.Aeson.Types (Parser)
 import qualified Data.ByteString as BS
-import Data.Scientific (Scientific, base10Exponent, coefficient, toRealFloat)
+import Data.Scientific (base10Exponent, coefficient, toRealFloat)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
