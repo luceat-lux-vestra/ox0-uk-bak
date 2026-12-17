@@ -29,6 +29,16 @@ jobs:
           ghc-version: '9.12.2'
           cabal-version: latest
 
+      - name: Cache Cabal proof store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cabal/store
+            curation/dist-newstyle
+          key: cabal-proof-${{ runner.os }}-${{ hashFiles('curation/ox0-curation.cabal', 'curation/cabal.proof.project') }}
+          restore-keys: |
+            cabal-proof-${{ runner.os }}-
+
       - name: Install Z3 from Ubuntu LTS repositories
         run: |
           sudo apt-get update
