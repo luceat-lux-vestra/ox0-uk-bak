@@ -1,62 +1,44 @@
-# ox0.uk
+# ox0.uk — Personal Engineering Home
 
-Static source for the `ox0.uk` Personal Engineering Home.
+`ox0.uk` is a zero-JavaScript, four-file static Personal Engineering Home (`index.html`, `styles.css`, `robots.txt`, `sitemap.xml`) built and curated by a **Pure Haskell + LiquidHaskell (PwTP)** pipeline.
 
-## Purpose
+## Architecture Overview
 
-`ox0.uk` curates and connects four independent public surfaces:
+1. **Layer 1 — LiquidHaskell Proof Core (`curation/src-proof/Ox0/Proof/`)**
+   Verified at compile time with Z3 SMT (`GHC 9.12.2`, `liquidhaskell >= 0.9.12.2.1`, `--reflection --ple`):
+   - `Ox0.Proof.Selection` — Bounded Top-N selection proving cardinality (`len v <= n`), subset soundness, descending total order, and dual-key uniqueness.
+   - `Ox0.Proof.Focus` — Fixed-point milli-point daily cap, integer half-life decay, basis-point switch margin, and hysteresis challenge state machine where illegal challenge states are unrepresentable.
+   - `Ox0.Proof.Featured` — Adoption band bounds, minimum score threshold soundness, slot bounds, and descending sort order.
+   - `Ox0.Proof.Impact` — Bounded outcomes & reports with proved repository and URL disjointness (`outcomes ∩ reports = ∅`) and `not_planned` exclusion.
+   - `Ox0.Proof.Retention` — Pure fail-closed retention & publication decision core with explicit safety theorems (visibility failure, clock skew/expiration, and TOCTOU guards).
 
-- Projects — selected public repositories
-- Knowledge — <https://ek.ox0.uk/>
-- Research — <https://r2a.ox0.uk/>
-- Writing — <https://blog.ox0.uk/>
+2. **Layer 2 — Zero-FFI Pure Haskell Shell (`curation/src/Ox0/`)**
+   Zero C FFI bindings (`no libpcre2`, `no libexpat`, `no custom .hsc`):
+   - Closed-key strict JSON policy parser (`config/curation.json`)
+   - Linear-time deterministic classifier (`Ox0.Text.Matcher`, zero ReDoS)
+   - Zero-DTD bounded XML/RSS/Sitemap parser (`Ox0.Codec.StrictXml`, zero XXE)
+   - Bounded HTTPS-only `http-client-tls` transport (`redirectCount = 0`, chunked byte cap)
+   - Static template renderer, 4-file contract validator, and SHA-256 staging
 
-It does not duplicate those systems and must not expose operations/admin surfaces.
+3. **Layer 3 — Zero-JS 4-File Public Site (`site/` + `templates/index.html`)**
+   - Strictly `index.html`, `styles.css`, `robots.txt`, and `sitemap.xml`
+   - Zero `<script>`, zero `<iframe>`, zero inline event handlers, zero internal operations hosts
 
-## Implementation
-
-v1 is intentionally plain static HTML/CSS:
-
-- no application framework;
-- no runtime JavaScript;
-- no CMS;
-- no API dependency;
-- no build step;
-- responsive layout;
-- GitHub Pages deployment via Actions.
-
-## Canonical domain
-
-Canonical URL: `https://ox0.uk/`.
-
-GitHub Pages supports apex custom domains. With an Actions publishing source, a repository `CNAME` file is not required. DNS mutation is deliberately outside this implementation candidate.
-
-## Local preview
+## Local Commands (GHC 9.12.2 + Z3)
 
 ```bash
-python3 -m http.server 8080
+# 1. Verify LiquidHaskell proofs + negative proof check
+cd curation
+cabal build lib:proof-core --flags="+verify-proofs"
+bash test/negative-proof.sh
+
+# 2. Build and run full test suite
+cabal build all
+cabal test all --test-show-details=direct
+
+# 3. Validate policy and 4-file static site contract
+cabal run ox0-curation -- check-policy ../config/curation.json
+cabal run ox0-curation -- validate-site ../config/curation.json ../site
 ```
 
-## Validation and publication
-
-Run `python3 -m unittest discover -s scripts -v` and `python3 scripts/validate_site.py` before review. To inspect the exact deployment artifact, run `python3 scripts/validate_site.py --stage /tmp/ox0-public` using a new directory.
-
-Only index.html, styles.css, robots.txt and sitemap.xml are published. Repository documentation, tests and workflow files are excluded by construction. PRs validate but never publish; deployment is restricted to main. The validator checks the static contract, not live external link availability or rendered layout. Before launch, verify navigation and browser rendering at narrow mobile, tablet and desktop widths, including 1180/1181 px.
-
-## Deployment boundary
-
-1. review this candidate on a feature branch;
-2. open and validate a PR;
-3. merge after exact-head review;
-4. enable GitHub Pages with the Actions publishing source;
-5. manually dispatch the `Pages` workflow on current `main` and require that run to succeed;
-6. verify the deployed candidate at the default Pages URL before configuring the custom domain (check response status, rendered content and stylesheet; record the deployment SHA);
-7. set the custom domain to `ox0.uk`;
-8. verify custom-domain readiness before changing DNS; do not treat a default-URL redirect to the existing apex as proof of candidate content;
-9. move apex DNS from the current target to GitHub Pages;
-10. verify HTTPS/canonical behavior;
-11. verify `npm.ox0.uk` remains independent.
-
-## Explicit exclusions
-
-The public site must not advertise or link `npm.ox0.uk`, `stats.ox0.uk`, or `syncthing.ox0.uk`.
+See `docs/pwtp-architecture.md` for full design rationale, proof invariants, and CI topology.

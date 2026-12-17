@@ -1,0 +1,202 @@
+{
+  "owner": "luceat-lux-vestra",
+  "site": {
+    "canonical_url": "https://ox0.uk/",
+    "forbidden_hosts": [
+      "npm.ox0.uk",
+      "stats.ox0.uk",
+      "syncthing.ox0.uk"
+    ],
+    "required_links": [
+      "#main",
+      "#focus",
+      "#projects",
+      "#publications",
+      "#impact",
+      "#about",
+      "./",
+      "https://ek.ox0.uk/",
+      "https://r2a.ox0.uk/",
+      "https://blog.ox0.uk/",
+      "https://github.com/luceat-lux-vestra"
+    ]
+  },
+  "focus": {
+    "slots": 2,
+    "lookback_days": 90,
+    "half_life_days": 21,
+    "recent_days": 30,
+    "minimum_completed": 2,
+    "daily_cap_mp": 6000,
+    "active_day_weight_mp": 400,
+    "open_limit": 2,
+    "switch_margin_bps": 1500,
+    "confirm_days": 3,
+    "on_compare_mismatch": "skip_partial",
+    "weights_mp": {
+      "merged": 2000,
+      "proof": 2500,
+      "release": 3000,
+      "open": 500
+    }
+  },
+  "portfolio": {
+    "slots": 4,
+    "min_score": 6,
+    "max_name_chars": 120,
+    "max_description_chars": 240,
+    "weights": {
+      "documented": 2,
+      "stable_release": 4,
+      "adoption": 1
+    },
+    "star_thresholds": [1, 10, 50, 100],
+    "max_adoption_band": 4,
+    "marketplace": {
+      "host": "plugins.jetbrains.com",
+      "max_bytes": 1048576,
+      "download_thresholds": [100, 500, 1000, 5000]
+    }
+  },
+  "publications": {
+    "max_items": 3,
+    "max_feed_bytes": 4194304,
+    "max_page_bytes": 4194304,
+    "max_items_per_feed": 100,
+    "max_origin_seconds": 120,
+    "max_title_chars": 240,
+    "max_sitemap_urls": 10000,
+    "sources": [
+      {
+        "name": "Knowledge",
+        "host": "ek.ox0.uk",
+        "path": "/index.xml",
+        "sitemap_path": "/sitemap.xml",
+        "allowed_languages": ["en", "ko"]
+      },
+      {
+        "name": "Research",
+        "host": "r2a.ox0.uk",
+        "path": "/index.xml",
+        "sitemap_path": "/sitemap.xml",
+        "allowed_languages": ["en", "ko"]
+      },
+      {
+        "name": "Writing",
+        "host": "blog.ox0.uk",
+        "path": "/rss/",
+        "allowed_languages": ["en", "ko"]
+      }
+    ]
+  },
+  "impact": {
+    "report_slots": 3,
+    "outcome_slots": 1,
+    "recent_fix_days": 180,
+    "min_body_chars": 220,
+    "min_score": 6,
+    "max_title_chars": 240,
+    "exclude_not_planned_reports": true,
+    "signal_points": {
+      "reproduction": 2,
+      "expected_actual": 2,
+      "technical_analysis": 2,
+      "environment": 1,
+      "empirical": 2,
+      "code_block": 1,
+      "measurement": 2
+    }
+  },
+  "runtime": {
+    "state_max_age_days": 7,
+    "retain_max_age_hours": 48,
+    "max_live_file_bytes": 4194304,
+    "max_state_bytes": 262144
+  },
+  "projects": [
+    {
+      "id": 1315088383,
+      "name": "oxide-batch",
+      "family": 1315088383,
+      "display_name": "OxideBatch",
+      "description": "Reliable, restartable batch processing for Rust inspired by Spring Batch, validated with external crash-recovery workloads.",
+      "language": "Rust",
+      "category": "Systems",
+      "focus": true,
+      "featured": true,
+      "support_repos": ["oxide-batch-workloads"]
+    },
+    {
+      "id": 1198454552,
+      "name": "MarkFlow",
+      "family": 1198454552,
+      "display_name": "MarkFlow",
+      "description": "WYSIWYG-first Markdown editor for IntelliJ-based IDEs with native editing, Mermaid diagrams, and KaTeX math.",
+      "language": "Kotlin",
+      "category": "IDE Tooling",
+      "focus": true,
+      "featured": true,
+      "marketplace_xml_id": "com.algorist.markflow",
+      "marketplace_id": 31121
+    },
+    {
+      "id": 1169294894,
+      "name": "zMyBatis",
+      "family": 1169294894,
+      "display_name": "zMyBatis",
+      "description": "JetBrains IDE plugin evaluating MyBatis dynamic SQL with parameters and executing directly via Database Tools.",
+      "language": "Kotlin",
+      "category": "IDE Tooling",
+      "focus": true,
+      "featured": true,
+      "marketplace_xml_id": "com.algorist.zMyBatis",
+      "marketplace_id": 30447
+    },
+    {
+      "id": 1214528659,
+      "name": "erdMaid",
+      "family": 1214528659,
+      "display_name": "erdMaid",
+      "description": "JetBrains IDE plugin exporting live database metadata as deterministic, diff-friendly Mermaid ER diagrams.",
+      "language": "Kotlin",
+      "category": "IDE Tooling",
+      "focus": true,
+      "featured": true,
+      "marketplace_xml_id": "com.algorist.erdmaid",
+      "marketplace_id": 31576
+    },
+    {
+      "id": 1320678688,
+      "name": "crossinput",
+      "family": 1320678688,
+      "display_name": "CrossInput",
+      "description": "One Mac pointer and keyboard for macOS and Android (including Samsung DeX) via UHID over ADB with no phone install or root.",
+      "language": "Swift",
+      "category": "Systems",
+      "focus": true,
+      "featured": true
+    },
+    {
+      "id": 1303926791,
+      "name": "zed-spring-tools",
+      "family": 1303926791,
+      "display_name": "Zed Spring Tools",
+      "description": "Spring Boot language intelligence for the Zed editor powered by the official standalone Spring Tools language server.",
+      "language": "JavaScript",
+      "category": "IDE Tooling",
+      "focus": true,
+      "featured": true
+    },
+    {
+      "id": 1320383839,
+      "name": "arkst",
+      "family": 1320383839,
+      "display_name": "Arkst",
+      "description": "Experimental Quarkdown-compatible document compiler exploring Rust, Typst, and WebAssembly rendering.",
+      "language": "Rust",
+      "category": "Compilers",
+      "focus": false,
+      "featured": false
+    }
+  ]
+}
