@@ -1,0 +1,9 @@
+packages: .
+
+-- Single pinned LiquidHaskell-compatible GHC LTS (9.12.2) across proof, build, test, and deploy.
+-- LiquidHaskell plugin verification (+verify-proofs) is ON by default; no split proof/prod drift.
+with-compiler: ghc-9.12.2
+tests: True
+
+package ox0-curation
+  flags: +verify-proofs
