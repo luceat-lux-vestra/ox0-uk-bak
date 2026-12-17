@@ -1,0 +1,3 @@
+packages: .
+-- Production builds follow the latest GHC LTS installed by CI / local toolchain.
+tests: True

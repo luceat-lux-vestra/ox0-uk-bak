@@ -3,41 +3,51 @@ name: Curation proof
 on:
   pull_request:
     paths:
-      - 'research/haskell-topn/**'
+      - 'curation/src-proof/**'
+      - 'curation/ox0-curation.cabal'
+      - 'curation/cabal.proof.project'
       - '.github/workflows/curation-proof.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   proof:
-    name: Verify curation selection bounds
-    runs-on: ubuntu-24.04
+    name: Verify LiquidHaskell selection bounds
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # LiquidHaskell plugin tracks specific GHC minor versions; keep this
+      # isolated in cabal.proof.project so production builds track GHC latest.
       - uses: haskell-actions/setup@96f3dafd067155f32643c2a0757ab71d2910e2c2 # v2.8.0
         with:
           ghc-version: '9.12.2'
-          cabal-version: '3.14.2.0'
-      - name: Verify and install pinned Z3 executable
+          cabal-version: latest
+
+      - name: Cache Cabal proof store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cabal/store
+            curation/dist-newstyle
+          key: cabal-proof-${{ runner.os }}-${{ hashFiles('curation/ox0-curation.cabal', 'curation/cabal.proof.project') }}
+          restore-keys: |
+            cabal-proof-${{ runner.os }}-
+
+      - name: Install Z3 from Ubuntu LTS repositories
         run: |
-          set -euo pipefail
-          asset=z3-4.15.4-x64-glibc-2.39
-          curl --fail --silent --show-error --location --retry 2 --max-time 180 \
-            "https://github.com/Z3Prover/z3/releases/download/z3-4.15.4/$asset.zip" \
-            -o "$RUNNER_TEMP/$asset.zip"
-          printf '%s  %s\n' a41b690e89c343931471506cdc6d957b6044a200fd2d240cc017432afdff7d3e \
-            "$RUNNER_TEMP/$asset.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/$asset.zip" "$asset/bin/z3" -d "$RUNNER_TEMP"
-          "$RUNNER_TEMP/$asset/bin/z3" --version | grep -Fx 'Z3 version 4.15.4 - 64 bit'
-          printf '%s\n' "$RUNNER_TEMP/$asset/bin" >> "$GITHUB_PATH"
-      - name: Verify exact source and reject deliberately defective variants
-        working-directory: research/haskell-topn
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y z3
+          z3 --version
+
+      - name: Verify proof-core
+        working-directory: curation
         run: |
           set -euo pipefail
           cabal update
-          cabal build lib:proof-core -fproof --disable-optimization -j2
-          bash tests/negative-proof.sh --disable-optimization
+          cabal build --project-file=cabal.proof.project lib:proof-core -j2

@@ -1,0 +1,5 @@
+packages: .
+-- LiquidHaskell plugin builds stay isolated from production GHC upgrades.
+package ox0-curation
+  flags: +proof
+  optimization: False
